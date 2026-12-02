@@ -12,6 +12,7 @@ import yaml
 
 from ts_cli.tableau.client import TableauClient, _resolve_tableau_profile
 from ts_cli.tableau.import_retry import _IMPORT_EXIT_ZERO, _import_with_retry
+from ts_cli.tableau.params import rename_param_clashing_calcs
 
 
 # ---------------------------------------------------------------------------
@@ -375,6 +376,18 @@ def _fetch_target_columns(guid: str, profile: str) -> set[str]:
     return {c["name"] for c in tbl.get("columns", [])}
 
 
+def _load_warehouse_columns(path: Optional[str], existing_guid: Optional[str]) -> dict:
+    """Load --warehouse-columns (merge mode reads the live model instead)."""
+    if not path or existing_guid:
+        return {}
+    from ts_cli.tableau.build_model import load_warehouse_columns
+    try:
+        return load_warehouse_columns(path)
+    except ValueError as exc:
+        typer.echo(str(exc), err=True)
+        raise SystemExit(1)
+
+
 def _load_column_name_map(column_name_map: Optional[str]) -> dict[str, str]:
     """Load and validate the --column-name-map JSON file; exits on a bad
     path, a chained mapping, or a convergent mapping. See
@@ -401,6 +414,7 @@ def _translate_and_validate(
     resolved_calcs: list[dict],
     scoped_columns: dict,
     parsed: dict,
+    bound_suffixed: Optional[set] = None,
 ) -> tuple[list, list, list, dict]:
     """Translate a datasource's calculated fields and run pre-import validation.
 
@@ -439,7 +453,7 @@ def _translate_and_validate(
     # Pre-import validation, plus skipped joins prepended (echo below caps at 10).
     col_names = {c["name"] for c in ds["columns"]}
     formula_name_set = {f["name"] for f in translated}
-    validation_issues = join_warning_entries(ds) + validate_pre_import(translated, col_names, formula_name_set)
+    validation_issues = join_warning_entries(ds) + validate_pre_import(translated, col_names, formula_name_set, bound_suffixed)
     if validation_issues:
         typer.echo(f"  Validation warnings: {len(validation_issues)}", err=True)
         for vi in validation_issues[:10]:
@@ -490,6 +504,7 @@ def _merge_flow(
     )
     from ts_cli.tableau.build_model import (
         collect_existing_model_context,
+        merge_csq_keep,
         prepare_formulas_for_merge,
     )
     from ts_cli.tableau.reconcile import rewrite_formula_refs
@@ -502,17 +517,15 @@ def _merge_flow(
             err=True,
         )
 
-    if column_name_map:
-        n_rewritten = rewrite_formula_refs(cleaned_formulas, column_name_map)
-        if n_rewritten:
-            typer.echo(
-                f"  Applied column-name map to {n_rewritten} formulas "
-                f"({len(column_name_map)} mappings)",
-                err=True,
-            )
-
     ctx = collect_existing_model_context(existing_tml)
-    formula_dicts, bare_fixed = prepare_formulas_for_merge(cleaned_formulas, ctx)
+    csq_keep = merge_csq_keep(ctx, column_name_map)
+    if column_name_map:
+        n_rewritten = rewrite_formula_refs(cleaned_formulas, column_name_map, csq_keep)
+        if n_rewritten:
+            typer.echo(f"  Applied column-name map to {n_rewritten} formulas "
+                       f"({len(column_name_map)} mappings)", err=True)
+
+    formula_dicts, bare_fixed = prepare_formulas_for_merge(cleaned_formulas, ctx, csq_keep)
     if bare_fixed:
         typer.echo(f"  Fixed bare refs in {bare_fixed} formulas", err=True)
 
@@ -853,6 +866,7 @@ def _generate_flow(
     column_name_map: Optional[dict] = None,
     profile: Optional[str] = None,
     table_registry: Optional[dict] = None,
+    bound_suffixed: Optional[set] = None,
 ) -> dict:
     """Build phased model TML files from scratch and write them to disk."""
     from ts_cli.model_builder import build_model_tml, split_for_phased_import
@@ -877,11 +891,11 @@ def _generate_flow(
     # stamp/dedup (both wrong here, see its docstring).
     if len(ds.get("tables", [])) == 1:
         _table_name = ds["tables"][0]["name"]
-        cleaned_cols = clean_columns(cleaned_cols, _table_name)
+        cleaned_cols = clean_columns(cleaned_cols, _table_name, bound_suffixed)
     else:
         cleaned_cols = drop_junk_columns(cleaned_cols)
     for f in cleaned_formulas:
-        f["expr"] = strip_suffix_in_expr(f["expr"])
+        f["expr"] = strip_suffix_in_expr(f["expr"], bound_suffixed)
 
     # Tier-1 (cont.): drop formulas referencing a now-dropped junk column —
     # must run unconditionally, not just under --reconcile-table.
@@ -1032,6 +1046,7 @@ def _process_datasource(
     database: str = "",
     schema: str = "",
     table_registry: Optional[dict] = None,
+    warehouse_columns: Optional[dict] = None,
 ) -> Optional[dict]:
     """Run the full per-datasource pipeline (translate, merge-or-generate) for
     one TWB datasource. Returns None to signal --reconcile-plan already
@@ -1099,7 +1114,7 @@ def _process_datasource(
         ds, scoped_columns = apply_table_name_map(ds, scoped_columns, name_map)
         typer.echo(f"  Table name map: {applied} of {len(ds['tables'])} table(s) mapped", err=True)
 
-    # Build dependency levels from raw calcs (before resolution strips refs)
+    param_clash_renames = rename_param_clashing_calcs(ds, parsed["parameters"])  # BL-668
     raw_levels = build_formula_levels(ds["calculated_fields"], ds["calc_map"])
 
     # Pre-process: resolve copy-style and Calculation_ refs to display names
@@ -1107,20 +1122,23 @@ def _process_datasource(
         ds["calculated_fields"], ds["calc_map"],
     )
 
+    from ts_cli.tableau.build_model import resolve_bound_suffixed
+    bound_suffixed, _msg = resolve_bound_suffixed(ds, warehouse_columns or {}, existing_tml)
+    if _msg:
+        typer.echo(_msg, err=True)
+
     translated, skipped, validation_issues, name_clashes = _translate_and_validate(
-        ds, resolved_calcs, scoped_columns, parsed,
+        ds, resolved_calcs, scoped_columns, parsed, bound_suffixed,
     )
 
     # Step 3: Resolve name collisions
     cleaned_cols, cleaned_formulas, rename_map = resolve_name_collisions(
         ds["columns"], translated, parsed["parameters"],
     )
-    # Fix #B: merge in the column/formula name-clash renames (a distinct
-    # collision class — formula-vs-physical-column, detected earlier inside
-    # translate_formulas — from resolve_name_collisions' own formula-vs-
-    # parameter renames) so every rename this run applied is visible in one
-    # place (`result["name_renames"]`), not just the parameter-collision kind.
-    rename_map = {**name_clashes, **rename_map}
+    # Fix #B: merge every rename this run applied — parameter-clash (BL-668),
+    # column-vs-formula (inside translate_formulas) and resolve_name_collisions'
+    # own — so all are visible in one place (`result["name_renames"]`).
+    rename_map = {**param_clash_renames, **name_clashes, **rename_map}
     if rename_map:
         typer.echo(f"  Renamed: {rename_map}", err=True)
 
@@ -1163,6 +1181,7 @@ def _process_datasource(
         column_name_map=col_name_map,
         profile=profile,
         table_registry=table_registry,
+        bound_suffixed=bound_suffixed,
     )
     if result.get("reconcile_plan"):
         # _generate_flow already printed the plan JSON to stdout — signal
@@ -1245,6 +1264,12 @@ def build_model_cmd(
         help="With --reconcile-table: print the reconcile plan (suggested "
              "mappings + drops) as JSON and exit without writing TML.",
     ),
+    warehouse_columns_file: Optional[str] = typer.Option(
+        None, "--warehouse-columns",
+        help="GENERATE mode only. JSON of the target warehouse table's real "
+             "column names; a (Custom SQL Query N) column found there is kept "
+             "as its own column. Shapes: see the README.",
+    ),
     column_name_map: Optional[str] = typer.Option(
         None, "--column-name-map",
         help="JSON file mapping datasource column -> target column name (from "
@@ -1284,6 +1309,7 @@ def build_model_cmd(
         raise SystemExit(1)
 
     col_name_map = _load_column_name_map(column_name_map)
+    wh_columns = _load_warehouse_columns(warehouse_columns_file, existing_guid)
 
     out_path = Path(output_dir)
     out_path.mkdir(parents=True, exist_ok=True)
@@ -1349,6 +1375,7 @@ def build_model_cmd(
             database=database,
             schema=schema,
             table_registry=table_registry,
+            warehouse_columns=wh_columns,
         )
         if result is None:
             # --reconcile-plan already printed its JSON — stop without

@@ -74,6 +74,7 @@ from ts_cli.tableau.classify import (
     classify_formulas,
 )
 from ts_cli.tableau.naming import detect_name_clashes, disambiguate_sql_view_names
+from ts_cli.tableau.params import rename_param_clashing_calcs
 from ts_cli.tableau.dag import resolve_all_internal_refs
 from ts_cli.tableau.reconcile import drop_junk_formulas
 from ts_cli.tml_lint import lint_tml
@@ -532,6 +533,26 @@ def verify_conversion_dir(
     }
 
 
+def _datasource_as_built(parsed, model_name: str, name_maps: Optional[dict]) -> dict:
+    """The parse's datasource for ``model_name`` with the renames ``build-model``
+    makes replayed, so a deliberate rename never reads as a drop. Each pass is
+    idempotent:
+
+    - colliding SQL View names are disambiguated (the parse JSON on disk is not);
+    - ``--table-name-map`` renames tables (``name_maps`` as
+      ``resolve_table_name_maps`` returns it);
+    - a calc that shares a parameter's name is renamed (BL-668).
+    """
+    if isinstance(parsed, dict) and parsed.get("datasources"):
+        disambiguate_sql_view_names(parsed["datasources"])
+    ds = _pick_datasource(parsed or {}, model_name)
+    if name_maps:
+        from ts_cli.tableau.build_model import apply_table_name_map, table_name_map_for
+        ds, _ = apply_table_name_map(ds, {}, table_name_map_for(name_maps, ds.get("name", "")))
+    rename_param_clashing_calcs(ds, (parsed or {}).get("parameters") or [])
+    return ds
+
+
 def verify_conversion(parsed: dict, model_tml: dict, name_maps: Optional[dict] = None) -> dict:
     """Diff a parsed Tableau workbook against the generated Model TML.
 
@@ -554,14 +575,7 @@ def verify_conversion(parsed: dict, model_tml: dict, name_maps: Optional[dict] =
     False iff any check carries an ERROR-severity finding.
     """
     model = (model_tml.get("model", model_tml) or {}) if isinstance(model_tml, dict) else {}
-    # `build-model` disambiguates colliding SQL View names; the parse JSON on disk does
-    # not, so the same pass runs here or a renamed view reads as a dropped one. Idempotent.
-    if isinstance(parsed, dict) and parsed.get("datasources"):
-        disambiguate_sql_view_names(parsed["datasources"])
-    ds = _pick_datasource(parsed or {}, model.get("name", ""))
-    if name_maps:
-        from ts_cli.tableau.build_model import apply_table_name_map, table_name_map_for
-        ds, _ = apply_table_name_map(ds, {}, table_name_map_for(name_maps, ds.get("name", "")))
+    ds = _datasource_as_built(parsed, model.get("name", ""), name_maps)
 
     classified = classify_formulas(
         ds.get("calculated_fields", []), orphan_calcs=set(ds.get("orphan_calcs", [])))

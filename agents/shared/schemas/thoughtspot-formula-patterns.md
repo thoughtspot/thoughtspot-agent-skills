@@ -584,16 +584,20 @@ group_sum ( group_count ( [T::ID] , [T::CATEGORY] ) , [T::REGION] )
 
 Window functions (`cumulative_*`, `moving_*`) take either:
 - A column reference: `cumulative_sum([T::AMOUNT], [T::ORDER_DATE])`
-- A group function result: `moving_sum(group_aggregate(sum([T::COL]), {[T::PK]}, query_filters()), -1, 0, [T::ORDER])`
+- A group function result: `moving_sum(group_aggregate(sum([T::COL]), {[T::PK]}, query_filters()), 2, 0, [T::ORDER])`
 
 **4. Raw aggregates CANNOT go directly into window functions:**
 
 ```
 # INVALID — raw aggregate inside moving_sum
-moving_sum ( sum ( [T::AMOUNT] ) , -1 , 0 , [T::ORDER_DATE] )
+moving_sum ( sum ( [T::AMOUNT] ) , 2 , 0 , [T::ORDER_DATE] )
 
 # VALID — wrap in group_aggregate first
-moving_sum ( group_aggregate ( sum ( [T::AMOUNT] ) , { [T::PK] } , query_filters ( ) ) , -1 , 0 , [T::ORDER_DATE] )
+moving_sum ( group_aggregate ( sum ( [T::AMOUNT] ) , { [T::PK] } , query_filters ( ) ) , 2 , 0 , [T::ORDER_DATE] )
+
+# INVALID at query time (imports, then fails): ( -1 , 0 ) starts the frame after it ends —
+# INVALID_WINDOWING_FUNCTION_ARGUMENTS, live 2026-11-28. Frame offsets: start = rows
+# preceding, end = rows following; see the offset table above.
 
 # VALID — use a column reference (ThoughtSpot handles aggregation implicitly)
 cumulative_sum ( [T::AMOUNT] , [T::ORDER_DATE] )

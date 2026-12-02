@@ -90,12 +90,12 @@ are roughly ordered by value÷effort.
 | ~~BL-029~~ | ~~Coverage matrix for ts-convert-to-databricks-mv~~ | DONE |
 | BL-240 | ASOF join returns wrong numbers on BOTH legs ($2,100 true → 3,800 in / 5,100 out); matrix row 9 reads as "mapped" | next SF converter pass |
 | BL-241 | `non additive by` dropped on the return leg — a $5,300 semi-additive balance comes back $25,400 | next SF converter pass, with BL-253 |
-| BL-242 | fixed `PARTITION BY` silently dropped from every cumulative/moving window — YTD becomes a lifetime total | next formula pass, with BL-180 |
+| ~~BL-242~~ | ~~fixed `PARTITION BY` silently dropped from every cumulative/moving window — YTD becomes a lifetime total~~ | DONE (2026-11-28) |
 | BL-243 | `with tag` folded into the metric expr — destroys all 5 metrics, `build-model` still exits 0 | next SF converter pass |
 | BL-244 | SV `variables` translate 8/8 / 0 skipped (false success), then fail at import and re-deploy | next SF converter pass, with BL-031 |
 | ~~BL-315~~ | ~~from-Databricks: a `range: current` + `offset:` window ordered by a raw date drops the offset silently — prior-year measures return this year's number~~ | DONE (2026-09-28) |
 | BL-322 | from-Databricks period comparisons (`range: current` + `offset:`) were translated to a row-lag that is right only at one grain and silently wrong elsewhere — now skipped by default; the correct date-shifted-join translation is not built | next DBX pass |
-| BL-323 | from-Snowflake window metrics: every framed window except the unbounded running total is mistranslated silently (frame size ignored; RANGE / FOLLOWING / default frames become grand totals), and no translated window can enforce the grain Snowflake requires | next SF formula pass, with BL-242 |
+| ~~BL-323~~ | ~~from-Snowflake window metrics: every framed window except the unbounded running total is mistranslated silently (frame size ignored; RANGE / FOLLOWING / default frames become grand totals), and no translated window can enforce the grain Snowflake requires~~ | DONE (2026-12-02) |
 | BL-425 | Spec C6: the named semantic blind spots — `[TABLE::COL]` references inside `formulas[].expr` are not checked by `lint_cross_references`; join operators are not declared per converter; review repros are not kept as a corpus; live evidence does not read back stored values. Silent wrong output is the largest behavioural defect class | 2026-12-15 |
 | ~~BL-340~~ | ~~`SUBSTR`/`SUBSTRING` copied the 1-based start into zero-based `substr` — every substring shifted one character (Snowflake; Databricks same shape)~~ | DONE (2026-10-06 — ts-cli v0.160.0) |
 | ~~BL-341~~ | ~~Snowflake `DATEDIFF(year, …)` emitted as `diff_days / 365`, not `diff_years` (the mapping doc already says `diff_years`)~~ | DONE (2026-10-06 — ts-cli v0.160.0) |
@@ -371,7 +371,7 @@ are roughly ordered by value÷effort.
 | BL-559 | Tableau converter defaults a missing ELSE to `else 0` inside MEDIAN/MAX/STDEV | 2026-12-15 |
 | BL-570 | Seven Model builders omit `join_progressive`, and an absent property behaves as off: every query joins every table | 2026-12-15 |
 | BL-609 | Power BI `_calc_approx` keeps only the first aggregate's argument, so a CALCULATE over a compound expression returns the wrong number labelled Approximated | 2027-01-31 |
-| BL-611 | Power BI `translate_dax` rewrites text inside string literals and column names (`"[Amount]"`, `"a && b"`, `T[NOT]`), labelled Migrated | 2027-01-15 |
+| ~~BL-611~~ | ~~Power BI `translate_dax` rewrites text inside string literals and column names (`"[Amount]"`, `"a && b"`, `T[NOT]`), labelled Migrated~~ | DONE (2026-12-02) |
 | BL-580 | Step 7's "rerun when formulas are filtered" explanation is wrong: a same-batch dependency is rewritten and kept, not filtered, so the "retry once" advice fixes nothing in that case | next Tableau skill touch that reaches Step 7, or 2026-12-31 |
 | BL-629 | from-databricks-mv: a dimension referencing another dimension is emitted as a nonexistent table column; lint does not check formula exprs — converter fixed 2026-11-27; lint XREF over `formulas[].expr` still open | 2026-12-15 |
 | ~~BL-630~~ | ~~from-databricks-mv: a display-title clash between a column and a formula silently drops the column~~ | DONE (2026-11-27) |
@@ -384,6 +384,7 @@ are roughly ordered by value÷effort.
 | BL-658 | Sisense `--target-model`: one join-tree comparison per tile in place of the per-case path checks | 2027-01-31 |
 | BL-665 | Sisense `--target-model`: a formula-only column chart is emitted with no `axis_configs`; plus #746 report follow-ups | 2026-12-18 |
 | BL-667 | Follow-ups from the per-datasource `--table-name-map` PR: a test for the `join_review` wiring, Step 7's decline path, relationship operands read from `metadata-record`s, wrapper allow-list, `obj_id` reuse, non-Latin slugs in sibling converters | 2027-01-15 |
+| BL-668 | Formula renames leave references on the old name — parameter clash fixed in 0.228.3 for `build-model`; column clash (`Formula X`) still reads the column (silent wrong number); Tableau column drop unseen by verify; case-only clashes | 2026-12-18 |
 
 ### Tier 3 — Opportunistic
 
@@ -416,7 +417,7 @@ are roughly ordered by value÷effort.
 | BL-059 | ts-audit: set (cohort) usage analysis checks | — |
 | BL-072 | Tableau hierarchies and value aliases (+ inverse-trig) | 2026-12-31 |
 | BL-101 | Chart-axis-role in `ts metadata report` | — |
-| BL-102 | Databricks MV `parameters:` parse + emit | — |
+| BL-102 | Databricks MV `parameters:` parse + emit; a parameter is read as a source column today (stop-gap: refuse) | 2026-12-18 |
 | BL-111 | `--connection` filter: converter rewiring (remaining) | — |
 | ~~BL-112~~ | ~~Rewire smoke_ts_audit.py onto `ts audit run/report`~~ | RESOLVED (2026-10-30 — the smoke runs `ts audit run` and `report`, checks rule ids against the catalog, and tests the audit's own PII patterns; ts-audit 3.6.0) |
 | BL-116 | Live destructive dependency-manager smoke | — |
@@ -551,6 +552,13 @@ are roughly ordered by value÷effort.
 | BL-655 | `test_worked_examples.py` breaks on pytest 10 (class-scoped fixture as an instance method) | 2027-01-31 |
 | BL-659 | Sisense `--target-model`: round-6 review leftovers (`isBetween`/`isCondition` accepted with any value, field_map onto an unreachable instance, two masked no-`datatype` gaps) | 2027-01-31 |
 | BL-661 | Power BI main DAX path: comments pass into the formula, and PR #517 review leftovers | 2027-01-31 |
+| BL-669 | `docs/ossie` function map: stale reverse rows, self-contradictions, stale citations | 2027-01-31 |
+| BL-670 | to-databricks-mv: synonyms and display names not capped (11+ synonyms fail `CREATE`) | 2027-01-31 |
+| BL-671 | formula-fidelity: generated edge-case rows and counterexample shrinking | 2027-01-31 |
+| BL-672 | ossie-roundtrip: ANSI-only mode with a VALIDATE_ONLY import | 2027-01-31 |
+| BL-673 | MV semi-additive `first`/`last`: NULL sort-key placement unverified | 2027-01-31 |
+| BL-674 | Sisense HTML report: #746 follow-ups (tracebacks on odd widgets, raw panels, uv `python3`, preview dot, value-title matching, repeated read-back names, merged values in the stat, tiles stat green beside review, no shared row predicate) | 2027-01-31 |
+| BL-675 | Power BI DAX: a measure with a comment is refused until comments can be stripped (plus the CALCULATE locator in a `[name]`, a timing-ratio test) | 2027-01-31 |
 
 ### Tier 4 — Deferred
 
@@ -583,6 +591,7 @@ are roughly ordered by value÷effort.
 | BL-662 | MV/SV cast and naming leftovers from PR #771: `to_date` over other date-valued inputs, the Snowflake siblings, a date literal compared with text, `.title()` on digits | 2027-01-31 |
 | BL-663 | R1 and YAML-entry leftovers from PR #772: hand-written formulas for refused constructs, citation drift, Tableau ✅ on an approved change, `read_text()` without an encoding | 2027-01-31 |
 | BL-664 | Follow-ups from PR #773 (`ts databricks verify`): no numeric check in from-snowflake-sv, a falsy AgentQL value read as NULL, partly quoted MV names, three AgentQL quoting helpers | 2027-01-31 |
+| BL-666 | Tableau `--warehouse-columns` review leftovers: multi-table merge binds a suffixed ref to the wrong table, silent no-ops, warehouse spelling, one suffix rule in three regexes, ratchet offset, `verify` after `--table-name-map` | 2027-01-31 |
 
 ---
 
@@ -3502,6 +3511,18 @@ it needs the same 18.2 warehouse.
 **Target:** no fixed date — next Databricks-from touch, paired with the 13.1 companion work.
 
 ---
+
+**Extended 2026-12-02 (Ossie converter review, finding A1) — a silent wrong answer today.**
+`parse-mv` reports `unknown_key: parameters` but exits 0, and `translate-formulas` then reads a
+parameter name as a source column: `SUM(amount) FILTER (WHERE order_currency = currency)` with
+`currency` a parameter becomes `sum_if ( [ORDERS::o_currency] = [ORDERS::currency] , … )`,
+"Translated 3/3". It fails import, unless the table has a `currency` column, when it returns the
+wrong number. **Stop-gap, no 18.2 warehouse needed:** parse `parameters:`, and refuse every
+expression that names a parameter, before the source-column fallback. Substituting the default
+(what upstream does) fixes the parameter at one value, a change of meaning, so it is allowed only
+with approval at the review checkpoint (invariant R1). Also stale: `mv_build_model.py` ("MVs have
+no parameters") and `coverage-matrix.md` L3 ("Parsed but not translated"; it is not parsed).
+**Target for the stop-gap:** 2026-12-18.
 
 ## BL-103 — Retest `searchConnection` with explicit `authentication_type` for OAuth hierarchy `Tier 4`
 
@@ -9937,7 +9958,7 @@ additive fallback is the defect** — not the missing emitter.
 **Affects:** `tools/ts-cli/ts_cli/sv_translate.py` (`_translate_window`),
 `agents/shared/mappings/ts-snowflake/ts-snowflake-formula-translation.md` (window decision
 table), `agents/cli/ts-convert-from-snowflake-sv/references/coverage-matrix.md` row 25.
-**Status:** OPEN.
+**Status:** DONE (2026-11-28, ts-cli 0.228.2: a fixed `PARTITION BY` on a cumulative or moving window is refused with the reason; `PARTITION BY EXCLUDING` still translates. The same PR fixed moving offsets, `-1 , 0` for every frame, and an `ORDER BY` with no frame read as a grand total).
 
 **Third of the three wrong-numbers findings** (BL-240, BL-241), and the cheapest to fix.
 
@@ -12500,6 +12521,8 @@ comparison finding). Translator behaviour below was reproduced offline by callin
 `sv_translate._translate_window` directly; Snowflake semantics are quoted from the Snowflake
 docs (*Querying semantic views*, fetched 2026-09-28). Not yet measured live on a Snowflake
 pair — see "Verify".
+
+**Status:** DONE (2026-12-02, ts-cli 0.228.2: items 1, 2 and 4 in code; item 3 as a grain note on every emitted window, and LAG/LEAD-shaped frames refused rather than default-skipped behind a flag. The live three-sided Verify is not run).
 
 **Affects:** `tools/ts-cli/ts_cli/sv_translate.py` (`_parse_frame`, `_translate_window`),
 `ts-convert-from-snowflake-sv`, `agents/shared/mappings/ts-snowflake/ts-snowflake-formula-translation.md`.
@@ -16306,6 +16329,17 @@ recommended formula; both are noise questions for roadmap PR 2.3.
 
 **Target:** 2026-12-31.
 
+**Extended 2026-12-02 (Ossie converter review, finding C1/C5).** Two additions once it runs:
+1. **Absent-function rule, the cheapest gate.** Fail when an upstream catalog template names a
+   function our formula reference marks as absent: `nullif`, `isnotnull`,
+   `sql_number_aggregate_op`, `starts_with` and the rest struck out in
+   `agents/shared/schemas/thoughtspot-formula-patterns.md`. Upstream emits all three named ones
+   today (`SUM(NULLIFZERO(x))` → `sum ( nullif ( … ) )`, which ThoughtSpot rejects). Deterministic,
+   few false positives; it would have caught them.
+2. **Say what it compared.** Print the resolved checkout path, its `git rev-parse` and commit
+   date, and warn past N days old. Locally it resolved a sibling checkout 147 commits behind, so
+   a stale copy read as agreement.
+
 ## BL-495 — `ts dbt-export build-model --import` imports a Model whose Tables' `ts_rls_rules` were never applied `Tier 2`
 
 **Filed:** 2026-10-29. **Source:** the `pr-reviewer` pass on the audit 2026-10-29 dbt fix PR (#687), sibling of finding 17.2.
@@ -18563,11 +18597,11 @@ points to BL-607 item 21 rather than repeating it.
 - `CALCULATE(COUNTROWS(DISTINCT(Sales[Cust])), ...)` becomes a row count, and `CALCULATE(COUNT(Fact[k]), ...)` counts rows with a blank key, which DAX `COUNT` skips.
 - `CALCULATE(SUM(Fact[x]), FILTER(ALL(Fact), <cond>))` drops the `ALL`, so a total that is the same in every row becomes per row. The running-total idiom `CALCULATE(SUM(Sales[Amount]), FILTER(ALL(Dates[Date]), Dates[Date] <= MAX(Dates[Date])))` is the common case. The rewrite runs before the review gate, so `ALL` never reaches the gate.
 
-PR #517 keeps the inputs its quote-aware argument splitter newly lets through (an `IN {...}` set; a `,` `(` `)` `[` or `]` inside a string; a `[column]` whose parens do not nest; a stray `]`) away from this rewrite, inside the CALCULATE (`_split_reads_differently`) and at every call the translator splits (`_legacy_reads_differently`), so they stay NEEDS REVIEW. The `=`-filter forms above, with nothing the earlier splitter misread, still reach it, as on main.
+PR #517 keeps the inputs its quote-aware argument splitter newly lets through (an `IN {...}` set; a `,` `(` `)` `[` or `]` inside a string; a `[column]` whose parens do not nest; a stray `]`) away from this rewrite (`_split_reads_differently`). Since BL-611 the check reads the whole measure, not only the CALCULATE body, so an IN set beside the CALCULATE keeps it away too; they stay NEEDS REVIEW. The `=`-filter forms above, with nothing the earlier splitter misread, still reach it, as on main.
 
 **Do.**
 1. Give `_calc_approx` the gated parser's exact-shape rule (`ts_cli/powerbi/gated.py`): the first argument must be exactly `SUM(<column>)` or `COUNTROWS(<table>)`, and every filter exactly `<column> = <literal>`, `<column> IN {<literals>}` or a `FILTER(<table>, <one such condition>)` with no `ALL`/`ALLSELECTED`/`REMOVEFILTERS`. Refuse everything else.
-2. Then drop `_split_reads_differently`, since the exact-shape rule covers it (`_legacy_reads_differently` stays until BL-611).
+2. Then drop `_split_reads_differently`, since the exact-shape rule covers it.
 3. A negative test per shape above, each against an `=` filter, an `IN {...}` set and a filter whose string holds a comma.
 
 **Target:** 2027-01-31.
@@ -18585,6 +18619,9 @@ PR #517 keeps the inputs its quote-aware argument splitter newly lets through (a
 **Target:** 2027-01-31.
 
 ## BL-611 — `translate_dax` rewrites text inside DAX string literals and column names, so a filter on a string holding `[Col]`, `&&` or `NOT` matches a different value, labelled Migrated `Tier 2`
+
+
+**Status: DONE (2026-12-02).** The regex rewrites and scans in `translate_dax` run through `_sub_outside` / `_finditer_outside`, which skip quoted text and `[names]` and resume a search at the end of the span a match starts in, so a match that runs out of a literal does not hide the reference after it. Passes with scanners of their own (`_sub_col_refs`, `wrap_passthrough_calls`, `in_set_reason`, the gated parser, `ts_finalize_formula`) skip quoted text their own way. The CALCULATE rewrites' locator (`_calc_all_to_group_agg`, `_approx_calculate`) does not skip it: the whole-measure `_split_reads_differently` check guards it, and a `[name]` holding `CALCULATE(` gets past (BL-675). The quoted-text scan does not read DAX comments, so a measure carrying one is refused (BL-675). Also: `_legacy_reads_differently` is gone and its tests flipped to assert the value as written; a test per bullet below goes red with the fix reverted (`test_bl611_a_rewrite_leaves_literals_and_names_alone`); item 4's two test nits are done. Two things the legacy net also covered are kept explicitly: the lossy CALCULATE rewrites stay away from any measure the earlier splitter misread, checked over the whole measure (BL-609), and a name holding `[` or `]` is refused.
 
 **Filed:** 2026-11-19. **Source:** the PR #517 round-6 review, and two finds the PR's author reported in the same thread. All four are on `main` for text the earlier splitter read. PR #517 lets none of them through further: text the earlier splitter reads differently at a call the translator splits (`IF`, `AND`, `OR`, `DIVIDE`, `ROUND`, `CEILING`, `FLOOR`, `CALCULATE`) stays NEEDS REVIEW (`_legacy_reads_differently`, `_split_reads_differently`), and a gated measure is refused when an earlier rewrite changed one of its string literals. Calls the translator does not split are exposed as on main: `CONCATENATE(T[Last], ",  ")` gives `concat([T::Last], ', ')`, a wrong literal, on both.
 
@@ -19200,7 +19237,7 @@ Nits the two reviews raised and the PR did not fix:
 
 ## BL-629 — from-databricks-mv: a dimension that references another dimension is emitted as a nonexistent table column `Tier 2`
 
-**Filed:** 2026-11-26. **Status:** PARTIAL (2026-11-27, ts-cli 0.225.3: the converter resolves a dimension named in a later dimension or a measure, under Databricks scope rules live-probed 2026-11-27 (`name` only; earlier dimensions only; one shadows a same-named source column; `filter:` reads source columns). Still open: a direct dimension whose expression is another dimension's name; a simple aggregate or `COUNT(DISTINCT)` over a computed dimension; a skipped earlier dimension, whose name then falls through to a same-named source column where Databricks would read the dimension (also on main); a window `order:` over a computed dimension that names an earlier one (`month: DATE_TRUNC('MONTH', date)` with `date` a dimension) still orders by a nonexistent column (also on main); a reference by formula id does not carry the referenced formula's `week_start_assumption` annotation; LOD and scalar-subquery positions are unprobed and keep the source-column reading; and the lint XREF extension to `formulas[].expr`. Also noticed, pre-existing: a `DATE'2026-01-05'` literal emits `[SRC::DATE] to_date(…)`). **Source:** converting three customer Metric Views offline with
+**Filed:** 2026-11-26. **Status:** PARTIAL (2026-11-27, ts-cli 0.225.3: the converter resolves a dimension named in a later dimension or a measure, under Databricks scope rules live-probed 2026-11-27 (`name` only; earlier dimensions only; one shadows a same-named source column; `filter:` reads source columns). Fixed 2026-12-02 (ts-cli 0.228.1): a direct dimension whose expression is another dimension's name, and a simple aggregate or `COUNT(DISTINCT)` over a dimension (an alias through a measure filter gave a silent wrong number); a name matching a skipped dimension is refused; an additive aggregate over a partitioned LOD dimension is skipped. Still open: a window `order:` dimension that is a direct alias of a computed one (`m2: month` with `month: DATE_TRUNC(...)`) orders by the raw source column; an alias formula does not carry its target's annotations; a window `order:` over a computed dimension that names an earlier one (`month: DATE_TRUNC('MONTH', date)` with `date` a dimension) still orders by a nonexistent column (also on main); a reference by formula id does not carry the referenced formula's `week_start_assumption` annotation; LOD and scalar-subquery positions are unprobed and keep the source-column reading; and the lint XREF extension to `formulas[].expr`. Also noticed, pre-existing: a `DATE'2026-01-05'` literal emits `[SRC::DATE] to_date(…)`). **Source:** converting three customer Metric Views offline with
 `ts databricks parse-mv` / `translate-formulas` / `build-model` (ts-cli 0.224.1).
 **Target:** 2026-12-15.
 
@@ -19816,6 +19853,13 @@ Both mostly fail at import rather than silently.
 **Fix direction.** Apply `NOT` to the whole BETWEEN predicate, and refuse a subquery in `IN`
 with a reason.
 
+**Extended 2026-12-02 (Ossie converter review, finding A3).** The MV tokenizer's operator pattern
+(`mv_sql.py`) knows `<= >= != <> ||` and single characters only, so it splits operators it does
+not know and emits them: `a <=> b` → `[F::a] <= > [F::b]`, `a == 1` → `= =`, `a << 2` → `< <`,
+`a >> 2` → `> >`. Loud at import, not caught by lint. Add them to the pattern; map `==` to `=`;
+map `<=>` to a null-safe form or refuse it; refuse the shifts with a reason. Test that every
+operator the tokenizer accepts is on an allow-list.
+
 ## BL-651 — ts-audit: four small defects from the 2026-11-27 SE demo cluster run `Tier 3`
 
 **Filed:** 2026-11-27. **Source:** a full, read-only audit of the SE demo cluster's 150-Model
@@ -20102,8 +20146,8 @@ fuzz against `main`), which found no remaining blocker. **Target:** 2027-01-31.
    text unchanged, which covers literals and names alike.
 5. **Test gaps.** Disabling `_split_reads_differently` fails no test: it still changes outcomes,
    always toward refusal (`CALCULATE(COUNTROWS(T), T[s] IN {"a"})` is refused, where `main` gives
-   `sum_if`). Pin that, or drop it in favour of `_legacy_reads_differently` at the CALCULATE split
-   sites. `ISEMPTY` in `_BLANK_TESTS` is untested and unreachable (ISEMPTY takes a table); drop it.
+   `sum_if`). **Pinned since BL-611**: the check now reads the whole measure, and disabling it
+   fails `test_a_lossy_calculate_beside_text_the_old_splitter_misread_needs_review`. `ISEMPTY` in `_BLANK_TESTS` is untested and unreachable (ISEMPTY takes a table); drop it.
 
 ---
 
@@ -20322,3 +20366,334 @@ From the third review (head 72f22b56), shipped without a further round by the us
     README's "refused before anything is written" reads as absolute.
 
 **Done when.** Each item is fixed with a test, or declined here with the reason.
+
+## BL-666 — Tableau `--warehouse-columns`: review leftovers from the CSQ suffixed-column PR `Tier 3`
+
+**Filed:** 2026-11-27. **Source:** pr-ready review of `fix/tableau-csq-suffixed-columns` (the
+`pr-reviewer` and the conversion-consistency auditor, head `034edc88`). **Target:** 2027-01-31.
+
+Most items are a narrower path the flag does not cover yet, or a duplicated rule. Item 2's
+multi-table GENERATE path does give a wrong number (a formula reads `[T::LEVEL]` while the Model
+keeps `LEVEL (Custom SQL Query8)`; the only signal is the generic "Unresolved Custom SQL Query
+alias" warning), as does item 11 on a Liveboard; both predate the PR. Items 10-15 come from the
+re-review (head `f4ef5f74`), items 16-19 from the review of the maintainer fix (head `36222427`).
+
+1. **Merge into a multi-table Model can bind a suffixed ref to the wrong table.** `_remap_multi_table`
+   (`tableau/build_model.py`) scopes a suffixed key by its base name, so with `LEVEL` on table A and
+   `LEVEL (Custom SQL Query8)` on table B the ref becomes `[A::LEVEL (Custom SQL Query8)]`; the
+   model-wide keep and `live_suffixed_columns` then suppress the pre-import warning, and the formula
+   fails at import and is dropped by the retry (base warned and stripped it). Key the keep and the
+   suppression by `TABLE::COL`, or look up the full suffixed name first.
+2. **The flag can do nothing without saying so.** No stderr line on a multi-relation datasource or
+   with `--existing-guid` (unlike `--table-name-map`); a keyed file whose key misses only prints
+   "0 suffixed column(s) kept"; a bare list or `{"columns": …}` file applies to every single-table
+   datasource in a whole-workbook run. The multi-table GENERATE path keeps the suffixed Model column
+   but strips the ref (pre-existing), though the flag holds the fact needed to keep it.
+3. **A case-insensitive match keeps the workbook's spelling** in `db_column_name`
+   (`reconcile.bound_suffixed_columns` / `clean_columns`); emit the warehouse's spelling, since a
+   quoted identifier is case-sensitive. Whether ThoughtSpot matches `db_column_name` case-insensitively
+   is unverified.
+4. **One suffix rule, three spellings.** `reconcile._SUFFIX` (`\d+`) and `build_model._CSQ_SUFFIX` /
+   `_CSQ_IN_REF` (`\d*`); the GENERATE keep (`strip_suffix_in_expr(bound=)`) and the merge keep
+   (`strip_csq_suffixes(keep=)`) disagree on an unnumbered `(Custom SQL Query)` ref, on a suffixed
+   string literal, and on `LEVEL(Custom SQL Query8)`. One shared regex and one keep/strip function in
+   `reconcile.py`, with `build_model` delegating. `load_warehouse_columns` reads a file inside a module
+   documented as pure: move it with the other loaders (item 5). In merge mode the strip also reaches
+   inside a string literal: `'[LEVEL (Custom SQL Query8)]'` becomes `'[LEVEL]'`, as on main, and the
+   alias warning fires (a second map pass in `cadf9490` briefly made it `'[T::TIER]'`).
+5. **`commands/tableau.py` ratchet.** Raised 1596 → 1625 for the option's wiring. Moving the three JSON
+   option loaders (`_load_table_name_map`, `_load_column_name_map`, `_load_warehouse_columns`, ~55
+   lines) to `tableau/` would bring it back under 1596; lower the ratchet then. The ratchet comment
+   should also name `reconcile.py` and `validate.py`, where most of the logic is.
+6. **Wording and output.** `--help` does not say "single-table datasource"; no minimum ts-cli version
+   beside the flag in SKILL.md / step-5; the `INFORMATION_SCHEMA.COLUMNS` advice needs a reshaping step
+   (raw `[{"COLUMN_NAME": …}]` is rejected); the bound count is on stderr only, not in the result JSON
+   the Step 12 report reads.
+7. **Loader robustness.** `read_text()` with no encoding (cp1252 on Windows below Python 3.15); a
+   directory or unreadable path escapes `except ValueError` as a traceback. The sibling loaders share
+   the pattern.
+8. **`ts tableau verify` after `--table-name-map`.** Reports "Physical table(s) dropped from the model:
+   sqlproxy" whenever the map renames `sqlproxy` (`tableau/verify.py`), so Step 6's fidelity gate fails
+   on correct output for the Step 5b procedure. Pre-existing; teach `verify.py` the rename (BL-314
+   class) with a test that a genuine drop still fails.
+9. **I3 advisory.** A generated formula MEASURE carries no `index_type: DONT_INDEX` (auditor WARN;
+   not new in this PR).
+
+10. **The equal-caption collision across datasources.** The fix renames a bound column that shares a
+    caption within one datasource; in a whole-workbook run where two datasources map to one table,
+    the shared `table_registry` keeps the first definition per `db_column_name` and the Table
+    writer's `cmap` (`commands/tableau.py`) is keyed by display name, so datasource order can still
+    emit `LEVEL` twice and drop the suffixed column (lint XREF; loud). The same root hits two
+    unsuffixed columns sharing a caption, on main too. Name each Table column from its own
+    `db_column_name`, with a two-datasource test in both orders. Whether Tableau writes two equal
+    captions at all is unsettled (`twb.py` says it bakes the suffix into a colliding caption);
+    settle it, and the `reconcile.clean_columns` docstring's claim, with a real workbook.
+11. **Liveboard fields bind by caption.** `dashboards._resolve` names a field by its Tableau caption,
+    so a visual on the suffixed field binds `[Level]`, i.e. `LEVEL`, when both share the caption;
+    no warning, and lint/verify do not check Liveboard columns (as on main). Resolve a shared-caption
+    field by the Model's rule, with a test; until then coverage-matrix row 141 covers the Model only.
+12. **Untested details.** The case-insensitive caption collision (a case-sensitive count passes every
+    test, and `_dedup_columns_ci` then drops the suffixed column silently), and the documented
+    `Warehouse columns: N suffixed column(s) kept` stderr line.
+13. **SKILL.md pointer.** The trim to stay under the context-cost ratchet dropped the link to
+    `references/step-5-tml-generation.md` from the `--warehouse-columns` sentence; restore a direct
+    link when the skill has room.
+14. **Unnumbered suffix wording.** README's "not stripped either way" holds in GENERATE only; merge
+    mode strips it, and with the flag an unnumbered column reports "0 kept" and its ref still warns.
+    Folds into item 4.
+15. ~~**`--reconcile-table` with `--warehouse-columns`.**~~ **Fixed in #778 (maintainer
+    commit).** `apply_reconciliation` and `rewrite_expr_refs` matched `::COL\b`, which read a kept
+    `[T::LEVEL (Custom SQL Query8)]` as a ref to `LEVEL`, and in merge mode `--column-name-map
+    {"LEVEL": "TIER"}` then moved it onto `TIER` with no warning. Both now match the whole ref
+    (`::COL(?=\])`). In merge mode, a table-prefixed suffixed ref the live model lacks still has
+    its base mapped before the strip, as on main; an unprefixed one is not, so it is stripped to
+    its base unmapped, as on main: the formula is dropped when the live Model lacks the base column,
+    and reads `[T::LEVEL]` with the alias warning when it has it. A suffix that a map value
+    introduces is never stripped, so that formula is dropped instead of binding to a sibling
+    column. (`cadf9490` mapped again after the strip, which bound both of those silently; replaced
+    in the next commit.)
+16. **Map key order changes the result.** With `{"LEVEL": "TIER", "LEVEL (Custom SQL Query8)":
+    "LEVEL_8"}` a prefixed `[T::LEVEL (Custom SQL Query8)]` gives `[T::TIER]` with the alias
+    warning, as on main; with the keys reversed it gives `[T::LEVEL_8]`. Skip the base rename in
+    `rewrite_expr_refs` (`reconcile.py:413`) when the full suffixed name is itself a map key, with a
+    test in both orders.
+17. **A chain within one map pass.** `{"LEVEL": "TIER", "TIER (Custom SQL Query8)": "Z"}` renames
+    the base of `[T::LEVEL (Custom SQL Query8)]` to `TIER`, then the second key matches the result:
+    the formula reads `[T::Z]` with the alias warning (main gives `[T::TIER]`, warned).
+    `validate_name_map` rejects only whole-name chains; check a suffixed key against the other
+    keys' targets too, or rename in one pass over the original refs.
+18. **`tableau/reconcile.py` is 504 lines**, over `check_file_size`'s 500-line warning. Item 4's
+    shared CSQ module is the natural place to move the suffix rules out.
+19. **The map-value test has one discriminating case.**
+    `test_merge_never_strips_a_suffix_a_map_value_introduced` with `{"LEVEL": "TIER", "X": …}`
+    drops the formula even without the keep-set guard; only the `{"X": …, "LEVEL": "TIER"}` order
+    catches that mutation. Say so in the test, or replace the first case with one the guard alone
+    decides.
+
+**Done when.** Each item is fixed with a test, or recorded here as declined with its reason.
+
+## BL-668 — Parameter-clash rename leaves references on the parameter; silent column drops; case-only clashes `Tier 2`
+
+**Filed:** 2026-12-02. **Source:** two review rounds on PR #781, which tried to make the shared
+name-clash pass case-insensitive and was cut back to this item. **Target:** 2026-12-18.
+
+ThoughtSpot compares names case-insensitively (live 2026-12-02, validate-only import: column
+`Order Priority` beside formula `order priority`, and formula `Qty` beside parameter `QTY`, are
+both rejected). `resolve_name_collisions` in `ts_cli/formula_common.py` compares exactly.
+
+**Item 1 partly done (2026-12-02, ts-cli 0.228.3), `build-model` and its merge flow:** `tableau/params.py::rename_param_clashing_calcs` renames before `resolve_all_internal_refs`, which no longer rewrites a `[Parameters].[X]` reference; `verify` replays it. Left from item 1: `build-liveboard` reads neither this rename nor the column-clash `Formula X` one, so a tile on a renamed calc names the old caption (`search_query: "[QTY] [QTY Doubled]"`; outcome not probed); and `ts tableau translate-formulas` (the hand-assembly path) has no rename step, so a calc whose internal name equals its caption comes out as `[QTY]` for both the calc and the parameter.
+
+**1. Silent wrong number (why Tier 2).** The pass renames a formula that shares a parameter's
+name to `<name> Selection`, but no caller rewrites references to the old name
+(`model_builder.py` accepts `formula_rename_map` and never uses it; `commands/tableau.py`
+prefixes `[Name]` refs with post-rename names). Tableau fixture: parameter `QTY` = 5, calc `QTY` =
+`SUM([QUANTITY]) * <parameter>`, calc `QTY Doubled` = `[QTY] * 2` → emitted
+`QTY Doubled: [QTY] * 2`, which now names the parameter: the constant 10, not SUM(QUANTITY) × 10.
+Lint is clean; `ts tableau verify` reports the renamed formula as missing and `QTY Doubled` as a
+67% partial match, both easy to read as false positives. Fix before `resolve_all_internal_refs`
+turns `[Calculation_NNN]` into captions, while calc and parameter refs are still distinct; cover
+the `--existing-guid` merge flow and `build-liveboard`, which never reads `name_renames`. Then
+teach `verify.py` the rename, with a test that it still fires on a genuine drop.
+
+**2. Tableau drops a column silently.** A calc that shares a column's name keeps the name and the
+column goes: exact case through this pass ("a calculation may shadow a field"), any case through
+`_dedup_columns_ci` (`model_builder.py`) when the calc is a MEASURE beside an ATTRIBUTE column.
+Fixture: column `[REGION_CD]` captioned `Region`, calc `region` = `COUNTD([REGION_CD])` → the
+Model keeps `region` and loses the `Region` dimension; `ts tableau verify` returns `ok: true`
+(it has no column check). Only the existing "clashes with column name" warning shows it. Rename
+rather than drop, and add a column check to verify.
+
+**4. Column-clash rename leaves references on the column — silent wrong number.** Found by
+the review of the item-1 fix (2026-12-02). The column-vs-formula rename (`Formula X`,
+`naming.detect_name_clashes`) still runs after references resolve, and
+`apply_name_clash_renames` rewrites only `[formula_X]`, a form that does not exist until
+`build_model_tml` adds the prefix, so it never fires. Fixture: column `[Sales]` with a metadata-record (without one the column is dropped instead, item 2's path); calc `Sales` =
+`SUM([Sales]) * 1.1`; calc `Sales Plus One` = `[Calculation_1] + 1` → `Formula Sales: sum ( [Sales]) * 1.1`
+and `Sales Plus One: [Sales] + 1`, which reads the column (no ×1.1). Lint clean; verify `ok: true`
+with one 67% partial-match warning. Same on main. Fix as item 1 did: rename before
+`resolve_all_internal_refs`, and let verify replay it. When the column's display name differs
+from the old caption (the `Region`/`Delivery Region` case in `verify.py`), the references resolve
+to nothing and import fails loudly instead. **Target:** 2026-12-18.
+
+**Item-1 review leftovers (PR #782, 2026-12-02):** the merge-flow test stubs `_merge_flow`, so
+`prepare_formulas_for_merge` and the filter are unpinned (spy on `merge_formulas_into_model`
+instead); `dag.py`'s `[Pp]arameters` lookbehind misses `[PARAMETERS]` (hand-edited workbooks
+only) and its docstring still says "Replace ALL internal refs"; `formula_common.resolve_name_collisions`
+keeps its own `<name> Selection` rule without the next-free-name step, unreachable for Tableau
+now (left as is: other callers pass no parameters).
+
+**3. Case-only clashes still reach import (loud).** Refusing or resolving them inside the shared
+pass was tried in #781 and reverted:
+- Resolving them turned loud failures into silent ones: Sisense deleted a physical column and
+  rebound its tiles to a same-named calc; Snowflake `--promote-first-synonym` dropped a fact
+  behind a metric synonym; Tableau references stayed on the parameter (item 1).
+- Refusing a case-only formula/parameter clash stopped a whole multi-datasource
+  `ts tableau build-model` run with no JSON report, and fired on formulas a later step drops
+  (junk, reconcile, merge filters), where main builds a correct Model.
+Per converter instead: Tableau checks only the formulas that reach the Model and reports a clash as
+that datasource's result (as `_ExportFailed` does), and `tableau/params.py` matches pass-through
+calcs case-insensitively. Sisense drops calc placeholder columns from `_build_model_columns`
+(keyed by exact name; an untranslated calc already ships as one, e.g. `Ranked`), then casefolds
+`_calc_formula_name`; without the first step the case-insensitive rename leaves `amount` beside
+`Amount` and `amount (Calc)`. Snowflake SV casefolds its duplicate-title check as the MV builder
+does. Add a `ts tml lint` rule for case-insensitive duplicate display names. `casefold()` goes
+beyond the ASCII evidence (`Straße` / `STRASSE`): use ASCII-safe `lower()` unless probed.
+
+## BL-669 — `docs/ossie` function map: stale reverse rows, self-contradictions, stale citations `Tier 3`
+
+**Filed:** 2026-12-02. **Source:** `~/Dev/research/OSSIE_CONVERTER_LEARNINGS/` (maintainer's local research notes, 2026-11-27 Ossie converter review), findings C2–C4. **Target:** 2027-01-31.
+
+`docs/ossie/ts-ossie-function-mapping.md` has drifted from upstream and from our own references:
+- **Reverse direction, ours stale:** fixed-grain `group_aggregate` is written as
+  `AGG(m) OVER (PARTITION BY …)`; upstream's 2026-11-16 probe and ours (2026-11-16)
+  show a nested GROUP BY, never a window. `moving_*`/`cumulative_*` are "partial composition";
+  the partition is the query's, so they should be refused. `cumulative_*` with no order composes
+  to `OVER ()`.
+- **Contradicts our formula reference:** `CAST(x AS VARCHAR)` → `to_string ( [x] )` (`to_string`
+  rejects Text; BL-343); `TO_DATE(string)` → `'yyyy-MM-dd'` (Snowflake only; BL-602).
+- **Stale citations:** the currency anchor cites `apache/ossie @ b5da5d6` (the converter moved to
+  apache/ossie-converters on 2026-10-21); reverse-catalog line citations use pre-split paths.
+- The reverse tables share no check with upstream's `reverse-inventory.md`: extend
+  `check_ossie_mapping_sync.py` to it (with BL-494).
+
+## BL-670 — to-databricks-mv: synonyms and display names are not capped `Tier 3`
+
+**Filed:** 2026-12-02. **Source:** `~/Dev/research/OSSIE_CONVERTER_LEARNINGS/` (maintainer's local research notes, 2026-11-27 Ossie converter review), finding A2. **Target:** 2027-01-31.
+
+Databricks caps synonyms at 10 per item and 255 characters each, and `display_name` at 255
+(`agents/shared/schemas/databricks-metric-view.md`, finding 13.9). `mv_emit_classify.py` copies
+`synonyms` through unchanged and nothing in `ts_cli/databricks/` caps them, so a ThoughtSpot
+column with 11+ synonyms (common after `ts-object-model-coach`) yields an MV that fails at
+`CREATE`. Cap in `_column_meta`, list what was dropped in the unmapped report, same for
+`display_name`; skill PATCH bump.
+
+## BL-671 — formula-fidelity: generated edge-case rows and counterexample shrinking `Tier 3`
+
+**Filed:** 2026-12-02. **Source:** `~/Dev/research/OSSIE_CONVERTER_LEARNINGS/` (maintainer's local research notes, 2026-11-27 Ossie converter review), finding A4 (upstream's DuckDB portability check). **Target:** 2027-01-31.
+
+`tools/formula-fidelity/` uses hand-authored fixtures, and `ts databricks verify` compares on
+whatever the warehouse holds; BL-639 records two results that passed "only on lucky fixtures".
+Upstream generates rows per case: NULLs, an all-NULL group, a filter matching nothing, zeros,
+duplicates, negatives, fractions, values next to every literal in either expression, an empty
+table; then shrinks a failing case to a minimal counterexample. Do the same in formula-fidelity
+(offline, DuckDB or the warehouse as oracle). The shape list (empty filter, all-NULL group) also
+belongs in `verify` fixture guidance, beside BL-664 item 5.
+
+## BL-672 — ossie-roundtrip: an ANSI-only mode with a VALIDATE_ONLY import `Tier 3`
+
+**Filed:** 2026-12-02. **Source:** `~/Dev/research/OSSIE_CONVERTER_LEARNINGS/` (maintainer's local research notes, 2026-11-27 Ossie converter review), finding D1. **Target:** 2027-01-31.
+
+`tools/ossie-roundtrip` exports real Models, so each formula's THOUGHTSPOT entry passes through
+verbatim and catalog-rendered formulas never reach an import; upstream's tests are offline and
+textual. One validate-only import would have caught `nullif`/`sql_number_aggregate_op` (BL-494).
+Add a mode that strips the THOUGHTSPOT entries and stash, converts, and runs
+`ts tml import --policy VALIDATE_ONLY` on a scratch cluster, with a small hand-authored Ossie
+corpus, one model per catalog family.
+
+## BL-673 — MV semi-additive `first`/`last`: NULL sort-key placement unverified `Tier 3`
+
+**Filed:** 2026-12-02. **Source:** `~/Dev/research/OSSIE_CONVERTER_LEARNINGS/` (maintainer's local research notes, 2026-11-27 Ossie converter review), finding A5. **Target:** 2027-01-31.
+
+Databricks sorts a window `ORDER BY` ASC NULLS FIRST. Nothing in `mv_window_translate.py` or the
+schema doc says where ThoughtSpot's `first_value`/`last_value` puts a NULL sort key, so a
+semi-additive measure over a nullable order dimension may pick a different row. Probe live (a
+NULL period row in the fixture), record the rule, and refuse or annotate when the placements
+differ.
+
+## BL-674 — Sisense HTML report: #746 follow-ups `Tier 3`
+
+**Filed:** 2026-12-02. **Source:** the adversarial reviews of PR #746 (`agents/cli/ts-convert-from-sisense/scripts/render_report_html.py`), items the maintainer fixes on that PR left for later. **Target:** 2027-01-31.
+
+Line numbers are the renderer as merged with #746. Fixed on #746, not open: a board an earlier
+run left in `--out` (the converter now names the board it wrote in `migration-report.json`, and
+the page reads only that), drill-through tables left out of the headline, and reason cards
+counting titles instead of rows.
+- **Tracebacks on widgets the converter tolerates.** A value item whose `jaql` is not an object
+  (`"jaql": "x"`) raises `AttributeError` in `widget_values` (`:329`); a numeric widget title
+  raises `TypeError` in `same_widget` (`:283`). The converter converts both bundles (exit 0).
+  The script promises one line, never a traceback (`ReportError`): check the types and say which
+  widget.
+- **Values read from raw panels.** `widget_values` (`:322`) walks `metadata.panels` itself, not
+  the fields the converter parsed (`parse_widget`, `parsing.py:356`), so the page can list a
+  value the converter never read or miss one it did. Read the parsed fields.
+- **The documented `python3` lacks ts-cli when ts-cli is a uv tool.** SKILL.md Step 4 runs
+  `python3 scripts/render_report_html.py`; after `uv tool install`, ts-cli lives only in the
+  tool's own environment, and the script's error does not say how to reach it. Document the uv
+  form.
+- **The preview badge has a green dot.** `.badge .dot` is always `var(--good)` (`style.css:50`),
+  including on "Preview: nothing imported or read back". Mute it in preview.
+- **Value titles compared exactly.** `bound_column` (`:344`) matches the Sisense value title
+  exactly against the tile column's `custom_name` or `name`. The converter's `_label_for`
+  (`target_fields.py:36-43`) strips the title, and sets no `custom_name` when the title equals the
+  column's output name ignoring case. So a value titled ` Cost ` (custom name `Cost`) or
+  `total visit cost` (no custom name; the column is `Total Visit Cost`) is on the tile but shows
+  "Needs a person". Normalise as `_label_for` does, through one helper both use.
+- **Two values with one title on one widget.** `bound_column` (`:344-348`) takes the first column
+  that matches, so two values titled `Amount` on a Migrated widget, bound to two different
+  columns, both show the first column as bound. A value title two values of one widget share
+  should be ambiguous, as a shared widget title is.
+- **A name repeated in `--readback`: the first entry wins.** `readback_rows` (`:227`) keeps the
+  first entry for a tile, so `["Clinic Cost", 4], ["Clinic Cost", 0]` shows a green "4 row(s)".
+  Entries that disagree should leave the tile unchecked.
+- **The Values stat leaves out a merged value.** A value on a Merged tab grain is in the stat's
+  denominator (`:454`), but neither its sub-line nor the Values bar (`:599`) has a bucket for it:
+  1 bound, 1 merged and 1 not carried reads "1/3, 1 need a person", and the bar "of 2".
+- **"Tiles returning rows" goes green while a tile needs review.** It is green when every tile
+  not left out returned rows, including a tile whose widget or drill-through table is NEEDS REVIEW
+  (the stat counts data returned, not correctness; the headline counts the review). Decide whether
+  green should also need no flagged tile.
+- **No shared predicate for which widgets get a report row, or which rows are tiles.**
+  `_widget_tiles` (`target_answers.py:761`) decides the first inline (a `WidgetsTabber` or
+  `richtexteditor` becomes a note tile with no row), and the renderer copies the list by hand
+  (`CONTAINERS`, `:37`). It also tells drill-through rows from board-level rows by `ts_chart`
+  (`BOARD_CHARTS`, `:39`; `is_drill_row`, `:271`), a convention nothing enforces. Open PR #779
+  makes a BloX text card a note tile with no row; once it lands, a report with such a card stops
+  lining up with the bundle's widgets and the renderer refuses it, until the list changes too.
+  Export one predicate (or a row field) from `target_answers` and use it in both.
+- **The board name in `migration-report.json` is checked as text only.** `load_liveboard`
+  refuses a path, but follows a symlink inside `--out-dir`, and a NUL in the name raises a
+  traceback. Placing a symlink needs write access to the out dir, so nothing new is exposed.
+  Resolve the path and check it stays in `--out-dir`, and refuse a NUL in one line.
+- **The refusal of a report without `liveboard` says "run again".** A report from ts-cli before
+  0.228.5 has no field, and running the older ts-cli again gives the same report. Say to upgrade
+  ts-cli, and add a test for the refusal.
+## BL-675 — Power BI DAX: a measure with a comment is refused until comments can be stripped `Tier 3`
+
+**Filed:** 2026-12-02. **Source:** the maintainer review of PR #777 (BL-611) and its independent re-review. **Relates to:** BL-661 item 1. **Target:** 2027-01-31.
+
+**What.** Since BL-611, `translate_dax`'s rewrites skip the quoted text `_opaque_spans` finds.
+`_opaque_spans` does not know DAX comments, so a quote inside a comment opened a span.
+
+- Two apostrophes in two comments paired up into one 'table name'. The code between them was hidden
+  from every rewrite, labelled Migrated.
+- `ROUND(SUM(Sales[Amount]) / 1000 /* customer's revenue */, 2 /* don't show more */)` kept DAX's
+  `ROUND`. ThoughtSpot reads its `2` as a rounding increment. `main` refused it.
+- `CONCATENATE(Files[Folder] /* user's folder */, "\\server\share" /* don't change */)` kept the
+  literal in DAX form, which ThoughtSpot reads as `\servershare`. `main` got it right.
+- A lone quote ran a span to the end of the text and hid every call after it.
+
+**Stop-gap (PR #777).** `translate_dax` refuses any measure carrying a `//`, `--` or `/* */` comment
+outside quoted text (`_comment_reason`), as the gated parser and the IN-set check already did.
+The review's two 60,000-input fuzz corpora with comments now give no commented measure as Migrated
+or Approximated. The cost: `main` translated a commented measure, comment included. Commented
+measures are common in real Power BI models, and each is now a manual rebuild.
+
+**Do.** Strip comments outside quoted text before translation, once BL-661 item 1 has probed live
+how ThoughtSpot reads the result. Use one scanner that reads strings, 'table names', `[names]` and
+comments in order (`_DAX_COMMENT_START` already finds where a comment starts). Then lift the refusal,
+and test both examples above.
+
+**Also from the same review.**
+
+1. **The CALCULATE rewrites' locator does not skip names.** `_calc_all_to_group_agg` and
+   `_approx_calculate` find their call with a plain `re.search`.
+   - The whole-measure `_split_reads_differently` check guards strings and 'table names': a `,`
+     `(` or `)` inside one keeps the measure away from the rewrites.
+   - It does not guard a `[name]` whose parens nest. `SUM(T[CALCULATE(SUM(a), FILTER(T, x = 1))])`
+     becomes `sum([T::sum_if(x = 1, a)])`, Approximated. The column does not exist, so import fails.
+   - Do: route both locators through `_finditer_outside`. Test that the name survives and that a
+     real CALCULATE beside it is still found.
+2. **`test_value_set_is_linear` can flake.** It asserts a timing ratio in
+   `tests/test_powerbi_gated.py`: 40,000 members against 20,000, best of three, under 3.2.
+   - Under `pytest -n auto` the load can change between the two measurements.
+   - Do: count the work (calls into the scanner), or interleave the n and 2n runs.

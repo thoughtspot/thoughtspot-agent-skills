@@ -73,6 +73,16 @@ def _entry(
     }
 
 
+#: BL-323 item 3: Snowflake requires a window metric's ORDER BY dimension in the query;
+#: ThoughtSpot runs the formula at any grain, and partitions by the other searched
+#: dimensions, so the numbers match the source only at the order column's own grain.
+_WINDOW_GRAIN_NOTE = (
+    "window: the numbers match the Semantic View only when the search groups by the "
+    "window's order column at its own grain (Snowflake requires that dimension; "
+    "ThoughtSpot does not, and partitions by any other searched dimension). Say so in "
+    "the column description (BL-323).")
+
+
 def _with_week_note(annotations: list[str], ts_expr: str | None) -> list[str]:
     """``annotations`` plus the shared Monday-week-start advisory when ``ts_expr``
     calls a week-dependent function (BL-334 item 2) — a review flag, not a skip."""
@@ -284,6 +294,8 @@ def _translate_metric(
         ts_agg = translate_sql_expr(agg_sql, resolver)
         ts_expr = _translate_window(
             ts_agg, _parse_window_spec(window_inner), resolver)
+        if ts_expr.startswith(("cumulative_", "moving_")):
+            annotations = [*annotations, _WINDOW_GRAIN_NOTE]
         if semi:
             ts_expr = _wrap_semi_additive(ts_expr, semi, resolver)
         return _entry(

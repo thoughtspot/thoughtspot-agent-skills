@@ -119,6 +119,11 @@ def translate_window_measure(measure: dict, dimensions: list[dict],
             "a windowed measure combining MEASURE()/ANY_VALUE() cross-refs "
             "has no documented translation")
     window = measure["window"]
+    from ts_cli.databricks.mv_translate import _DIM_REFS, _SKIPPED
+    if _DIM_REFS.get().get(str(window["order"]).casefold()) == _SKIPPED:
+        raise UntranslatableError(
+            f"window order dimension '{window['order']}' was skipped; the window cannot "
+            f"be ordered by it (it would read the same-named source column)")
     rng = window["range"]
     if rng["type"] == "all":
         raise UntranslatableError(

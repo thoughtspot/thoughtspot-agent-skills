@@ -10,6 +10,8 @@ archaeology ("when/why did X change"), not for executing the skill.
 
 | Version | Date | Summary |
 |---|---|---|
+| 1.48.0 | 2026-12-02 | `--warehouse-columns` keeps real suffixed columns (ts-cli v0.229.0). |
+| 1.47.4 | 2026-12-02 | References follow a parameter-clash rename (BL-668; ts-cli v0.228.3). |
 | 1.47.3 | 2026-11-27 | Step 7 asks for approval of any hand-edited formula whose meaning differs from the source (invariant R1, BL-640). |
 | 1.47.2 | 2026-11-27 | Table TML columns are named by physical name, so a captioned column's `column_id` resolves at import (ts-cli v0.225.4). Tables imported by an earlier ts-cli keep caption names: regenerate them before scope 4 or a Phase-2 merge. |
 | 1.47.1 | 2026-11-27 | `IIF`/`IF`/`CASE` + operator bracketed (BL-649, partial) |
