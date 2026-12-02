@@ -66,6 +66,7 @@ h3 { font-size:15px; margin:0; font-weight:650; }
 .seg { position:relative; display:flex; align-items:center; justify-content:center; min-width:4px; cursor:default; }
 .seg-good { background:var(--good); } .seg-warning { background:var(--warning); }
 .seg-serious { background:var(--serious); }
+.seg-review, .key-review { background:repeating-linear-gradient(135deg, var(--warning) 0 5px, var(--warning-bg) 5px 8px); }
 .seg-n { font-size:12px; font-weight:700; color:#111; }
 .seg:hover::after, .seg:focus::after { content:attr(data-tip); position:absolute; bottom:calc(100% + 8px);
   left:50%; transform:translateX(-50%); background:var(--text-primary); color:var(--surface-1);

@@ -12,9 +12,10 @@ Python that has ts-cli installed: the bundle is read through the converter's own
         [--notes notes.json] [--title "..."] [--board-url URL] --html report.html
 
 --readback   tiles read back off the imported board: JSON list of [tile name, rows, ...]
-             (metadata/liveboard/data). Each entry is matched to a tile by name; a tile counts as
-             returning data only when its row count is a number above 0. Without --readback the
-             page is a preview and says so everywhere.
+             (metadata/liveboard/data). Each entry is matched to a tile by name; a name two tiles or
+             two report rows share is ambiguous and never matched. A tile counts as returning data
+             only when its row count is a number above 0. Without --readback the page is a preview
+             and says so everywhere.
 --dropped    JSON list of tile names the user left out of the import; shown as not imported.
 --reconcile  JSON list of {kpi, thoughtspot, sisense[, sisense_variant]}: a KPI read off the board
              next to the same widget run in Sisense. Labels and intro come from
@@ -29,6 +30,10 @@ import yaml
 
 E = html.escape
 HERE = Path(__file__).resolve().parent
+# Widgets with no report row. The converter decides this inline in `_widget_tiles`
+# (ts_cli/sisense/target_answers.py), with no predicate to import, so this mirrors it by hand:
+# change both together. If they drift, classify_widgets refuses the report (rows stop lining up
+# with widgets) rather than mislabel it. BL-674.
 CONTAINERS = ("richtexteditor", "WidgetsTabber")
 DONE = ("Migrated", "Approximated", "Merged")
 FIELD_REFS = re.compile(r"\[[^\]]*\]|'[^']*'|\"[^\"]*\"|`[^`]*`")
@@ -185,7 +190,7 @@ def load_context(a):
 # ---------------------------------------------------------------- tiles and readback
 
 def board_tiles(ctx):
-    """Answer tiles on the emitted board, by name; a name two tiles share is ambiguous."""
+    """Answer tiles on the emitted board, by name."""
     vizzes = ctx["lb"].get("visualizations") or []
     tiles = [v for v in vizzes if isinstance(v, dict) and v.get("answer")]
     counts = collections.Counter(v["answer"].get("name") for v in tiles)
@@ -193,25 +198,39 @@ def board_tiles(ctx):
                tile_names=counts, chips_on_board=ctx["lb"].get("filters") or [])
 
 
+def ambiguous(ctx, name):
+    """The converter names a tile after its widget's report row, and a widget it carries no tile
+    for (nothing mapped) still has a row. So a name two tiles share, or two report rows share,
+    cannot say which widget a tile belongs to: it is never matched, and needs a person."""
+    return ctx["tile_names"].get(name, 0) > 1 or ctx["row_names"].get(name, 0) > 1
+
+
 def readback_rows(ctx):
-    """Tile name -> rows returned, for entries that match exactly one tile on the board. Entries
-    that match no tile, or a name two tiles share, are ignored; repeats of a tile count once."""
+    """Tile name -> rows returned, for entries that match exactly one tile on the board and one
+    report row. Entries that match no tile, or an ambiguous name, are ignored; repeats of a
+    tile count once."""
     got = {}
     for entry in ctx["readback"] or []:
-        if not isinstance(entry, (list, tuple)) or len(entry) < 2:
+        if not isinstance(entry, (list, tuple)) or len(entry) < 2 or not isinstance(entry[0], str):
             continue
         name, n = entry[0], entry[1]
-        if ctx["tile_names"].get(name) == 1 and name not in got and name not in ctx["dropped"]:
+        if (ctx["tile_names"].get(name) == 1 and not ambiguous(ctx, name)
+                and name not in got and name not in ctx["dropped"]):
             got[name] = n if is_number(n) else 0
     return got
 
 
 def apply_readback(ctx):
+    """Every tile not left out of the import is in the denominator. A tile with an ambiguous name
+    is never read back, so it counts as unchecked and the figure cannot reach all tiles."""
     ctx["is_live"] = ctx["readback"] is not None
     rb = readback_rows(ctx) if ctx["is_live"] else {}
     ctx["rb"] = rb
     ctx["n_live"] = sum(1 for n in rb.values() if n > 0)
-    ctx["n_board"] = sum(1 for name, c in ctx["tile_names"].items() if c == 1 and name not in ctx["dropped"])
+    dropped = collections.Counter(ctx["dropped"])
+    kept = {name: max(0, c - dropped[name]) for name, c in ctx["tile_names"].items()}
+    ctx["n_board"] = sum(kept.values())
+    ctx["n_unmatched"] = sum(c for name, c in kept.items() if ambiguous(ctx, name))
 
 
 # ---------------------------------------------------------------- widgets -> report rows
@@ -230,7 +249,9 @@ def classify_widgets(ctx):
         raise ReportError(f"migration-report.json rows do not line up with the bundle's widgets "
                           f"(first mismatch: {bad[0]!r}); was it produced from this bundle?")
     tally = collections.Counter(r.get("status") or "?" for _, r in pairs)
-    ctx.update(data_w=data_w, pairs=pairs, other_rows=rows[len(data_w):], tally=tally,
+    # every report row, not only data widgets: a drill-through table's row names its tile too
+    row_names = collections.Counter(r.get("visual") for r in rows if isinstance(r, dict))
+    ctx.update(data_w=data_w, pairs=pairs, other_rows=rows[len(data_w):], tally=tally, row_names=row_names,
                n_done=sum(tally[s] for s in DONE), n_review=tally["NEEDS REVIEW"])
 
 
@@ -258,10 +279,10 @@ def tile_state(ctx, row):
     n = ctx["tile_names"].get(name, 0)
     if row.get("status") == "Merged":
         return "—"
-    if n > 1:
-        return pill("warning", "title shared by several tiles")
     if n == 0:
         return pill("serious", "no tile")
+    if ambiguous(ctx, name):
+        return pill("warning", "ambiguous: title shared, match by hand")
     if name in ctx["dropped"]:
         return pill("serious", "left out of the import")
     return data_cell(ctx, name)
@@ -291,10 +312,13 @@ def widget_values(w):
 
 
 def tile_for_row(ctx, row):
+    """(the row's own tile, "") or (None, "none" | "ambiguous")."""
     name = row.get("visual")
-    if ctx["tile_names"].get(name) != 1:
-        return None
-    return next(v for v in ctx["tiles"] if v["answer"].get("name") == name)
+    if not ctx["tile_names"].get(name):
+        return None, "none"
+    if ambiguous(ctx, name):
+        return None, "ambiguous"
+    return next(v for v in ctx["tiles"] if v["answer"].get("name") == name), ""
 
 
 def bound_column(tile, value_title):
@@ -305,27 +329,40 @@ def bound_column(tile, value_title):
     return ""
 
 
-def measure_outcome(ctx, row, tile, title, dim):
-    if row.get("status") == "Merged":
-        return "", "muted", "Merged with its chart"
+# value outcome -> pill colour; only "bound" and "override" count as bound
+VALUE_PILL = {"bound": "good", "override": "warning", "review": "warning", "person": "serious", "merged": "muted"}
+
+
+def measure_outcome(ctx, row, tile, why, title, dim):
+    """-> (tile column, outcome, wording). A binding on a widget the converter flagged keeps its
+    column on the tile (target_fields) but is not counted as bound until a person decides."""
+    status = row.get("status")
+    if status == "Merged":
+        return "", "merged", "Merged with its chart"
+    if why == "ambiguous":
+        return "", "person", "Ambiguous: title shared with another widget, needs a person"
     if tile is None:
-        return "", "serious", "Not carried"
+        return "", "person", "Not carried"
     col = bound_column(tile, title)
     if not col:
-        return "", "serious", "Needs a person"
+        return "", "person", "Needs a person"
+    if status not in ("Migrated", "Approximated"):
+        return col, "review", ("On a widget that needs review" if status == "NEEDS REVIEW"
+                               else f"On a widget marked {status or '?'}")
     if dim and dim in (ctx["ov"].get("field_map") or {}):
-        return col, "warning", "Mapped by an override"
-    return col, "good", "Bound to a model column"
+        return col, "override", "Mapped by an override"
+    return col, "bound", "Bound to a model column"
 
 
 def measure_table(ctx):
     rows, tally = [], collections.Counter()
     for w, row in ctx["pairs"]:
-        tile = tile_for_row(ctx, row)
+        tile, why = tile_for_row(ctx, row)
         for title, expr, dim in widget_values(w):
-            col, kind, txt = measure_outcome(ctx, row, tile, title, dim)
+            col, kind, txt = measure_outcome(ctx, row, tile, why, title, dim)
             tally[kind] += 1
-            rows.append([E(w.get("title") or "(untitled)"), E(title), f"<code>{E(expr)}</code>", E(col) or "—", pill(kind, txt)])
+            rows.append([E(w.get("title") or "(untitled)"), E(title), f"<code>{E(expr)}</code>", E(col) or "—",
+                         pill(VALUE_PILL[kind], txt)])
     ctx.update(meas_rows=rows, m_tally=tally)
 
 
@@ -377,17 +414,20 @@ as needing review, not as carried, until a person decides. Every row's full reas
 
 def section_stats(ctx):
     if ctx["is_live"]:
+        unmatched = f"; {ctx['n_unmatched']} share a title, not checked" if ctx["n_unmatched"] else ""
         live = stat("Tiles returning rows", f"{ctx['n_live']}<span class='of'>/{ctx['n_board']}</span>",
-                    "read back off the cluster", "good" if ctx["n_board"] and ctx["n_live"] == ctx["n_board"] else "")
+                    "read back off the cluster" + unmatched,
+                    "good" if ctx["n_board"] and ctx["n_live"] == ctx["n_board"] else "")
     else:
         live = stat("Tiles on the board", str(len(ctx["tiles"])), "preview: not read back")
     t = ctx["m_tally"]
+    review = f", {t['review']} on widgets that need review" if t["review"] else ""
     return '<div class="stats">' + "".join([
         stat("Needs review", str(ctx["n_review"]), "data widgets the converter flagged", "serious" if ctx["n_review"] else ""),
         stat("Migrated", str(ctx["n_done"]), "Migrated, Approximated or Merged"),
         live,
-        stat("Values bound", f"{t['good'] + t['warning']}<span class='of'>/{sum(t.values())}</span>",
-             f"{t['serious']} need a person", "serious" if t["serious"] else ""),
+        stat("Values bound", f"{t['bound'] + t['override']}<span class='of'>/{sum(t.values())}</span>",
+             f"{t['person']} need a person{review}", "serious" if t["person"] or t["review"] else ""),
     ]) + "</div>"
 
 
@@ -524,9 +564,10 @@ def render(ctx):
     lede = ("Statuses come from the converter's migration-report.json; tile data was read back off the cluster after import."
             if ctx["is_live"] else "Preview: statuses come from the converter's migration-report.json; nothing has been imported or read back.")
     t = ctx["m_tally"]
-    measures = (f'<section class="panel"><h2>Values</h2><p class="section-sub">A value counts as bound only when the tile '
-                f'carries a column with its title; anything else needs a person.</p>'
-                f'{bar([("good", "Bound", t["good"]), ("warning", "Mapped by an override", t["warning"]), ("serious", "Needs a person or not carried", t["serious"])])}</section>')
+    measures = (f'<section class="panel"><h2>Values</h2><p class="section-sub">A value counts as bound only when its '
+                f'widget\'s own tile carries a column with its title and the converter did not flag the widget for '
+                f'review. A title two widgets share is never matched; it needs a person.</p>'
+                f'{bar([("good", "Bound", t["bound"]), ("warning", "Mapped by an override", t["override"]), ("review", "On a widget that needs review", t["review"]), ("serious", "Needs a person or not carried", t["person"])])}</section>')
     body = (f'<header><div><p class="eyebrow">Sisense to ThoughtSpot migration report</p><h1>{E(str(ctx["title"]))}</h1>'
             f'<p class="lede">Generated {datetime.date.today():%d %B %Y}. {lede}</p></div>'
             f'<button class="theme-btn" id="theme" type="button">Light / dark</button></header>'
@@ -556,8 +597,8 @@ def parse_args(argv=None):
 def build(argv=None):
     ctx = load_context(parse_args(argv))
     board_tiles(ctx)
+    classify_widgets(ctx)            # before the read-back: a title two report rows share is ambiguous
     apply_readback(ctx)
-    classify_widgets(ctx)
     measure_table(ctx)
     Path(ctx["a"].html).write_text(render(ctx), encoding="utf-8")
     return {"html": ctx["a"].html, "data_widgets": len(ctx["data_w"]), "migrated": ctx["n_done"],

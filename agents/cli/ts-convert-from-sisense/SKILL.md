@@ -260,10 +260,13 @@ python3 scripts/render_report_html.py --bundle <bundle.json> --out-dir out/ \
 ```
 
 The page takes each data widget's outcome from its row status in `migration-report.json`:
-NEEDS REVIEW is counted on its own and never shown as carried, and every row's note is printed in
-full (labels only group them). Without `--readback` the page is a preview and says so; with it, a
-tile counts as returning data only when its read-back row count is a number above 0, and a tile
-title two tiles share is reported as ambiguous rather than matched. `--dropped` lists tiles the
+NEEDS REVIEW is counted on its own and never shown as carried, a value on a NEEDS REVIEW widget is
+not counted as bound, and every row's note is printed in full (labels only group them). A title
+that two tiles or two report rows share (two widgets with one title, or two untitled widgets) is
+reported as ambiguous and never matched to a tile, a value or a read-back entry. Without
+`--readback` the page is a preview and says so; with it, a tile counts as returning data only when
+its read-back row count is a number above 0, and a tile with an ambiguous title counts as not
+checked. `--dropped` lists tiles the
 user left out of the import. Report-specific facts the converter cannot derive (a defect in the
 source dashboard and its evidence, an adaptation decided with the customer, a Sisense-side
 reconciliation) go in `--notes`, never in the script.
