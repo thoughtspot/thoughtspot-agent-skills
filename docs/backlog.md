@@ -20288,7 +20288,7 @@ Most items are a narrower path the flag does not cover yet, or a duplicated rule
 multi-table GENERATE path does give a wrong number (a formula reads `[T::LEVEL]` while the Model
 keeps `LEVEL (Custom SQL Query8)`; the only signal is the generic "Unresolved Custom SQL Query
 alias" warning), as does item 11 on a Liveboard; both predate the PR. Items 10-15 come from the
-re-review (head `f4ef5f74`).
+re-review (head `f4ef5f74`), items 16-19 from the review of the maintainer fix (head `36222427`).
 
 1. **Merge into a multi-table Model can bind a suffixed ref to the wrong table.** `_remap_multi_table`
    (`tableau/build_model.py`) scopes a suffixed key by its base name, so with `LEVEL` on table A and
@@ -20358,10 +20358,29 @@ re-review (head `f4ef5f74`).
     `[T::LEVEL (Custom SQL Query8)]` as a ref to `LEVEL`, and in merge mode `--column-name-map
     {"LEVEL": "TIER"}` then moved it onto `TIER` with no warning. Both now match the whole ref
     (`::COL(?=\])`). In merge mode, a table-prefixed suffixed ref the live model lacks still has
-    its base mapped before the strip, as on main; an unprefixed one is not, so its formula is
-    dropped, as on main. A suffix that a map value introduces is never stripped, so that formula
-    is dropped instead of binding to a sibling column. (`cadf9490` mapped again after the strip,
-    which bound both of those silently; replaced in the next commit.)
+    its base mapped before the strip, as on main; an unprefixed one is not, so it is stripped to
+    its base unmapped, as on main: the formula is dropped when the live Model lacks the base column,
+    and reads `[T::LEVEL]` with the alias warning when it has it. A suffix that a map value
+    introduces is never stripped, so that formula is dropped instead of binding to a sibling
+    column. (`cadf9490` mapped again after the strip, which bound both of those silently; replaced
+    in the next commit.)
+16. **Map key order changes the result.** With `{"LEVEL": "TIER", "LEVEL (Custom SQL Query8)":
+    "LEVEL_8"}` a prefixed `[T::LEVEL (Custom SQL Query8)]` gives `[T::TIER]` with the alias
+    warning, as on main; with the keys reversed it gives `[T::LEVEL_8]`. Skip the base rename in
+    `rewrite_expr_refs` (`reconcile.py:413`) when the full suffixed name is itself a map key, with a
+    test in both orders.
+17. **A chain within one map pass.** `{"LEVEL": "TIER", "TIER (Custom SQL Query8)": "Z"}` renames
+    the base of `[T::LEVEL (Custom SQL Query8)]` to `TIER`, then the second key matches the result:
+    the formula reads `[T::Z]` with the alias warning (main gives `[T::TIER]`, warned).
+    `validate_name_map` rejects only whole-name chains; check a suffixed key against the other
+    keys' targets too, or rename in one pass over the original refs.
+18. **`tableau/reconcile.py` is 504 lines**, over `check_file_size`'s 500-line warning. Item 4's
+    shared CSQ module is the natural place to move the suffix rules out.
+19. **The map-value test has one discriminating case.**
+    `test_merge_never_strips_a_suffix_a_map_value_introduced` with `{"LEVEL": "TIER", "X": …}`
+    drops the formula even without the keep-set guard; only the `{"X": …, "LEVEL": "TIER"}` order
+    catches that mutation. Say so in the test, or replace the first case with one the guard alone
+    decides.
 
 **Done when.** Each item is fixed with a test, or recorded here as declined with its reason.
 
