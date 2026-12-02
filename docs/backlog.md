@@ -556,6 +556,7 @@ are roughly ordered by value÷effort.
 | BL-671 | formula-fidelity: generated edge-case rows and counterexample shrinking | 2027-01-31 |
 | BL-672 | ossie-roundtrip: ANSI-only mode with a VALIDATE_ONLY import | 2027-01-31 |
 | BL-673 | MV semi-additive `first`/`last`: NULL sort-key placement unverified | 2027-01-31 |
+| BL-674 | Sisense HTML report: #746 follow-ups (tracebacks on odd widgets, board chosen by glob, raw panels, uv `python3`, preview dot, exact value titles, no shared row predicate) | 2027-01-31 |
 
 ### Tier 4 — Deferred
 
@@ -20406,3 +20407,37 @@ semi-additive measure over a nullable order dimension may pick a different row. 
 NULL period row in the fixture), record the rule, and refuse or annotate when the placements
 differ.
 
+## BL-674 — Sisense HTML report: #746 follow-ups `Tier 3`
+
+**Filed:** 2026-12-02. **Source:** the adversarial re-review of PR #746 (`agents/cli/ts-convert-from-sisense/scripts/render_report_html.py`), items the maintainer fixes on that PR left for later. **Target:** 2027-01-31.
+
+Line numbers are the renderer as merged with #746.
+- **Tracebacks on widgets the converter tolerates.** A value item whose `jaql` is not an object
+  (`"jaql": "x"`) raises `AttributeError` in `widget_values` (`:308`); a numeric widget title
+  raises `TypeError` in `same_widget` (`:263`). The converter converts both bundles (exit 0).
+  The script promises one line, never a traceback (`ReportError`): check the types and say which
+  widget.
+- **Liveboard chosen by glob.** `load_liveboard` (`:152`) takes the first `*.liveboard.tml` in
+  `--out-dir` by name, so a reused directory, or a run that emitted no board, can show an older
+  board's tiles. The converter writes `<_slug(report_name)>.liveboard.tml`
+  (`commands/sisense.py:261`), and `migration-report.json` carries `report_name`: read that file.
+- **Values read from raw panels.** `widget_values` (`:302`) walks `metadata.panels` itself, not
+  the fields the converter parsed (`parse_widget`, `parsing.py:356`), so the page can list a
+  value the converter never read or miss one it did. Read the parsed fields.
+- **The documented `python3` lacks ts-cli when ts-cli is a uv tool.** SKILL.md Step 4 runs
+  `python3 scripts/render_report_html.py`; after `uv tool install`, ts-cli lives only in the
+  tool's own environment, and the script's error does not say how to reach it. Document the uv
+  form.
+- **The preview badge has a green dot.** `.badge .dot` is always `var(--good)` (`style.css:50`),
+  including on "Preview: nothing imported or read back". Mute it in preview.
+- **Value titles compared exactly.** `bound_column` (`:324`) matches the Sisense value title
+  exactly against the tile column's `custom_name` or `name`. The converter's `_label_for`
+  (`target_fields.py:36-43`) strips the title and drops it when it equals the column name
+  ignoring case, so a value titled ` Cost ` or `visit cost` is on the tile but shows "Needs a
+  person". Normalise as `_label_for` does, through one helper both use.
+- **No shared predicate for which widgets get a report row.** `_widget_tiles`
+  (`target_answers.py:761`) decides it inline (a `WidgetsTabber` or `richtexteditor` becomes a
+  note tile with no row), and the renderer copies the list by hand (`CONTAINERS`, `:37`). Open PR
+  #779 makes a BloX text card a note tile with no row; once it lands, a report with such a card
+  stops lining up with the bundle's widgets and the renderer refuses it, until the list changes
+  too. Export one predicate from `target_answers` and use it in both.
