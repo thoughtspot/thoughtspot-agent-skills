@@ -2481,12 +2481,14 @@ nested entry under a key that names no datasource is refused, listing the names.
 To give the ThoughtSpot table a readable name over the physical table, use an object:
 `{"sqlproxy": {"name": "Orders", "db_table": "ORDERS"}}`. Joins, `column_id`s and
 formula scopes take the `name`; `fqn` and the Table's `db_table` take the `db_table`. A
-target with only `name` keeps the parsed `db_table`. build-model writes one Table per
+target with only `name` keeps the parsed `db_table`. A `db_table` (or a string target) is
+the bare table name: a dotted `SCHEMA.TABLE` is refused, since the Table takes its schema
+from `--schema`. build-model writes one Table per
 name, so a map that would put two physical tables under one name (or two names that
 make the same `<slug>.table.tml`) is refused before anything is written, checked over
 every datasource even with `--datasource`. Tables are compared by the `db_table` the
-Table TML gets (last segment, case kept): `ORDERS` and `ANALYTICS.PUBLIC.ORDERS` are one
-table, `orders` and `ORDERS` two. A name with non-ASCII characters gets a hash suffix
+Table TML gets (last segment, case kept): a map's `ORDERS` and a parsed
+`ANALYTICS.PUBLIC.ORDERS` are one table, `orders` and `ORDERS` two. A name with non-ASCII characters gets a hash suffix
 in its file name and `obj_id`, so two such names stay apart. Pass the same
 map to `ts tableau verify`, or a mapped table reads as dropped. Implemented by
 `resolve_table_name_maps()` / `table_name_map_for()` in the same module.

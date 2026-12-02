@@ -114,6 +114,17 @@ def _table_target(value) -> dict:
     return {"name": value.get("name") or value["db_table"], "db_table": value.get("db_table")}
 
 
+def _refuse_qualified_db_table(where: str, value) -> None:
+    """A target's ``db_table`` is a bare table name. The Table TML takes its
+    database and schema from ``--database``/``--schema``, so a dotted
+    ``SCHEMA.TABLE`` would lose its schema there while the Model's ``fqn`` kept
+    it: two different tables, with no error. Refused, naming the entry."""
+    db = _table_target(value).get("db_table")
+    if db and "." in db:
+        raise ValueError(f"{where}: db_table {db!r} is schema-qualified; give the table "
+                         "name alone (database and schema come from --database/--schema)")
+
+
 def resolve_table_name_maps(raw: dict, datasource_names: list[str]) -> dict[str, dict]:
     """Validate a ``--table-name-map`` document; returns ``{datasource or "": map}``.
 
@@ -123,10 +134,12 @@ def resolve_table_name_maps(raw: dict, datasource_names: list[str]) -> dict[str,
     datasource. Two datasources that both parse to ``sqlproxy`` need the second
     form to land on different tables. A target is a name (the ThoughtSpot table
     name and the physical ``db_table``), or ``{"name": ..., "db_table": ...}``
-    to set them separately; either key may be left out.
+    to set them separately; either key may be left out. The ``db_table`` (a
+    string target's value) is a bare table name: a dotted one is refused.
 
     Raises ``ValueError`` naming the problem: a document that is not an object,
-    a malformed target, or a nested map under a key that names no datasource.
+    a malformed target, a schema-qualified ``db_table``, or a nested map under a
+    key that names no datasource.
     """
     if not isinstance(raw, dict):
         raise ValueError("expected a JSON object")
@@ -137,8 +150,11 @@ def resolve_table_name_maps(raw: dict, datasource_names: list[str]) -> dict[str,
             bad = [k for k, v in value.items() if not _is_table_target(v)]
             if bad:
                 raise ValueError(f"datasource {key!r}: bad target for {', '.join(map(repr, bad))}")
+            for k, v in value.items():
+                _refuse_qualified_db_table(f"datasource {key!r} table {k!r}", v)
             maps[key] = dict(value)
         elif _is_table_target(value):
+            _refuse_qualified_db_table(repr(key), value)
             maps[""][key] = value
         elif isinstance(value, dict):
             raise ValueError(

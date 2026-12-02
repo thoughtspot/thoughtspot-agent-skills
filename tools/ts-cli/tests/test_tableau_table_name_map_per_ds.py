@@ -359,8 +359,6 @@ def test_physical_names_differing_only_in_case_conflict():
 
 
 @pytest.mark.parametrize("raw", [
-    {DS_A: {"sqlproxy": {"name": "Orders", "db_table": "ORDERS"}},
-     DS_B: {"sqlproxy": {"name": "Orders", "db_table": "DB.SCHEMA.ORDERS"}}},  # one table
     {DS_A: {"sqlproxy": "ORDERS_A"}, DS_B: {"sqlproxy": "ORDERS_B"}},
     {DS_A: {"sqlproxy": {"name": "注文", "db_table": "ORDERS_A"}},
      DS_B: {"sqlproxy": {"name": "返品", "db_table": "ORDERS_B"}}},
@@ -368,6 +366,41 @@ def test_physical_names_differing_only_in_case_conflict():
 def test_one_name_per_physical_table_is_no_conflict(raw):
     maps = resolve_table_name_maps(raw, [DS_A, DS_B])
     assert table_name_map_conflicts(_two_ds(), maps) == []
+
+
+@pytest.mark.parametrize("raw, where", [
+    ({DS_A: {"sqlproxy": {"name": "Orders", "db_table": "SALES.ORDERS"}}},
+     f"datasource {DS_A!r} table 'sqlproxy'"),
+    ({DS_A: {"sqlproxy": "ANALYTICS.SALES.ORDERS"}}, f"datasource {DS_A!r} table 'sqlproxy'"),
+    ({"sqlproxy": "SALES.ORDERS"}, "'sqlproxy'"),
+    ({"sqlproxy": {"db_table": "SALES.ORDERS"}}, "'sqlproxy'"),
+])
+def test_schema_qualified_db_table_is_refused_naming_the_entry(raw, where):
+    # The Table TML takes its schema from --schema, the Model fqn the raw value:
+    # a dotted target would bind the two to different tables.
+    with pytest.raises(ValueError) as exc:
+        resolve_table_name_maps(raw, [DS_A, DS_B])
+    msg = str(exc.value)
+    assert msg.startswith(where + ": db_table ") and "schema-qualified" in msg
+    assert "\n" not in msg
+
+
+def test_dotted_display_name_over_a_bare_db_table_is_accepted():
+    maps = resolve_table_name_maps(
+        {DS_A: {"sqlproxy": {"name": "Sales.Orders", "db_table": "ORDERS"}}}, [DS_A])
+    assert maps[DS_A] == {"sqlproxy": {"name": "Sales.Orders", "db_table": "ORDERS"}}
+
+
+def test_build_model_refuses_a_schema_qualified_map_target(tmp_path):
+    tmap = tmp_path / "map.json"
+    tmap.write_text(json.dumps({DS_A: {"sqlproxy": {"name": "Orders", "db_table": "SALES.ORDERS"}}}))
+    out = tmp_path / "out"
+    res = CliRunner().invoke(app, [
+        "tableau", "build-model", str(_twb(tmp_path)), "--connection", "CONN",
+        "--table-name-map", str(tmap), "--output-dir", str(out)])
+    assert res.exit_code == 1
+    assert "'SALES.ORDERS' is schema-qualified" in res.stderr
+    assert not list(out.glob("*.tml"))
 
 
 def test_bare_map_target_over_a_qualified_parse_table_is_one_table():
