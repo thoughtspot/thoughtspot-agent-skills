@@ -325,7 +325,8 @@ def parse_warehouse_columns(data) -> dict:
       - ``{"columns": [...]}``: a table-metadata response (Unity Catalog
         ``tables/get`` returns this shape); same as a bare list
       - ``{"<table name>": [...], ...}``: per table, keyed by the ThoughtSpot
-        table name AFTER ``--table-name-map`` is applied
+        table name AFTER ``--table-name-map`` is applied, or by its ``db_table``
+        (which differs under a ``{"name", "db_table"}`` target)
 
     Raises ``ValueError`` on anything else, so a malformed file fails loudly
     instead of silently disabling the binding.
@@ -352,11 +353,15 @@ def parse_warehouse_columns(data) -> dict:
     raise ValueError("expected a JSON list or object")
 
 
-def warehouse_columns_for(wh_map: dict, table_name: str) -> set[str]:
-    """The warehouse column set for one table: its own entry, else the unkeyed one."""
+def warehouse_columns_for(wh_map: dict, *table_names: str) -> set[str]:
+    """The warehouse column set for one table: the entry under the first of its
+    names that has one (ThoughtSpot name, then ``db_table``), else the unkeyed one."""
     if not wh_map:
         return set()
-    return wh_map.get(table_name) or wh_map.get("") or set()
+    for name in table_names:
+        if name and wh_map.get(name):
+            return wh_map[name]
+    return wh_map.get("") or set()
 
 
 def load_warehouse_columns(path: str) -> dict:
@@ -386,8 +391,13 @@ def resolve_bound_suffixed(
     if not warehouse_columns or len(ds.get("tables", [])) != 1:
         return set(), None
     from ts_cli.tableau.reconcile import bound_suffixed_columns
-    tbl = ds["tables"][0]["name"]
-    bound = bound_suffixed_columns(ds["columns"], warehouse_columns_for(warehouse_columns, tbl))
+    from ts_cli.tableau.tables import _parsed_db_table
+    t = ds["tables"][0]
+    tbl = t["name"]
+    # A display-name target ({"name", "db_table"}) leaves the db_table as the only
+    # name the warehouse knows; a parsed dotted db_table also matches by its last part.
+    names = (tbl, t.get("db_table"), _parsed_db_table(t))
+    bound = bound_suffixed_columns(ds["columns"], warehouse_columns_for(warehouse_columns, *names))
     return bound, (f"  Warehouse columns: {len(bound)} suffixed column(s) kept "
                    f"as distinct columns of {tbl}")
 

@@ -110,8 +110,8 @@ ts tableau build-model {workdir}/{workbook}.twb --connection "{connection_name}"
   --warehouse-columns {workdir}/warehouse_columns.json
 ```
 
-`warehouse_columns.json` is `{"<thoughtspot table name>": ["COL", "COL (Custom SQL Query8)", ...]}`
-(a bare list, or a `{"columns": [{"name": ...}]}` table-metadata response, also works). Get the
+`warehouse_columns.json` is `{"<thoughtspot table name>": ["COL", "COL (Custom SQL Query8)", ...]}`,
+keyed by the table name after `--table-name-map` or by its `db_table` (ts-cli v0.230.0+) (a bare list, or a `{"columns": [{"name": ...}]}` table-metadata response, also works). Get the
 names from the warehouse itself (for Databricks, the Unity Catalog table metadata;
 for Snowflake, `INFORMATION_SCHEMA.COLUMNS`); never from the TWB, which is the thing being
 checked. Keep the file in `{workdir}`, not `{output_dir}`. The stderr line
