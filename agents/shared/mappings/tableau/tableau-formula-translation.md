@@ -150,7 +150,11 @@ When a parameter and formula share the same name (e.g., both called "Metric"):
 - If the formula is a **pass-through** (just returns the parameter value: `[Metric]`),
   **omit the formula entirely** — consumers can reference the parameter directly.
 - If the formula is **substantive** (uses the parameter in a computation), **rename the
-  formula** by appending a suffix: `Metric Selection` or `Selected Metric`.
+  formula** by appending a suffix: `Metric Selection` or `Selected Metric`. Every other
+  formula's reference to it must use the new name. Rename it **before** Tableau references
+  resolve: once a calc reference and a `[Parameters].[…]` reference have both become
+  `[Metric]`, a reference left on the old name binds to the parameter and returns a wrong
+  number with no error (BL-668). `build-model` does this.
 
 Detect conflicts before TML generation and resolve them. An unresolved collision
 causes import failure with no clear error message. The `ts tableau translate-formulas`

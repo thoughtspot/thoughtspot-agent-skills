@@ -20252,6 +20252,8 @@ ThoughtSpot compares names case-insensitively (live 2026-12-02, validate-only im
 `Order Priority` beside formula `order priority`, and formula `Qty` beside parameter `QTY`, are
 both rejected). `resolve_name_collisions` in `ts_cli/formula_common.py` compares exactly.
 
+**Item 1 DONE (2026-12-02, ts-cli 0.228.3):** `tableau/params.py::rename_param_clashing_calcs` renames before `resolve_all_internal_refs`, which no longer rewrites a `[Parameters].[X]` reference; `verify` replays it. Left from item 1: `build-liveboard` reads neither this rename nor the column-clash `Formula X` one, so a tile on a renamed calc names the old caption (outcome not probed).
+
 **1. Silent wrong number (why Tier 2).** The pass renames a formula that shares a parameter's
 name to `<name> Selection`, but no caller rewrites references to the old name
 (`model_builder.py` accepts `formula_rename_map` and never uses it; `commands/tableau.py`

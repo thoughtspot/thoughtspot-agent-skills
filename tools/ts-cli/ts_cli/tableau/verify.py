@@ -74,6 +74,7 @@ from ts_cli.tableau.classify import (
     classify_formulas,
 )
 from ts_cli.tableau.naming import detect_name_clashes, disambiguate_sql_view_names
+from ts_cli.tableau.params import rename_param_clashing_calcs
 from ts_cli.tableau.dag import resolve_all_internal_refs
 from ts_cli.tableau.reconcile import drop_junk_formulas
 from ts_cli.tml_lint import lint_tml
@@ -552,6 +553,9 @@ def verify_conversion(parsed: dict, model_tml: dict) -> dict:
     if isinstance(parsed, dict) and parsed.get("datasources"):
         disambiguate_sql_view_names(parsed["datasources"])
     ds = _pick_datasource(parsed or {}, model.get("name", ""))
+    # `build-model` renames a calc that shares a parameter's name (BL-668); replay it,
+    # or the renamed calc reads as dropped. Idempotent.
+    rename_param_clashing_calcs(ds, (parsed or {}).get("parameters") or [])
 
     classified = classify_formulas(
         ds.get("calculated_fields", []), orphan_calcs=set(ds.get("orphan_calcs", [])))
