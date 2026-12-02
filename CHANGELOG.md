@@ -5,6 +5,14 @@ Skill-level changes are tracked in each skill's own `## Changelog` section.
 
 ---
 
+## 2026-12-02
+- fix: `ts tableau build-model` renames a calculation that shares a parameter's name before references resolve, so other formulas follow it to `<name> Selection`; they used to read the old name as the parameter (`QTY Doubled` became the constant 10 instead of SUM(QUANTITY) × 10) with no error, and `ts tableau verify` reported the renamed calculation as missing (BL-668 item 1). A Model built by an earlier version keeps the wrong formula on an `--existing-guid` re-run (existing formulas are not replaced): regenerate it, or look for a formula referencing `[<name>]` beside a `<name> Selection` formula, then check each against the workbook (correct parameter references match too)
+- chore: bump ts-cli to v0.228.3
+- fix: the Snowflake Semantic View converter keeps a moving window's frame (`N PRECEDING AND M FOLLOWING`; every frame was `-1 , 0`, which ThoughtSpot rejects), reads an `ORDER BY` with no frame as a running total, skips a fixed `PARTITION BY` on a cumulative or moving window instead of dropping it (YTD became a lifetime total; BL-242), skips LAG/LEAD-shaped frames, and notes the order grain on every window it emits (BL-323)
+- chore: bump ts-cli to v0.228.2
+- fix: the Databricks Metric View converter reads a dimension named by a direct dimension (`status_code: status`) or by a simple aggregate (`SUM(amount_usd)`) as that dimension, not a same-named source column (a measure filtered on such an alias returned 0 in ThoughtSpot); refuses a name matching a dimension it skipped; and skips a sum, average, count or the like over a partitioned LOD dimension, whose grain differs (MIN, MAX, COUNT(DISTINCT) and filter conditions still translate) (BL-629)
+- chore: bump ts-cli to v0.228.1
+
 ## 2026-11-27
 - feat: update ts-convert-from-sisense to v1.2.0 — Step 4 can render a `--target-model` run's `migration-report.json` as a one-page HTML report (`scripts/render_report_html.py`); outcomes come from each row's status and NEEDS REVIEW is never shown as carried
 - feat: `ts databricks verify` checks that a Model converted from a Databricks Metric View returns the Metric View's numbers. It runs each query shape with `MEASURE()` on the Metric View and with AgentQL on the imported Model, and compares every cell by its Databricks type (counts exactly, DECIMAL at its scale, text exactly, DOUBLE within 1e-9). The default shapes are the total, each dimension, each boolean flag filtered `= true` and `= false`, and a search filter on one dimension value; when no value qualifies and no flag filter compared data, the run reports `incomplete`, not a match. An MV measure or dimension the Model lacks fails the run unless the converter skipped it, as does an imported Model that differs from the TML file. `ts-convert-from-databricks-mv` runs it in a new Step 11c, after checking the data can show a difference (BL-639; skill v1.22.0)

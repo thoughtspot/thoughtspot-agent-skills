@@ -136,6 +136,8 @@ Each dimension entry:
 
 ```
 Is expr a direct column reference (single identifier, no functions)?
+  (A single name that is an earlier dimension's `name` is that dimension, not a
+  column: it becomes a formula referencing it — BL-629.)
   YES → ATTRIBUTE column
         name: use display_name; with none, use a name cased by its author (upper and
               lower case, no underscore: SKU Type) as written, and title-case any
@@ -203,8 +205,7 @@ three-part `catalog.schema.table` source. The other side may not hold `AND`, `OR
 `NOT`, `IS`, `IN`, `BETWEEN` or `LIKE`, which would regroup the comparison. The SQL may
 not hold a double quote, a brace or a backslash (ThoughtSpot strips a backslash in a
 template). A computed dimension that reads the whole-table dimension in any other form
-is skipped with the reason; a direct dimension or a partitioned LOD naming it still
-falls to a nonexistent column, which fails at import (BL-629). An `OVER ()` argument
+is skipped with the reason, and so is a direct dimension that only names it. An `OVER ()` argument
 naming an earlier dimension is skipped, because Databricks' reading of a name there is
 unprobed. An `OVER ()` dimension or a flag naming an earlier dimension that the
 converter skipped is skipped too, rather than read as the same-named source column. The
@@ -329,7 +330,10 @@ Is expr a simple aggregate? (single AGG function wrapping a column or simple exp
           Create a formulas[] entry with translated expression
 ```
 
-**Simple aggregate examples:**
+**Simple aggregate examples** (when the argument names a dimension rather than a source
+column, the aggregate is a formula over that dimension instead, e.g. `SUM(amount_usd)` →
+`sum ( [formula_Amount Usd] )`; over a partitioned LOD dimension `SUM`/`AVG`/`COUNT` and
+the like are skipped, because the row-versus-group grain differs — BL-629):
 
 | Measure `expr` | TS `aggregation` | TS column reference |
 |---|---|---|
