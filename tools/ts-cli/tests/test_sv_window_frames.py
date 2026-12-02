@@ -19,7 +19,6 @@ def _tw(spec: str, agg: str = "sum ( [T::x] )") -> str:
     ("ORDER BY d ROWS 3 PRECEDING", "moving_sum ( [T::x] , 3 , 0 , [T::d] )"),
     ("ORDER BY d ROWS BETWEEN 1 PRECEDING AND 1 FOLLOWING", "moving_sum ( [T::x] , 1 , 1 , [T::d] )"),
     ("ORDER BY d ROWS BETWEEN CURRENT ROW AND 2 FOLLOWING", "moving_sum ( [T::x] , 0 , 2 , [T::d] )"),
-    ("ORDER BY d ROWS BETWEEN 1 PRECEDING AND 1 PRECEDING", "moving_sum ( [T::x] , 1 , -1 , [T::d] )"),
 ])
 def test_moving_offsets_follow_the_frame(spec, ts):
     assert _tw(spec) == ts
@@ -39,7 +38,10 @@ def test_running_total(spec):
     ("PARTITION BY y ORDER BY d ROWS BETWEEN UNBOUNDED PRECEDING AND CURRENT ROW", "PARTITION BY"),
     ("PARTITION BY y ORDER BY d ROWS BETWEEN 2 PRECEDING AND CURRENT ROW", "PARTITION BY"),
     ("ORDER BY d DESC ROWS BETWEEN 2 PRECEDING AND CURRENT ROW", "DESC"),
-    ("ORDER BY d, e ROWS BETWEEN 2 PRECEDING AND CURRENT ROW", "several columns"),
+    ("ORDER BY d ROWS BETWEEN 1 PRECEDING AND 1 PRECEDING", "LAG/LEAD"),
+    ("ORDER BY d ROWS BETWEEN 1 FOLLOWING AND 1 FOLLOWING", "LAG/LEAD"),
+    ("ORDER BY COALESCE(a, b) ROWS BETWEEN 2 PRECEDING AND CURRENT ROW", "expression"),
+    ("PARTITION BY EXCLUDING c ORDER BY d", "EXCLUDING its"),
     ("ORDER BY d RANGE BETWEEN INTERVAL 7 DAYS PRECEDING AND CURRENT ROW", "RANGE"),
     ("ORDER BY d ROWS BETWEEN 2 PRECEDING AND UNBOUNDED FOLLOWING", "UNBOUNDED FOLLOWING"),
 ])
@@ -50,3 +52,41 @@ def test_unmappable_windows_are_refused(spec, why):
 
 def test_unordered_partition_is_still_a_group_function():
     assert _tw("PARTITION BY r") == "group_sum ( [T::x] , [T::r] )"
+
+
+# --- PR #776 review round 1 --------------------------------------------------------
+def test_a_column_named_range_is_not_the_frame():
+    assert _tw("PARTITION BY products.range") == "group_sum ( [T::x] , [T::products.range] )"
+    with pytest.raises(UntranslatableError, match="PARTITION BY"):
+        _tw("PARTITION BY products.range ORDER BY d ROWS BETWEEN UNBOUNDED PRECEDING AND CURRENT ROW")
+    assert _tw('ORDER BY d ROWS BETWEEN 2 PRECEDING AND CURRENT ROW') == \
+        "moving_sum ( [T::x] , 2 , 0 , [T::d] )"
+    assert _tw('PARTITION BY t."Price Range"') == 'group_sum ( [T::x] , [T::t."Price Range"] )'
+
+
+def test_multi_column_excluding_keeps_every_order_column():
+    assert _tw("PARTITION BY EXCLUDING y, d ORDER BY y, d ROWS BETWEEN UNBOUNDED PRECEDING "
+               "AND CURRENT ROW") == "cumulative_sum ( [T::x] , [T::y] , [T::d] )"
+
+
+def test_an_expression_after_over_is_refused():
+    from ts_cli.sv_window import _extract_over_clause, _find_over_split
+    expr = "SUM(m) OVER (PARTITION BY c) * 100"
+    with pytest.raises(UntranslatableError, match="continuing after OVER"):
+        _extract_over_clause(expr, _find_over_split(expr))
+
+
+def test_an_emitted_window_carries_the_grain_note_end_to_end():
+    from tests.test_sv_translate import _parsed_window
+    from ts_cli.sv_translate import translate_sv_formulas
+    parsed = _parsed_window()
+    parsed["metrics"].append(dict(
+        parsed["metrics"][0], source_column="RUNNING", alias_name="running",
+        expr="SUM(orders.AMOUNT) OVER (PARTITION BY EXCLUDING orders.ORDER_DATE "
+             "ORDER BY orders.ORDER_DATE ROWS BETWEEN UNBOUNDED PRECEDING AND CURRENT ROW)"))
+    out = translate_sv_formulas(parsed)
+    running = next(e for e in out["translated"] if e["name"] == "RUNNING")
+    assert running["ts_expr"].startswith("cumulative_sum (")
+    assert any("BL-323" in a for a in running["annotations"])
+    regional = next(e for e in out["translated"] if e["name"] == "REGIONAL_TOTAL")
+    assert not any("BL-323" in a for a in regional["annotations"])

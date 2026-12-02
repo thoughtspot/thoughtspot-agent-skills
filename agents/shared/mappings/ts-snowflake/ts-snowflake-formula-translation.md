@@ -568,25 +568,15 @@ Match the outer window function to determine the ThoughtSpot function name:
 
 **Reverse translation — ORDER BY only (no PARTITION BY EXCLUDING):**
 
-When the SV metric uses `ORDER BY` with `ROWS BETWEEN UNBOUNDED PRECEDING` but has
-NO `PARTITION BY EXCLUDING` clause, `cumulative_sum` is not the correct translation.
-ThoughtSpot's `cumulative_sum` always dynamically adds query dimensions to the
-partition — which changes the semantics when no EXCLUDING is specified.
-
-Use `moving_sum` with `group_aggregate` for explicit grain control:
-
-```
-SUM(tbl.metric) OVER (
-  ORDER BY tbl.order_col
-  ROWS BETWEEN UNBOUNDED PRECEDING AND CURRENT ROW
-)
-→ moving_sum (
-    group_aggregate ( sum ( [T::col] ) , { [T::PK] } , query_filters ( ) ) ,
-    -1 ,
-    0 ,
-    [T::order_col]
-  )
-```
+`SUM(tbl.metric) OVER (ORDER BY tbl.order_col ROWS BETWEEN UNBOUNDED PRECEDING AND CURRENT
+ROW)`, or the same with no frame (SQL's default), translates to
+`cumulative_sum ( [T::col] , [T::order_col] )` with a grain note (BL-323). The source runs
+one window across every other dimension; ThoughtSpot's `cumulative_*` partitions by the
+other dimensions the search carries. They agree when the search groups by the order column
+alone. **Corrected 2026-11-28:** this section prescribed
+`moving_sum ( group_aggregate ( … ) , -1 , 0 , [T::order_col] )`, which ThoughtSpot rejects at
+query time (`INVALID_WINDOWING_FUNCTION_ARGUMENTS`, live), and a `group_aggregate` fixes the
+measure's grain, not the window's partition.
 
 **Decision table for cumulative reverse translation:**
 
@@ -596,7 +586,10 @@ SUM(tbl.metric) OVER (
 | `ORDER BY dim ROWS UNBOUNDED PRECEDING` (no PARTITION BY), or `ORDER BY dim` with no frame (SQL's default frame) | `cumulative_sum ( [T::col] , [T::dim] )` | The partition comes from the search, as with EXCLUDING. **Corrected 2026-11-28:** this row said `moving_sum ( … , -1 , 0 , … )`; ThoughtSpot rejects that window at query time (`INVALID_WINDOWING_FUNCTION_ARGUMENTS`, live on the internal cluster) |
 | `PARTITION BY dim1 ORDER BY dim2 ROWS UNBOUNDED PRECEDING` (fixed partition) | **Refused** by `translate-formulas` (BL-242), with the reason | No native form: a window cannot declare its own partition — see the caveat below |
 
-Verified 2026-07-10 on SE cluster: `moving_sum(group_aggregate(sum([PAYROLL_COMPANIES::FAILED_PAYROLLS]), {[PAYROLL_COMPANIES::PAYROLL_COMPANY_ID]}, query_filters()), -1, 0, [PAYROLL_COMPANIES::PAYROLL_COMPANY_CREATED_AT])` — compiles and imports via TML.
+The `moving_sum ( group_aggregate ( … ) , -1 , 0 , … )` form this table used to give
+imported via TML (2026-07-10) but fails at query time: `( -1 , 0 )` starts the frame after
+it ends, and ThoughtSpot rejects it (`INVALID_WINDOWING_FUNCTION_ARGUMENTS`, live
+2026-11-28). Import acceptance is not query validity.
 
 **Why the fixed-partition row is refused (2026-07-30; refused in code since 2026-11-28).**
 The form this row used to give was an approximation, not an equivalence: `group_aggregate` fixes the grain of the **measure** being windowed; it does not
@@ -710,8 +703,11 @@ SUM(metric) OVER (
 → moving_sum(measure_column, 2, 0, dim1)
 ```
 
-Convert SQL frame bounds back to TS args: `PRECEDING n` → positive `n`,
-`CURRENT ROW` → `0`, `FOLLOWING n` → negative `-n`.
+Convert SQL frame bounds back to TS args with the two-row table above: the start bound
+`n PRECEDING` → `n`, `n FOLLOWING` → `-n`; the end bound `n FOLLOWING` → `n`,
+`n PRECEDING` → `-n`; `CURRENT ROW` → `0` for either. So
+`ROWS BETWEEN 1 PRECEDING AND 1 FOLLOWING` → `( 1 , 1 )`. A frame that leaves out the
+current row (a LAG or LEAD) is refused: BL-323.
 
 ### Rank Functions
 

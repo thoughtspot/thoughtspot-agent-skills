@@ -5,8 +5,8 @@ Skill-level changes are tracked in each skill's own `## Changelog` section.
 
 ---
 
-## 2026-11-28
-- fix: the Snowflake Semantic View converter keeps a moving window's frame (`N PRECEDING AND M FOLLOWING`; every frame was `-1 , 0`, which ThoughtSpot rejects), reads an `ORDER BY` with no frame as a running total, not a grand total, and skips a fixed `PARTITION BY` on a cumulative or moving window instead of dropping it (YTD became a lifetime total; BL-242)
+## 2026-12-02
+- fix: the Snowflake Semantic View converter keeps a moving window's frame (`N PRECEDING AND M FOLLOWING`; every frame was `-1 , 0`, which ThoughtSpot rejects), reads an `ORDER BY` with no frame as a running total, skips a fixed `PARTITION BY` on a cumulative or moving window instead of dropping it (YTD became a lifetime total; BL-242), skips LAG/LEAD-shaped frames, and notes the order grain on every window it emits (BL-323)
 - chore: bump ts-cli to v0.228.2
 
 ## 2026-11-27

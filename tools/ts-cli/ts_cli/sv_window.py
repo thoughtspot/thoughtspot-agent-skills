@@ -98,16 +98,43 @@ def _extract_over_clause(expr: str, over_pos: int) -> tuple[str, str]:
             depth -= 1
             if depth == 0:
                 inner = rest[1:i].strip()
+                if rest[i + 1:].strip():
+                    # `SUM(m) OVER (…) * 100` or `… / SUM(m) OVER ()`: the tail would
+                    # be dropped, so the whole expression is refused
+                    raise UntranslatableError(
+                        "an expression continuing after OVER (...) has no translation "
+                        "here (only a single windowed aggregate is mapped)")
                 return agg_sql, inner
     raise UntranslatableError("OVER clause: unbalanced parentheses")
 
 
+def _mask_quoted(text: str) -> str:
+    """Same-length copy with quoted text ('…', "…") blanked, so keywords inside a
+    quoted name or literal are not read as clauses."""
+    out, quote = [], None
+    for ch in text:
+        if quote:
+            out.append(" " if ch != quote else ch)
+            if ch == quote:
+                quote = None
+        else:
+            out.append(ch)
+            if ch in "'\"":
+                quote = ch
+    return "".join(out)
+
+
+_FRAME_KW_RE = re.compile(r"\b(ROWS|RANGE)\s+(?=BETWEEN\b|UNBOUNDED\b|CURRENT\b|\d)")
+
+
 def _clause_boundaries(upper: str) -> tuple:
-    """Find regex match positions for PARTITION BY, ORDER BY, and the frame
-    (ROWS or RANGE)."""
-    pb = re.search(r"\bPARTITION\s+BY\b", upper)
-    ob = re.search(r"\bORDER\s+BY\b", upper)
-    rows = re.search(r"\b(ROWS|RANGE)\b", upper)
+    """Find PARTITION BY, ORDER BY and the frame (ROWS or RANGE). Searched with quoted
+    text blanked, and the frame only after ORDER BY and only when a bound follows, so a
+    column named `range` is not read as the frame."""
+    masked = _mask_quoted(upper)
+    pb = re.search(r"\bPARTITION\s+BY\b", masked)
+    ob = re.search(r"\bORDER\s+BY\b", masked)
+    rows = _FRAME_KW_RE.search(masked, ob.end()) if ob else None
     return pb, ob, rows
 
 
@@ -119,7 +146,7 @@ def _parse_partition_cols(spec: str, start: int, end: int) -> list[str]:
 def _parse_order_cols(spec: str, start: int, end: int) -> list[dict]:
     text = spec[start:end].strip()
     cols: list[dict] = []
-    for part in text.split(","):
+    for part in _split_top_level(text):
         part = part.strip()
         if not part:
             continue
@@ -130,6 +157,22 @@ def _parse_order_cols(spec: str, start: int, end: int) -> list[dict]:
                 direction = t.lower()
         cols.append({"col": tokens[0], "dir": direction})
     return cols
+
+
+def _split_top_level(text: str) -> list[str]:
+    parts, depth, cur = [], 0, []
+    for ch in text:
+        if ch == "(":
+            depth += 1
+        elif ch == ")":
+            depth -= 1
+        if ch == "," and not depth:
+            parts.append("".join(cur))
+            cur = []
+        else:
+            cur.append(ch)
+    parts.append("".join(cur))
+    return parts
 
 
 _BOUND_RE = re.compile(r"^(UNBOUNDED|\d+)\s+(PRECEDING|FOLLOWING)$|^CURRENT\s+ROW$")
@@ -215,15 +258,32 @@ def _refuse_unmappable_order(partition: list, order: list) -> None:
     by one column (thoughtspot-formula-patterns.md, Window Functions, 2026-07-30).
     `PARTITION BY EXCLUDING <dim>` (the query's dimensions minus <dim>) is that same
     query partition, so it passes; a fixed PARTITION BY does not."""
-    if any(not p.upper().startswith("EXCLUDING") for p in partition):
+    if partition and _excluded(partition) != [o["col"].casefold() for o in order]:
         raise UntranslatableError(
-            "a running or moving window with an explicit PARTITION BY has no native "
-            "ThoughtSpot form (the partition comes from the search); build it as a "
-            "sql_*_aggregate_op pass-through wrapped in group_aggregate")
-    if len(order) != 1 or order[0]["dir"] != "asc":
+            "a running or moving window with a PARTITION BY other than EXCLUDING its "
+            "own ORDER BY columns has no native ThoughtSpot form (the partition comes "
+            "from the search); build it as a sql_*_aggregate_op pass-through wrapped in "
+            "group_aggregate")
+    if any(not _PLAIN_COL_RE.match(o["col"]) for o in order):
         raise UntranslatableError(
-            "a running or moving window ordered DESC or by several columns has no "
-            "ThoughtSpot form (moving_* / cumulative_* order ascending by one column)")
+            "a running or moving window ordered by an expression has no ThoughtSpot "
+            "form (moving_* / cumulative_* order by columns)")
+    if any(o["dir"] != "asc" for o in order):
+        raise UntranslatableError(
+            "a running or moving window ordered DESC has no ThoughtSpot form "
+            "(moving_* / cumulative_* order ascending)")
+
+
+_PLAIN_COL_RE = re.compile(r'^(?:"[^"]+"|[A-Za-z_][\w$]*)(?:\.(?:"[^"]+"|[A-Za-z_][\w$]*))*$')
+
+
+def _excluded(partition: list[str]) -> list[str] | None:
+    """The column list of `PARTITION BY EXCLUDING a, b`, casefolded; None for any
+    other partition."""
+    m = re.match(r"(?i)^EXCLUDING\s+(.+)$", partition[0].strip())
+    if not m:
+        return None
+    return [c.strip().casefold() for c in [m.group(1), *partition[1:]]]
 
 
 def _translate_window(
@@ -245,17 +305,23 @@ def _translate_window(
         if fn is None:
             raise UntranslatableError(
                 f"cumulative window for '{agg_fn}' not mapped")
-        order_col = resolver(order[0]["col"])
-        return f"{fn} ( {inner} , {order_col} )"
+        cols = " , ".join(resolver(o["col"]) for o in order)
+        return f"{fn} ( {inner} , {cols} )"
 
     if kind == "moving":
         fn = _AGG_TO_MOVING.get(agg_fn)
         if fn is None:
             raise UntranslatableError(
                 f"moving window for '{agg_fn}' not mapped")
-        order_col = resolver(order[0]["col"])
-        return (f"{fn} ( {inner} , {frame['preceding']} , {frame['following']} , "
-                f"{order_col} )")
+        if frame["preceding"] < 0 or frame["following"] < 0:
+            # BL-323: a frame that leaves out the current row is a LAG/LEAD; as a
+            # row-positional moving_* it is valid only at the order grain (BL-322)
+            raise UntranslatableError(
+                "a window frame that leaves out the current row is a LAG/LEAD, which "
+                "moving_* reproduces only at the order column's own grain (BL-322, "
+                "BL-323); build it with a date-shifted join instead")
+        cols = " , ".join(resolver(o["col"]) for o in order)
+        return f"{fn} ( {inner} , {frame['preceding']} , {frame['following']} , {cols} )"
     if kind == "other":
         raise UntranslatableError(
             f"window frame {frame.get('unit', '')} with these bounds has no ThoughtSpot "

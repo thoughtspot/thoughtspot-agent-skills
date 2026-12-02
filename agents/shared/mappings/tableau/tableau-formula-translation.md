@@ -915,7 +915,9 @@ moving_sum ( measure , start_offset , end_offset , sort_attr1 [, sort_attr2 ...]
 ```
 
 - `start_offset` = rows before current row (positive integer; Tableau uses negative → negate)
-- `end_offset` = rows after current row (0 = current row, negative in Tableau → negate)
+- `end_offset` = rows after current row (0 = current row; Tableau's end offset already counts
+  forward, so it keeps its sign — live 2026-11-28: ThoughtSpot `( 3 , 3 )` generates
+  `ROWS BETWEEN 3 PRECEDING AND 3 FOLLOWING`)
 - `sort_attr` = the attribute(s) that define the row ordering
 
 ### Offset conversion (Tableau → ThoughtSpot)
@@ -923,7 +925,7 @@ moving_sum ( measure , start_offset , end_offset , sort_attr1 [, sort_attr2 ...]
 | Tableau offset pair | ThoughtSpot (start, end) | Meaning |
 |---|---|---|
 | `-3, 0` | `3, 0` | 3 rows before through current row |
-| `-3, 3` | `3, -3` | 3 rows before through 3 rows after |
+| `-3, 3` | `3, 3` | 3 rows before through 3 rows after (`3, -3` would be a lag of 3) |
 | `0, 0` | `0, 0` | Current row only |
 | `FIRST(), 0` | Use `cumulative_*` instead | From first row to current |
 
