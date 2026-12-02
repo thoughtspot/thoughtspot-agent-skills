@@ -585,17 +585,42 @@ def _register_dimension(dim: dict, by_name: dict, skip_names: set, visible: dict
         lod_refs.add(ref)
 
 
-_ROW_SAFE_AGGS = ("min", "max", "unique count", "condition")
+_AGGREGATES = {"sum", "average", "count", "min", "max", "median", "stddev", "variance",
+               "unique count", "sum_if", "count_if", "average_if", "min_if", "max_if",
+               "stddev_if", "variance_if", "unique_count_if"}
+_ROW_SAFE_AGGS = ("min", "max", "unique count", "condition", None)
 _FN_BEFORE_RE = re.compile(r"(unique count|[a-z_]+)\s*$")
 
 
+def _mask_for_scan(expr: str) -> str:
+    """Same-length copy with string literals and [ … ] reference contents blanked, so a
+    bracket or comma inside one is not read as formula syntax."""
+    masked = list(mask_string_literals(expr))
+    depth = 0
+    for i, ch in enumerate(masked):
+        if ch == "[":
+            depth += 1
+        elif ch == "]":
+            depth -= 1
+        elif depth:
+            masked[i] = " "
+    return "".join(masked)
+
+
+def _call_at(masked: str, open_pos: int) -> str | None:
+    m = _FN_BEFORE_RE.search(masked[:open_pos].rstrip())
+    return m.group(1) if m else None
+
+
 def _enclosing_function(expr: str, pos: int) -> str | None:
-    """The function whose argument list holds expr[pos], skipping plain brackets. A
-    position in the condition (first argument) of a `*_if` reads as "condition": it
-    filters rows and does not aggregate the value."""
+    """The nearest AGGREGATE whose argument list holds expr[pos], walking out through
+    row-level calls and plain brackets. "condition" when the position is a filter: the
+    first argument of a `*_if`, or the condition of an `if ( … )`. None at top level
+    (an ANY_VALUE inline, a row reference)."""
+    masked = _mask_for_scan(expr)
     depth, commas = 0, 0
     for i in range(pos - 1, -1, -1):
-        ch = expr[i]
+        ch = masked[i]
         if ch == ")":
             depth += 1
         elif ch == "," and not depth:
@@ -604,10 +629,14 @@ def _enclosing_function(expr: str, pos: int) -> str | None:
             if depth:
                 depth -= 1
                 continue
-            m = _FN_BEFORE_RE.search(expr[:i].rstrip())
-            if m:
-                fn = m.group(1)
-                return "condition" if fn.endswith("_if") and not commas else fn
+            fn = _call_at(masked, i)
+            if fn == "if" or (fn and fn.endswith("_if") and not commas):
+                return "condition"
+            if fn and fn.startswith(("cumulative_", "moving_")):
+                # a running or moving MIN/MAX agrees at either grain; SUM/AVERAGE adds
+                return "max" if fn.endswith(("_min", "_max")) else fn
+            if fn in _AGGREGATES:
+                return fn
             commas = 0
     return None
 
@@ -629,7 +658,7 @@ def _refuse_aggregates_over_lods(translated: list, skipped: list, skip_names: se
         expr = entry.get("ts_expr") or ""
         for ref in lod_refs:
             fns = {_enclosing_function(expr, p) for p in _find_all(expr, ref)}
-            bad = sorted(str(f) for f in fns if f not in _ROW_SAFE_AGGS)
+            bad = sorted(f for f in fns if f not in _ROW_SAFE_AGGS)
             if bad:
                 translated.remove(entry)
                 skipped.append({"name": entry["name"], "role": "measure", "reason":
@@ -674,6 +703,12 @@ def _translate_metric_view(parsed: dict, tables: dict, allow_row_lag: bool) -> d
     visible = _DIM_REFS.get()  # the dict set for this run, filled in place
     lods = whole_table_lods(parsed)
     lod_refs: set[str] = set()  # partitioned-LOD dimensions and those built on them
+    for u in parsed.get("unsupported") or []:
+        # parse-mv dropped these; Databricks still reads the name as the dimension.
+        # Their position is lost, so they are refused everywhere (over-refusing only
+        # an earlier dimension naming a later one, which is loud).
+        if u.get("kind") == "dimension":
+            visible.setdefault(str(u["name"]).casefold(), _SKIPPED)
     for dim in parsed["dimensions"]:
         _translate_item(lambda: _translate_dimension_in_mv(dim, parsed, tables, lods),
                         dim["name"], "dimension",

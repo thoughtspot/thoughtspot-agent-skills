@@ -378,3 +378,65 @@ def test_a_skipped_dimension_is_never_read_as_the_column():
                             "n_status", "max_status"}
     assert all("skipped" in skipped[n] for n in skipped if n != "status")
     assert done["raw"]["output_kind"] == "column"
+
+
+# --- PR #775 review round 2 -------------------------------------------------------
+_R2_MV = """
+version: 1.1
+source: cat.sch.orders
+dimensions:
+  - name: region
+    expr: source.region
+  - name: order_date
+    expr: source.order_date
+  - name: region_total
+    expr: SUM(source.amount) OVER (PARTITION BY region)
+  - name: rt
+    expr: region_total
+measures:
+  - name: lit_max
+    expr: SUM(region_total) FILTER (WHERE region = 'max(')
+  - name: comma_cond
+    expr: SUM(source.amount) FILTER (WHERE region = 'A,B' AND region_total > 100)
+  - name: case_cond
+    expr: SUM(CASE WHEN region_total > 100 THEN source.amount ELSE 0 END)
+  - name: max_round
+    expr: MAX(ROUND(region_total, 0))
+  - name: q
+    expr: SUM(source.amount)
+  - name: ratio_alias
+    expr: MEASURE(q) / ANY_VALUE(rt)
+  - name: rt_cum
+    expr: SUM(region_total)
+    window:
+      - order: order_date
+        range: cumulative
+        semiadditive: last
+"""
+
+
+def test_lod_check_reads_past_literals_and_row_functions():
+    done, skipped = _run_mv(_R2_MV)
+    assert "partitioned LOD" in skipped["lit_max"]       # 'max(' inside a literal
+    assert "partitioned LOD" in skipped["rt_cum"]        # a running SUM adds the LOD
+    for name in ("comma_cond", "case_cond", "max_round", "ratio_alias"):
+        assert name in done, name
+
+
+def test_a_dimension_parse_mv_dropped_is_refused():
+    mv = """
+version: 1.1
+source: cat.sch.orders
+dimensions:
+  - name: status
+    expr: CASE WHEN source.status IN (SELECT code FROM cat.sch.codes) THEN 'Open' ELSE 'Closed' END
+  - name: status_code
+    expr: status
+measures:
+  - name: open_orders
+    expr: COUNT(1) FILTER (WHERE status_code = 'Open')
+  - name: n_status
+    expr: COUNT(DISTINCT status)
+"""
+    _, skipped = _run_mv(mv)
+    assert {"status_code", "open_orders", "n_status"} <= set(skipped)
