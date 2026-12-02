@@ -20351,10 +20351,12 @@ re-review (head `f4ef5f74`).
 14. **Unnumbered suffix wording.** README's "not stripped either way" holds in GENERATE only; merge
     mode strips it, and with the flag an unnumbered column reports "0 kept" and its ref still warns.
     Folds into item 4.
-15. **`--reconcile-table` with `--warehouse-columns`.** `apply_reconciliation`'s `::COL\b` match
-    reads a kept `[T::LEVEL (Custom SQL Query8)]` as a ref to `LEVEL`: the formula is dropped when
-    the target lacks `LEVEL`, and `--column-name-map {"LEVEL": "TIER"}` rewrites it to a column no
-    table has. Undocumented combination; loud at import.
+15. ~~**`--reconcile-table` with `--warehouse-columns`.**~~ **Fixed in #778 (maintainer
+    commit).** `apply_reconciliation` and `rewrite_expr_refs` matched `::COL\b`, which read a kept
+    `[T::LEVEL (Custom SQL Query8)]` as a ref to `LEVEL`, and in merge mode `--column-name-map
+    {"LEVEL": "TIER"}` then moved it onto `TIER` with no warning. Both now match the whole ref
+    (`::COL(?=\])`); merge mode re-applies the map after the suffix strip, so a suffix the live
+    model lacks still follows the map as before.
 
 **Done when.** Each item is fixed with a test, or recorded here as declined with its reason.
 

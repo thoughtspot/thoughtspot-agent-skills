@@ -526,7 +526,7 @@ def _merge_flow(
             )
 
     ctx = collect_existing_model_context(existing_tml)
-    formula_dicts, bare_fixed = prepare_formulas_for_merge(cleaned_formulas, ctx)
+    formula_dicts, bare_fixed = prepare_formulas_for_merge(cleaned_formulas, ctx, column_name_map)
     if bare_fixed:
         typer.echo(f"  Fixed bare refs in {bare_fixed} formulas", err=True)
 

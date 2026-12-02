@@ -31,9 +31,11 @@ from ts_cli.tableau.build_model import (
     warehouse_columns_for,
 )
 from ts_cli.tableau.reconcile import (
+    apply_reconciliation,
     bound_suffixed_columns,
     clean_columns,
     has_unbound_suffixed_ref,
+    rewrite_expr_refs,
     strip_suffix_in_expr,
 )
 from ts_cli.tableau.validate import validate_pre_import
@@ -433,3 +435,110 @@ def test_build_model_sqlproxy_keyed_by_mapped_table_name(tmp_path, key, bound):
         assert dbs == ["LEVEL", "SALES"]
         assert "Custom SQL Query" not in expr
         assert "Validation warnings" in res.stderr
+
+
+# --- merge mode with --column-name-map: whole-ref matching ------------------
+# A map key names a whole column. `::LEVEL\b` matched inside the kept
+# `[T::LEVEL (Custom SQL Query8)]` and moved it onto `TIER (Custom SQL Query8)`,
+# which the live model lacks, so the suffix was stripped and the formula read
+# TIER with no warning.
+
+def test_rewrite_leaves_a_suffixed_ref_to_a_kept_column_alone():
+    expr = f"[T::{LEVEL8}] = 'x' and [T::LEVEL] = 'y'"
+    assert rewrite_expr_refs(expr, {"LEVEL": "TIER"}) == f"[T::{LEVEL8}] = 'x' and [T::TIER] = 'y'"
+
+
+def test_rewrite_matches_a_map_key_ending_in_a_paren():
+    # `\b` after `)` never matched before `]`, so this key never applied
+    assert rewrite_expr_refs(f"[T::{LEVEL8}] = 'x'", {LEVEL8: "LEVEL_8"}) == "[T::LEVEL_8] = 'x'"
+
+
+def test_reconcile_drop_matches_whole_refs_only():
+    # a dropped LEVEL must not drop a formula on the kept suffixed column
+    cols = [{"name": "LEVEL", "db_column_name": "LEVEL"},
+            {"name": LEVEL8, "db_column_name": LEVEL8}]
+    formulas = [{"name": "F", "expr": f"[T::{LEVEL8}] = 'x'"}]
+    _, kept, dropped = apply_reconciliation(cols, formulas, {LEVEL8}, {})
+    assert dropped == {"columns": ["LEVEL"], "formulas": []}
+    assert kept[0]["expr"] == f"[T::{LEVEL8}] = 'x'"
+
+
+MULTI_TWB = f"""<?xml version='1.0'?>
+<workbook>
+  <datasource name='federated.a' caption='Orders'>
+    <connection class='federated'>
+      <relation name='T' type='table' table='[db].[s].[T]'/>
+      <relation name='U' type='table' table='[db].[s].[U]'/>
+      <metadata-records>
+        <metadata-record class='column'><remote-name>LEVEL</remote-name><local-name>[LEVEL]</local-name><parent-name>[T]</parent-name><local-type>string</local-type></metadata-record>
+        <metadata-record class='column'><remote-name>LEVEL</remote-name><local-name>[{LEVEL8}]</local-name><parent-name>[T]</parent-name><local-type>string</local-type></metadata-record>
+        <metadata-record class='column'><remote-name>ID</remote-name><local-name>[ID]</local-name><parent-name>[T]</parent-name><local-type>integer</local-type></metadata-record>
+        <metadata-record class='column'><remote-name>UID</remote-name><local-name>[UID]</local-name><parent-name>[U]</parent-name><local-type>integer</local-type></metadata-record>
+      </metadata-records>
+      <object-graph><relationships><relationship><expression op='='><expression op='[ID]'/><expression op='[UID]'/></expression></relationship></relationships></object-graph>
+    </connection>
+    <column name='[LEVEL]' datatype='string' role='dimension'/>
+    <column name='[{LEVEL8}]' datatype='string' role='dimension'/>
+    <column name='[ID]' datatype='integer' role='dimension'/>
+    <column name='[UID]' datatype='integer' role='dimension'/>
+    <column name='[Is Campaign]' datatype='integer' role='measure' caption='Is Campaign'>
+      <calculation class='tableau' formula="IF [{LEVEL8}] = 'campaign' THEN 1 ELSE 0 END"/>
+    </column>
+  </datasource>
+</workbook>
+"""
+
+
+def _merge(tmp_path, monkeypatch, live_cols, column_map):
+    """Merge MULTI_TWB into a mocked live model; return (merged exprs, result)."""
+    import ts_cli.model_builder as model_builder
+    from ts_cli.commands import tableau as tableau_cmd
+    monkeypatch.setattr(tableau_cmd, "_export_model_tml", lambda guid, profile: {"model": {
+        "name": "M", "model_tables": [{"name": "T"}, {"name": "U"}],
+        "columns": [{"name": c, "column_id": f"T::{c}"} for c in live_cols]
+                   + [{"name": "UID", "column_id": "U::UID"}],
+        "formulas": [], "parameters": []}})
+    merged = {}
+    real_merge = model_builder.merge_formulas_into_model
+
+    def spy(existing, kept):
+        merged.update({k["name"]: k["expr"] for k in kept})
+        return real_merge(existing, kept)
+
+    monkeypatch.setattr(model_builder, "merge_formulas_into_model", spy)
+    twb = tmp_path / "wb.twb"
+    twb.write_text(MULTI_TWB)
+    args = ["tableau", "build-model", str(twb), "--existing-guid", "G", "--profile", "p",
+            "--output-dir", str(tmp_path / "o"), "--dry-run"]
+    if column_map is not None:
+        cmap = tmp_path / "map.json"
+        cmap.write_text(json.dumps(column_map))
+        args += ["--column-name-map", str(cmap)]
+    res = runner.invoke(app, args)
+    assert res.exit_code == 0, res.stdout + res.stderr
+    return merged, json.loads(res.stdout)[0]
+
+
+def _csq_warned(result):
+    return any("Unresolved Custom SQL Query alias" in w
+               for e in result.get("validation_warnings", []) for w in e.get("warnings", []))
+
+
+def test_merge_column_map_keeps_a_ref_to_the_live_suffixed_column(tmp_path, monkeypatch):
+    merged, result = _merge(tmp_path, monkeypatch, ["TIER", LEVEL8, "ID"], {"LEVEL": "TIER"})
+    assert f"[T::{LEVEL8}]" in merged["Is Campaign"]
+    assert "[T::TIER]" not in merged["Is Campaign"]
+    assert not _csq_warned(result)
+
+
+@pytest.mark.parametrize("live, column_map, ref", [
+    (["LEVEL", "ID"], None, "[T::LEVEL]"),
+    (["TIER", "ID"], {"LEVEL": "TIER"}, "[T::TIER]"),
+])
+def test_merge_strips_a_suffix_the_live_model_lacks_and_warns(
+        tmp_path, monkeypatch, live, column_map, ref):
+    # as on main: the suffix is stripped onto LEVEL, a map then moves it, and
+    # the run still carries the "Unresolved Custom SQL Query alias" warning
+    merged, result = _merge(tmp_path, monkeypatch, live, column_map)
+    assert ref in merged["Is Campaign"]
+    assert _csq_warned(result)

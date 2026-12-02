@@ -389,15 +389,17 @@ def rewrite_expr_refs(expr: str, name_map: dict[str, str]) -> str:
     """Rewrite bracketed column refs in a formula expression by ``name_map``.
 
     Rewrites ``[old]`` -> ``[new]`` and ``[table::old]`` -> ``[table::new]``.
-    Whole-token only: a mapping for ``DISCOUNT_RED_DOLLAR`` never touches
-    ``DISCOUNT_RED_DOLLAR_PCT`` (the ``[...]`` match is on the full bracket
-    content; the ``::`` match is word-bounded). Idempotent — applying an
+    Whole-ref only: a mapping for ``DISCOUNT_RED_DOLLAR`` never touches
+    ``DISCOUNT_RED_DOLLAR_PCT``, nor ``LEVEL`` a kept ``[T::LEVEL (Custom SQL
+    Query8)]`` (both forms match up to the closing bracket; a word boundary
+    matched inside the suffixed name, and never after a key ending in ``)``).
+    Idempotent — applying an
     already-rewritten expression is a no-op because no ``old`` refs remain.
     Assumes ``name_map`` has no chained keys (validated by
     ``validate_name_map`` at load time).
     """
     for old, new in name_map.items():
-        expr = re.sub(r"::" + re.escape(old) + r"\b", lambda _m, new=new: "::" + new, expr)
+        expr = re.sub(r"::" + re.escape(old) + r"(?=\])", lambda _m, new=new: "::" + new, expr)
         expr = expr.replace("[" + old + "]", "[" + new + "]")
     return expr
 
@@ -468,7 +470,7 @@ def apply_reconciliation(columns: list[dict], formulas: list[dict],
     dropped_formulas: list[str] = []
     for f in formulas:
         expr = f.get("expr", "")
-        if any(re.search(r"::" + re.escape(dc) + r"\b", expr) or ("[" + dc + "]") in expr
+        if any(re.search(r"::" + re.escape(dc) + r"(?=\])", expr) or ("[" + dc + "]") in expr
                for dc in dropped_col_names):
             dropped_formulas.append(f["name"])
         else:

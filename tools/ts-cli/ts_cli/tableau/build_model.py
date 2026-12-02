@@ -305,17 +305,25 @@ def collect_existing_model_context(existing_tml: dict) -> dict:
 def prepare_formulas_for_merge(
     cleaned_formulas: list[dict],
     ctx: dict,
+    column_name_map: dict[str, str] | None = None,
 ) -> tuple[list[dict], int]:
     """CSQ-strip, bare-ref fix, ``formula_`` prefix, and double-agg fix.
 
     Mutates ``cleaned_formulas`` expressions in place (matching the original
     inline behavior), then builds the ``{expr, id, name}`` dicts the merge
     consumes. Returns ``(formula_dicts, bare_fixed_count)``.
+
+    ``column_name_map`` (already applied by the caller) is applied again after
+    the strip: it matches whole refs, so a suffix stripped onto its base column
+    only now names a key of the map.
     """
     # A suffixed column the live model really has (kept by --warehouse-columns
     # at GENERATE time) must keep its suffix, or the ref silently rebinds to
     # the unsuffixed sibling column.
     strip_csq_suffixes(cleaned_formulas, ctx.get("existing_cols"))
+    if column_name_map:
+        from ts_cli.tableau.reconcile import rewrite_formula_refs
+        rewrite_formula_refs(cleaned_formulas, column_name_map)
 
     new_formula_names = {f["name"] for f in cleaned_formulas}
     all_formula_names = ctx["formula_names"] | new_formula_names
