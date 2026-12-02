@@ -6,7 +6,7 @@ Skill-level changes are tracked in each skill's own `## Changelog` section.
 ---
 
 ## 2026-12-02
-- fix: the shared name-clash pass (Snowflake, Databricks, Tableau, dbt, Sisense and the model builder) compares names case-insensitively, as ThoughtSpot does: a formula `Qty` beside a parameter `QTY`, or a column `Order Priority` beside a formula `order priority`, failed import; now the formula is renamed or the column dropped, a renamed formula never takes a name already in use, and each rename or drop is reported on stderr
+- fix: the shared name-clash pass (Snowflake, Tableau, dbt, Sisense and the model builder) refuses a formula whose name differs from a parameter's only in case (`Qty` and `QTY`), with a message naming it; ThoughtSpot compares names case-insensitively, so the Model failed import with a less specific error
 - chore: bump ts-cli to v0.228.3
 - fix: the Snowflake Semantic View converter keeps a moving window's frame (`N PRECEDING AND M FOLLOWING`; every frame was `-1 , 0`, which ThoughtSpot rejects), reads an `ORDER BY` with no frame as a running total, skips a fixed `PARTITION BY` on a cumulative or moving window instead of dropping it (YTD became a lifetime total; BL-242), skips LAG/LEAD-shaped frames, and notes the order grain on every window it emits (BL-323)
 - chore: bump ts-cli to v0.228.2

@@ -11,7 +11,6 @@ Never fork these into a platform module; import them.
 from __future__ import annotations
 
 import re
-import sys
 from typing import Any
 
 
@@ -415,31 +414,43 @@ def resolve_name_collisions(
     formulas: list[dict],
     parameters: list[dict],
 ) -> tuple[list[dict], list[dict], dict[str, str]]:
-    """Resolve name collisions between columns, formulas and parameters.
+    """Detect and resolve name collisions between columns, formulas, parameters.
 
-    A formula named like a parameter is renamed ``<name> Selection`` (then `` 2``,
-    `` 3``... until free); a column named like a formula is dropped. Returns
-    (cleaned_columns, formulas, rename_map {old: new}). Names compare case-
-    insensitively, as ThoughtSpot's do (formula ``Qty`` + parameter ``QTY`` fails
-    import, live 2026-12-02); each rename and drop is reported on stderr.
+    Rules:
+      - If a formula name matches a parameter name, rename the formula
+        (append " Selection" suffix)
+      - If a column name matches a formula name, drop the column (keep formula)
+      - Returns (cleaned_columns, renamed_formulas, rename_map)
+
+    rename_map: {old_name: new_name} for formulas that were renamed.
     """
-    params = {p["name"].casefold() for p in parameters}
-    taken = params | {x["name"].casefold() for x in columns + formulas}
+    param_names = {p["name"] for p in parameters}
+    formula_names = {f["name"] for f in formulas}
+
+    # ThoughtSpot compares names case-insensitively (formula `Qty` + parameter `QTY`
+    # fails import, live 2026-12-02). Refuse a case-only clash rather than rename it:
+    # the rename leaves `[Qty]` references binding to the parameter (BL-668).
+    folded = {n.casefold() for n in param_names}
+    case_only = sorted(f["name"] for f in formulas
+                       if f["name"] not in param_names and f["name"].casefold() in folded)
+    if case_only:
+        raise ValueError(f"formula name(s) {case_only} differ from a parameter name only "
+                         "in case; ThoughtSpot treats them as the same name - rename one")
     rename_map: dict[str, str] = {}
-    for f in (f for f in formulas if f["name"].casefold() in params):
-        new, n = f["name"] + " Selection", 2
-        while new.casefold() in taken:
-            new, n = f"{f['name']} Selection {n}", n + 1
-        taken.add(new.casefold())
-        rename_map[f["name"]] = new
-        print(f"Renamed formula '{f['name']}' to '{new}': a parameter has that name "
-              "(case-insensitive)", file=sys.stderr)
-        f["name"] = new
-    formula_names = {f["name"].casefold() for f in formulas}
-    for c in (c for c in columns if c["name"].casefold() in formula_names):
-        print(f"Dropped column '{c['name']}': a formula has that name (case-insensitive)",
-              file=sys.stderr)
-    return [c for c in columns if c["name"].casefold() not in formula_names], formulas, rename_map
+    for f in formulas:
+        if f["name"] in param_names:
+            new_name = f["name"] + " Selection"
+            rename_map[f["name"]] = new_name
+            f["name"] = new_name
+
+    new_formula_names = {f["name"] for f in formulas}
+    cleaned_columns = [
+        c for c in columns
+        if c["name"] not in new_formula_names
+    ]
+    dropped = len(columns) - len(cleaned_columns)
+
+    return cleaned_columns, formulas, rename_map
 
 
 # ---------------------------------------------------------------------------
