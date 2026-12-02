@@ -13,6 +13,7 @@ import bisect
 import re
 
 from ts_cli.formula_common import sql_digits_to_ts_increment, wrap_passthrough_calls
+from ts_cli.formula_translate.refs import REF_GRAMMAR
 from ts_cli.formula_text import sql_std_literal, ts_finalize_formula
 
 # Presence of any of these makes the whole measure NEEDS REVIEW: they manipulate
@@ -206,8 +207,13 @@ def _opaque_spans(s: str, protect: str = "\"'["):
 
 def _span_end_holding(spans, starts, pos: int):
     """The end of the ``_opaque_spans`` span holding ``pos``, or None when ``pos`` is
-    outside every span (``starts`` is their start offsets). Bisected, not scanned, so N
-    literals and N matches cost N log N, not N*N."""
+    outside every span (``starts`` is their start offsets). Bisected, not scanned.
+
+    The lookup is cheap; the search around it is not always linear. ``_finditer_outside``
+    resumes at a span's end, so a pattern that can start inside a span and run far
+    (``_BRACKET_REF`` over many ``'['`` literals and no ``]``) rescans the text after it:
+    16,000 such literals take about 0.1s, four times as long per doubling. Harmless at the
+    size of a real measure."""
     k = bisect.bisect_right(starts, pos) - 1
     return spans[k][1] if k >= 0 and pos < spans[k][1] else None
 
@@ -243,12 +249,16 @@ def _sub_outside(pattern, repl, s: str, protect: str = "\"'["):
     """``pattern.sub(repl, s)`` over the matches ``_finditer_outside`` keeps: text inside
     an ``_opaque_spans`` span is left as written.
 
-    The rewrites and scans in ``translate_dax`` go through this or ``_finditer_outside``
-    (the CALCULATE rewrites' locator does not; ``_split_reads_differently`` guards it). A
-    regex run over the whole expression reaches inside a string literal and a column name,
-    and each such rewrite changes what the formula MEANS: ``"a && b"`` compared as
+    A regex run over the whole expression reaches inside a string literal and a column
+    name, and each such rewrite changes what the formula MEANS: ``"a && b"`` compared as
     ``'a and b'``, ``"[Amount]"`` as ``'[Fact::Amount]'``, ``T[NOT]`` read as ``[T::not]``
-    (BL-611)."""
+    (BL-611). So the regex passes in ``translate_dax`` go through this or
+    ``_finditer_outside``. Passes with scanners of their own (``_sub_col_refs``,
+    ``_split_args``, ``wrap_passthrough_calls``, ``in_set_reason``, the gated parser,
+    ``ts_finalize_formula``) skip quoted text their own way. The CALCULATE rewrites'
+    locator does not skip it; ``_split_reads_differently`` guards it instead (BL-675).
+    ``_opaque_spans`` does not know DAX comments, so ``translate_dax`` refuses a measure
+    that carries one (``_comment_reason``)."""
     out, pos = [], 0
     for m in _finditer_outside(pattern, s, protect):
         out.append(s[pos:m.start()])
@@ -670,6 +680,42 @@ def _bracket_name_reason(src: str):
     return None
 
 
+# A DAX comment start outside quoted text. One left-to-right scan consumes a "string"
+# ("" doubled), a 'table name' ('' doubled) or a [name] (REF_GRAMMAR: ]] doubled, shared
+# with the formula_translate comment strippers) whole, so `"a//b"`, `'a--b'[c]` and
+# `T[http://x]` hold no comment. An unterminated one matches nothing and is read as code,
+# so a marker inside it still counts: the scan errs towards refusing.
+_DAX_COMMENT_START = re.compile(
+    rf"(?P<keep>{REF_GRAMMAR}|\"(?:[^\"]|\"\")*\"|'(?:[^']|'')*')|(?P<comment>//|--|/\*)")
+
+
+def _comment_reason(src: str):
+    """A NEEDS-REVIEW reason when ``src`` carries a ``//``, ``--`` or ``/* */`` comment
+    outside quoted text, else None.
+
+    The rewrites skip the quoted text ``_opaque_spans`` finds, and it does not know
+    comments: an apostrophe in one comment and another in the next pair up into one
+    'table name', which hides the text between them. ``ROUND(x /* customer's */, 2 /*
+    don't */)`` kept DAX's ROUND, whose 2 ThoughtSpot reads as an increment, labelled
+    Migrated. Stripping comments first waits on a live probe of how ThoughtSpot reads the
+    result (BL-661 item 1), so the measure is refused, as the gated parser and the IN-set
+    check already do (BL-675)."""
+    for m in _DAX_COMMENT_START.finditer(src):
+        if m.group("comment"):
+            return ("carries a DAX comment (//, -- or /* */), which the translator does not "
+                    "read yet (BL-675); remove the comment and convert again, or rebuild by "
+                    "hand")
+    return None
+
+
+def _unread_reason(src: str):
+    """Why ``src`` is refused before any rewrite reads it, or None: it is empty, or it
+    carries a DAX comment (``_comment_reason``)."""
+    if not src:
+        return "empty measure expression"
+    return _comment_reason(src)
+
+
 def translate_dax(dax, home_table=None, home_cols=None, date_cols=None, measure_dax=None,
                   physical_cols=None, is_measure=True):
     """Translate a DAX measure/calc-column expression to a ThoughtSpot formula.
@@ -683,8 +729,9 @@ def translate_dax(dax, home_table=None, home_cols=None, date_cols=None, measure_
     phase helpers so each stays simple: calculate-rewrites -> review gate -> qualify ->
     expand -> normalize -> map -> home/date qualify."""
     src = (dax or "").strip()
-    if not src:
-        return None, "NEEDS REVIEW", "empty measure expression"
+    reason = _unread_reason(src)
+    if reason:
+        return None, "NEEDS REVIEW", reason
     literals = _string_literals(src)
 
     src, note_bits = _apply_calculate_rewrites(src, measure_dax, physical_cols)

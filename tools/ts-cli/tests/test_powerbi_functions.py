@@ -664,8 +664,8 @@ def test_an_in_set_spelled_otherwise_or_beside_a_comment_needs_review(dax):
 
 
 @pytest.mark.parametrize("dax", ['IF(T[s] = "IN (x)", 1, 0)', "IF('IN T'[s] = 1, 1, 0)",
-                                 'IF(T[INDEX] = 1, 1, 0)', 'SUM(T[x]) // a comment'])
-def test_in_inside_quotes_or_a_name_and_a_comment_without_a_set_still_translate(dax):
+                                 'IF(T[INDEX] = 1, 1, 0)'])
+def test_in_inside_quotes_or_a_name_without_a_set_still_translate(dax):
     assert translate_dax(dax)[1] in ("Migrated", "Approximated")
 
 
@@ -788,3 +788,36 @@ def test_bl611_distinctcount_inside_a_string_or_a_name_is_not_a_call():
              "(if ([T::s] = 'DISTINCTCOUNT(x)') then 1 else 0)"),
             ("SUM(T[DISTINCTCOUNT(x)])", "sum([T::DISTINCTCOUNT(x)])")):
         assert translate_dax(dax) == (expected, "Migrated", "")
+
+
+# --- BL-675: a measure carrying a DAX comment is refused ---------------------------------
+# The rewrites skip quoted text found by _opaque_spans, which does not know comments: an
+# apostrophe in one comment and another in the next paired up into one 'table name', and
+# hid the text between them from every rewrite, labelled Migrated.
+
+@pytest.mark.parametrize("dax", [
+    # DAX ROUND kept with its decimals: ThoughtSpot's round(x, 2) is an increment of 2
+    "ROUND(SUM(Sales[Amount]) / 1000 /* customer's revenue, in thousands */, "
+    "2 /* don't show more */)",
+    # the literal left in DAX form, which ThoughtSpot reads as \\servershare
+    'CONCATENATE(Files[Folder] /* user\'s folder */, "\\\\server\\share" /* don\'t change */)',
+    "SUM(T[x]) // a comment",
+    "SUM(T[x]) -- a comment",
+    "SUM(T[x]) /* unterminated",
+    'SUM(T[x]) // 12" pipes\n+ SUMX(T, T[y])',
+    "/* Customer's LTV */ DIVIDE([A], [B])",
+])
+def test_bl675_a_measure_carrying_a_comment_needs_review(dax):
+    expr, status, note = translate_dax(dax, home_table="Sales")
+    assert (expr, status) == (None, "NEEDS REVIEW")
+    assert "comment" in note
+
+
+@pytest.mark.parametrize("dax,expected", [
+    ('IF(T[s] = "a//b", 1, 0)', "(if ([T::s] = 'a//b') then 1 else 0)"),
+    ('IF(T[s] = "a--b /* c */", 1, 0)', "(if ([T::s] = 'a--b /* c */') then 1 else 0)"),
+    ("SUM('a--b'[c])", "sum([a--b::c])"),
+    ("SUM(T[http://x])", "sum([T::http://x])"),
+])
+def test_bl675_comment_markers_inside_quotes_or_a_name_are_not_comments(dax, expected):
+    assert translate_dax(dax)[:2] == (expected, "Migrated")
