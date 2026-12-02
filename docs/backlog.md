@@ -581,6 +581,7 @@ are roughly ordered by value÷effort.
 | BL-660 | Tableau: `[Date] = {FIXED : MAX([Date])}` emits the row-vs-whole-table `group_aggregate` comparison BL-638 found wrong | 2027-01-31 |
 | BL-662 | MV/SV cast and naming leftovers from PR #771: `to_date` over other date-valued inputs, the Snowflake siblings, a date literal compared with text, `.title()` on digits | 2027-01-31 |
 | BL-663 | R1 and YAML-entry leftovers from PR #772: hand-written formulas for refused constructs, citation drift, Tableau ✅ on an approved change, `read_text()` without an encoding | 2027-01-31 |
+| BL-668 | Tableau verify does not replay the parameter-clash `Selection` rename, so a calculation sharing a parameter's name reads as a dropped formula (an ERROR on correct output) | 2027-01-31 |
 | BL-664 | Follow-ups from PR #773 (`ts databricks verify`): no numeric check in from-snowflake-sv, a falsy AgentQL value read as NULL, partly quoted MV names, three AgentQL quoting helpers | 2027-01-31 |
 
 ---
@@ -20241,3 +20242,20 @@ by the converter itself, with a test on a formula-only column chart.
 
 **Done when.** The converter bug is fixed with its test, and each report item is fixed (in #746 or
 after it) or declined here with the reason.
+
+## BL-668 — Tableau verify: the parameter-clash `Selection` rename reads as a dropped formula `Tier 4`
+
+**Filed:** 2026-12-02. **Source:** the case-insensitive name-clash fix (ts-cli 0.228.3). **Target:** 2027-01-31.
+
+**What.** `resolve_name_collisions` renames a formula that shares a parameter's name to
+`<name> Selection`. `ts_cli/tableau/verify.py` replays only the column-clash rename
+(`_expected_model_names` → `detect_name_clashes`), so `_formula_drop_check` looks for the
+original name, does not find it, and reports the formula as missing: an ERROR on correct
+output that fails the skill's Step 6 fidelity gate. This held before 0.228.3 for exact-case
+clashes; since 0.228.3 a case-only clash (`Qty` and `QTY`) is renamed too, where it used to
+fail import.
+
+**Fix.** Teach verify the rename by replaying `resolve_name_collisions` with the parsed
+parameters (verify receives `parsed`, so they are in reach), per the root `CLAUDE.md` rule on
+deliberate transformations, with a test that the drop check still fires for a genuine drop.
+

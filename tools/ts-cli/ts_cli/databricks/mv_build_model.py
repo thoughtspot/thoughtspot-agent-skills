@@ -406,7 +406,7 @@ def _check_no_column_formula_clash(physical: list[dict],
     """Fail loud when a column and a formula share a display title (BL-630).
 
     Both are MV dimensions or measures. The shared resolve_name_collisions keeps the
-    formula and drops the column without a word, a rule other converters rely on
+    formula and drops the column (reported on stderr only), a rule other converters rely on
     (a Tableau calculation may shadow a field), so the MV builder refuses first."""
     # ThoughtSpot names are case-insensitive (`Revenue` and `REVENUE` collide)
     folded = {f["name"].casefold() for f in formula_entries}

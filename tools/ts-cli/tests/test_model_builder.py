@@ -451,6 +451,37 @@ class TestNameCollisions:
         assert len(forms) == 1
         assert renames == {}
 
+    # ThoughtSpot compares names case-insensitively (live 2026-12-02: formula `Qty`
+    # with parameter `QTY`, and column `Order Priority` with formula
+    # `order priority`, are both rejected at import).
+    def test_case_only_formula_param_clash_renames_formula(self, capsys):
+        cols, forms, renames = resolve_name_collisions(
+            [], [{"name": "Qty", "expr": "1"}], [{"name": "QTY", "data_type": "INT64"}])
+        assert forms[0]["name"] == "Qty Selection"
+        assert renames == {"Qty": "Qty Selection"}
+        assert "Renamed formula 'Qty'" in capsys.readouterr().err
+
+    def test_case_only_column_formula_clash_drops_column(self, capsys):
+        columns = [{"name": "Order Priority"}, {"name": "Region"}]
+        cols, forms, _ = resolve_name_collisions(
+            columns, [{"name": "order priority", "expr": "1"}], [])
+        assert [c["name"] for c in cols] == ["Region"]
+        assert "Dropped column 'Order Priority'" in capsys.readouterr().err
+
+    def test_renamed_formula_never_takes_an_existing_name(self):
+        """A column already named 'Metric Selection' (any case) is kept; the formula
+        gets the next free name instead of displacing it."""
+        columns = [{"name": "metric selection"}]
+        cols, forms, renames = resolve_name_collisions(
+            columns, [{"name": "Metric", "expr": "1"}], [{"name": "metric"}])
+        assert forms[0]["name"] == "Metric Selection 2"
+        assert renames == {"Metric": "Metric Selection 2"}
+        assert [c["name"] for c in cols] == ["metric selection"]
+
+    def test_no_report_without_a_collision(self, capsys):
+        resolve_name_collisions([{"name": "A"}], [{"name": "B", "expr": "1"}], [{"name": "C"}])
+        assert capsys.readouterr().err == ""
+
 
 # ===================================================================
 # Dependency level computation
