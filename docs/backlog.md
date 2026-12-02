@@ -383,7 +383,7 @@ are roughly ordered by value÷effort.
 | BL-657 | Table column `name` vs `db_column_name`: `ts tml lint` resolves a Model `column_id` against either (import accepts only `name`), and merge mode can bind a bare ref to the wrong column | 2026-12-15 |
 | BL-658 | Sisense `--target-model`: one join-tree comparison per tile in place of the per-case path checks | 2027-01-31 |
 | BL-665 | Sisense `--target-model`: a formula-only column chart is emitted with no `axis_configs`; plus #746 report follow-ups | 2026-12-18 |
-| BL-668 | A formula renamed `<name> Selection` for a parameter clash keeps every reference to its old name, which then binds to the parameter (silent wrong number); plus case-insensitive name-clash leftovers | 2026-12-18 |
+| BL-668 | A formula renamed `<name> Selection` for a parameter clash keeps every reference to its old name, which then binds to the parameter (silent wrong number); Tableau drops a column behind a same-named calc unseen by verify; case-only clash leftovers | 2026-12-18 |
 
 ### Tier 3 — Opportunistic
 
@@ -20243,26 +20243,48 @@ by the converter itself, with a test on a formula-only column chart.
 **Done when.** The converter bug is fixed with its test, and each report item is fixed (in #746 or
 after it) or declined here with the reason.
 
-## BL-668 — Parameter-clash rename leaves references on the parameter; case-insensitive clash leftovers `Tier 2`
+## BL-668 — Parameter-clash rename leaves references on the parameter; silent column drops; case-only clashes `Tier 2`
 
-**Filed:** 2026-12-02. **Source:** the review of PR #781 (case-insensitive name clashes). **Target:** 2026-12-18.
+**Filed:** 2026-12-02. **Source:** two review rounds on PR #781, which tried to make the shared
+name-clash pass case-insensitive and was cut back to this item. **Target:** 2026-12-18.
 
-**The bug (why Tier 2).** `resolve_name_collisions` renames a formula that shares a parameter's
-name to `<name> Selection`, but no caller rewrites references to the old name (`model_builder.py`
-accepts `formula_rename_map` and never uses it; `commands/tableau.py` prefixes `[Name]` refs with
-post-rename names). Tableau fixture: parameter `QTY` = 5, calc `QTY` = `SUM([QUANTITY]) * [QTY param]`,
-calc `QTY Doubled` = `[QTY] * 2` → emitted `QTY Doubled: [QTY] * 2`, which now names the parameter:
-the constant 10, not SUM(QUANTITY) × 10. Lint is clean; `ts tableau verify` reports only "missing
-formula QTY", which reads like a false positive. Fix before `resolve_all_internal_refs` turns
-`[Calculation_NNN]` into captions, while calc and parameter refs are still distinct; also the
-`--existing-guid` merge flow and `build-liveboard`, which never reads `name_renames`. Then teach
-`verify.py` the rename, with a test that it still fires on a genuine drop.
+ThoughtSpot compares names case-insensitively (live 2026-12-02, validate-only import: column
+`Order Priority` beside formula `order priority`, and formula `Qty` beside parameter `QTY`, are
+both rejected). `resolve_name_collisions` in `ts_cli/formula_common.py` compares exactly.
 
-**Case-insensitive leftovers.** PR #781 refuses only a case-only formula/parameter clash. Resolving
-other case-only clashes in the shared pass was tried and reverted, because each converter turned a
-loud import failure into a silent wrong answer: Sisense deleted a physical column and rebound its
-tiles to a same-named calc; Snowflake `--promote-first-synonym` dropped a fact behind a metric
-synonym; Tableau's later `_dedup_columns_ci` flipped which side survives. Each needs a per-converter
-fix that renames rather than drops (Sisense `_calc_formula_name` casefolded; SV duplicate-title check
-at `sv_build_model.py` casefolded like the MV one), and a `ts tml lint` rule for case-insensitive
-duplicate display names.
+**1. Silent wrong number (why Tier 2).** The pass renames a formula that shares a parameter's
+name to `<name> Selection`, but no caller rewrites references to the old name
+(`model_builder.py` accepts `formula_rename_map` and never uses it; `commands/tableau.py`
+prefixes `[Name]` refs with post-rename names). Tableau fixture: parameter `QTY` = 5, calc `QTY` =
+`SUM([QUANTITY]) * <parameter>`, calc `QTY Doubled` = `[QTY] * 2` → emitted
+`QTY Doubled: [QTY] * 2`, which now names the parameter: the constant 10, not SUM(QUANTITY) × 10.
+Lint is clean; `ts tableau verify` reports the renamed formula as missing and `QTY Doubled` as a
+67% partial match, both easy to read as false positives. Fix before `resolve_all_internal_refs`
+turns `[Calculation_NNN]` into captions, while calc and parameter refs are still distinct; cover
+the `--existing-guid` merge flow and `build-liveboard`, which never reads `name_renames`. Then
+teach `verify.py` the rename, with a test that it still fires on a genuine drop.
+
+**2. Tableau drops a column silently.** A calc that shares a column's name keeps the name and the
+column goes: exact case through this pass ("a calculation may shadow a field"), any case through
+`_dedup_columns_ci` (`model_builder.py`) when the calc is a MEASURE beside an ATTRIBUTE column.
+Fixture: column `[REGION_CD]` captioned `Region`, calc `region` = `COUNTD([REGION_CD])` → the
+Model keeps `region` and loses the `Region` dimension; `ts tableau verify` returns `ok: true`
+(it has no column check). Only the existing "clashes with column name" warning shows it. Rename
+rather than drop, and add a column check to verify.
+
+**3. Case-only clashes still reach import (loud).** Refusing or resolving them inside the shared
+pass was tried in #781 and reverted:
+- Resolving them turned loud failures into silent ones: Sisense deleted a physical column and
+  rebound its tiles to a same-named calc; Snowflake `--promote-first-synonym` dropped a fact
+  behind a metric synonym; Tableau references stayed on the parameter (item 1).
+- Refusing a case-only formula/parameter clash stopped a whole multi-datasource
+  `ts tableau build-model` run with no JSON report, and fired on formulas a later step drops
+  (junk, reconcile, merge filters), where main builds a correct Model.
+Per converter instead: Tableau checks only the formulas that reach the Model and reports a clash as
+that datasource's result (as `_ExportFailed` does), and `tableau/params.py` matches pass-through
+calcs case-insensitively. Sisense drops calc placeholder columns from `_build_model_columns`
+(keyed by exact name; an untranslated calc already ships as one, e.g. `Ranked`), then casefolds
+`_calc_formula_name`; without the first step the case-insensitive rename leaves `amount` beside
+`Amount` and `amount (Calc)`. Snowflake SV casefolds its duplicate-title check as the MV builder
+does. Add a `ts tml lint` rule for case-insensitive duplicate display names. `casefold()` goes
+beyond the ASCII evidence (`Straße` / `STRASSE`): use ASCII-safe `lower()` unless probed.

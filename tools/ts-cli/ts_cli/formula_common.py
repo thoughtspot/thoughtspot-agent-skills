@@ -427,15 +427,6 @@ def resolve_name_collisions(
     param_names = {p["name"] for p in parameters}
     formula_names = {f["name"] for f in formulas}
 
-    # ThoughtSpot compares names case-insensitively (formula `Qty` + parameter `QTY`
-    # fails import, live 2026-12-02). Refuse a case-only clash rather than rename it:
-    # the rename leaves `[Qty]` references binding to the parameter (BL-668).
-    folded = {n.casefold() for n in param_names}
-    case_only = sorted(f["name"] for f in formulas
-                       if f["name"] not in param_names and f["name"].casefold() in folded)
-    if case_only:
-        raise ValueError(f"formula name(s) {case_only} differ from a parameter name only "
-                         "in case; ThoughtSpot treats them as the same name - rename one")
     rename_map: dict[str, str] = {}
     for f in formulas:
         if f["name"] in param_names:

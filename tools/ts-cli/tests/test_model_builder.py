@@ -451,19 +451,6 @@ class TestNameCollisions:
         assert len(forms) == 1
         assert renames == {}
 
-    # ThoughtSpot compares names case-insensitively (live 2026-12-02: formula `Qty`
-    # with parameter `QTY` is rejected at import). Renaming the formula would leave
-    # `[Qty]` references binding to the parameter (BL-668), so the clash is refused.
-    def test_case_only_formula_param_clash_is_refused(self):
-        with pytest.raises(ValueError, match=r"\['Qty'\].*only\s+in case"):
-            resolve_name_collisions(
-                [], [{"name": "Qty", "expr": "1"}], [{"name": "QTY", "data_type": "INT64"}])
-
-    def test_exact_case_clash_still_renamed_not_refused(self):
-        _, forms, renames = resolve_name_collisions(
-            [], [{"name": "QTY", "expr": "1"}], [{"name": "QTY"}])
-        assert renames == {"QTY": "QTY Selection"}
-
 
 # ===================================================================
 # Dependency level computation

@@ -6,8 +6,6 @@ Skill-level changes are tracked in each skill's own `## Changelog` section.
 ---
 
 ## 2026-12-02
-- fix: the shared name-clash pass (Snowflake, Tableau, dbt, Sisense and the model builder) refuses a formula whose name differs from a parameter's only in case (`Qty` and `QTY`), with a message naming it; ThoughtSpot compares names case-insensitively, so the Model failed import with a less specific error
-- chore: bump ts-cli to v0.228.3
 - fix: the Snowflake Semantic View converter keeps a moving window's frame (`N PRECEDING AND M FOLLOWING`; every frame was `-1 , 0`, which ThoughtSpot rejects), reads an `ORDER BY` with no frame as a running total, skips a fixed `PARTITION BY` on a cumulative or moving window instead of dropping it (YTD became a lifetime total; BL-242), skips LAG/LEAD-shaped frames, and notes the order grain on every window it emits (BL-323)
 - chore: bump ts-cli to v0.228.2
 - fix: the Databricks Metric View converter reads a dimension named by a direct dimension (`status_code: status`) or by a simple aggregate (`SUM(amount_usd)`) as that dimension, not a same-named source column (a measure filtered on such an alias returned 0 in ThoughtSpot); refuses a name matching a dimension it skipped; and skips a sum, average, count or the like over a partitioned LOD dimension, whose grain differs (MIN, MAX, COUNT(DISTINCT) and filter conditions still translate) (BL-629)
