@@ -20457,3 +20457,10 @@ counting titles instead of rows.
   makes a BloX text card a note tile with no row; once it lands, a report with such a card stops
   lining up with the bundle's widgets and the renderer refuses it, until the list changes too.
   Export one predicate (or a row field) from `target_answers` and use it in both.
+- **The board name in `migration-report.json` is checked as text only.** `load_liveboard`
+  refuses a path, but follows a symlink inside `--out-dir`, and a NUL in the name raises a
+  traceback. Placing a symlink needs write access to the out dir, so nothing new is exposed.
+  Resolve the path and check it stays in `--out-dir`, and refuse a NUL in one line.
+- **The refusal of a report without `liveboard` says "run again".** A report from ts-cli before
+  0.228.5 has no field, and running the older ts-cli again gives the same report. Say to upgrade
+  ts-cli, and add a test for the refusal.
