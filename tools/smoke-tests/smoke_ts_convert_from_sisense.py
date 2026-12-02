@@ -18,7 +18,10 @@ output and checks the migration report:
   5. a variant where two widgets share a title (and two are untitled), one of each pair carried
      and one not: with a read-back, every such row and value is ambiguous, no tile is counted as
      returning rows, and no value is bound to the other widget's tile.
-  6. the same bundle against the Model with a LEFT_OUTER join: the grouped tiles and a
+  6. two runs into one out dir, the second carrying nothing: the page shows no tile for any
+     widget, never the board the first run left there.
+  7. a drill-through details table that is NEEDS REVIEW counts in the headline with the widgets.
+  8. the same bundle against the Model with a LEFT_OUTER join: the grouped tiles and a
      board-level join-type row are NEEDS REVIEW (Sisense relations are INNER by default).
 
 Everything is synthetic and written to a temp dir. No live ThoughtSpot or Sisense connection.
@@ -137,6 +140,47 @@ def _shared_title_bundle() -> dict:
                                             ("w5", "Visit Spend", cost), ("w6", "Visit Spend", cost),
                                             ("w7", "Clinic Cost", cost))]
     return b
+
+
+def _uncarried_bundle() -> dict:
+    """Three widgets, each plotting only a column the Model lacks: no tile is built, so no Liveboard
+    is written. Two share the title 'Total Cost', so the reason card must count rows, not titles.
+    No dashboard filters, so that card holds only these three rows."""
+    b = _bundle()
+    b["dashboard"]["filters"] = []
+    b["widgets"] = [_widget(f"w{i}", title, "indicator", [("value", [_item("[fact_visit.discount]", "sum")])])
+                    for i, title in enumerate(("Total Cost", "Total Cost", "Cost by Status"), 1)]
+    return b
+
+
+def _drill_bundles() -> tuple:
+    """A carried column chart whose jump-to-dashboard target has two widgets: its details table is
+    a tile, and NEEDS REVIEW (the second widget is not carried)."""
+    status, cost = "[dim_case.status]", "[fact_visit.cost]"
+    src = _widget("w1", "Clinic Cost", "chart/column", [("categories", [_item(status, title="Status")]),
+                                                         ("values", [_item(cost, "sum", title="Cost")])])
+    src["drillToDashboardConfig"] = {"dashboardIds": [{"oid": "d1", "dashboardTitle": "_drill"}]}
+    b = _bundle()
+    b["dashboard"]["filters"] = []
+    b["widgets"] = [src]
+    drill = {"title": "_drill", "oid": "d1", "widgets": [
+        _widget("dw1", "Visit Detail", "tablewidget", [("columns", [_item(status, title="Status"), _item(cost, title="Cost")])]),
+        _widget("dw2", "Second", "tablewidget", [("columns", [_item(status, title="Status")])])]}
+    return b, drill
+
+
+def _card(page: str, label: str) -> tuple:
+    """(count, chip texts) of the reason card with this label."""
+    m = re.search(rf'<div class="finding-label">{re.escape(label)} <span class="count">(\d+)</span></div>'
+                  r'<div class="chips">(.*?)</div>', page)
+    assert m, f"no card {label!r}"
+    return int(m.group(1)), [_text(c) for c in re.findall(r'<span class="chip">(.*?)</span>', m.group(2))]
+
+
+def _hero(page: str) -> str:
+    m = re.search(r'<div class="hero-figure">(.*?)</div>', page)
+    assert m, "no hero figure"
+    return _text(m.group(1))
 
 
 def _render_page(bundle: Path, out: Path, model: Path, page: Path, extra: list[str] | None = None) -> str:
@@ -285,6 +329,62 @@ def main() -> int:
         ok, _ = r.step("render_report_html.py never matches a title two widgets share", _shared_titles)
         if ok:
             r.info("shared titles: 1 of 5 tiles checked, 1 of 7 values bound, six rows ambiguous")
+
+        def _stale_board():
+            st = tmp_path / "stale"
+            st.mkdir()
+            (st / "first.json").write_text(json.dumps(_bundle()), encoding="utf-8")
+            (st / "second.json").write_text(json.dumps(_uncarried_bundle()), encoding="utf-8")
+            (st / "readback.json").write_text(json.dumps([["Total Cost", 5], ["Cheapest Statuses", 4],
+                                                          ["Cost by Status", 3]]), encoding="utf-8")
+            for run in ("first", "second"):          # two runs into ONE out dir
+                _check(_run_ts(["sisense", "build-liveboard", "--input", str(st / f"{run}.json"), "--target-model",
+                                str(model), "--out", str(st / "out")]), f"ts sisense build-liveboard ({run} run)")
+            # the fixture must leave the first run's board behind, or it tests nothing
+            assert list((st / "out").glob("*.liveboard.tml")), "the first run's board is gone"
+            second = json.loads((st / "out" / "migration-report.json").read_text(encoding="utf-8"))
+            assert second["liveboard"] is None, "the second run wrote no board, but its report names one"
+            html = _render_page(st / "second.json", st / "out", model, st / "report.html",
+                                ["--readback", str(st / "readback.json")])
+            tiles = [_pill(row[4]) for row in _fold_rows(html, "Every data widget")]
+            assert tiles == [("serious", "no tile")] * 3, f"a board an earlier run left was read: {tiles}"
+            assert _stat(html, "Tiles returning rows") == "0/0", "an earlier run's tiles were counted"
+            assert _card(html, "Field not on the model") == (3, ["Total Cost ×2", "Cost by Status"]), \
+                "a reason card counted titles, not rows"
+            return len(tiles)
+
+        ok, _ = r.step("render_report_html.py reads only the board its own run wrote", _stale_board)
+        if ok:
+            r.info("stale board: second run wrote none; every widget shows no tile, 0/0 tiles")
+
+        def _drill_table():
+            dr = tmp_path / "drill"
+            dr.mkdir()
+            b, drill = _drill_bundles()
+            (dr / "bundle.json").write_text(json.dumps(b), encoding="utf-8")
+            (dr / "drill.dash").write_text(json.dumps(drill), encoding="utf-8")
+            (dr / "readback.json").write_text(json.dumps([["Clinic Cost", 4], ["Visit Detail", 12]]), encoding="utf-8")
+            _check(_run_ts(["sisense", "build-liveboard", "--input", str(dr / "bundle.json"), "--target-model",
+                            str(model), "--out", str(dr / "out"), "--drill", str(dr / "drill.dash")]),
+                   "ts sisense build-liveboard (drill)")
+            rows = json.loads((dr / "out" / "migration-report.json").read_text(encoding="utf-8"))["visuals"]
+            assert [(x["visual"], x["status"]) for x in rows[:2]] == [
+                ("Clinic Cost", "Migrated"), ("Visit Detail", "NEEDS REVIEW")], rows
+            html = _render_page(dr / "bundle.json", dr / "out", model, dr / "report.html",
+                                ["--readback", str(dr / "readback.json")])
+            assert _hero(html) == "1/2", "the drill-through table is left out of the headline"
+            assert _stat(html, "Needs review") == "1", "the NEEDS REVIEW drill-through table is not counted"
+            rows_html = {_text(r[0]): r for r in _fold_rows(html, "Every data widget")}
+            detail = rows_html.get("Visit Detail")
+            assert detail and _text(detail[1]) == "drill-through table", rows_html.keys()
+            assert _pill(detail[2]) == ("warning", "Needs review") and _pill(detail[4]) == ("good", "12 row(s)")
+            board = [_text(r[0]) for r in _fold_rows(html, "Board-level rows")]
+            assert "Visit Detail" not in board, "the details table is listed as a board-level row"
+            return _hero(html)
+
+        ok, hero = r.step("render_report_html.py counts a drill-through table with the widgets", _drill_table)
+        if ok:
+            r.info(f"drill-through: hero {hero}, the details table needs review")
 
         def _left_outer():
             model.write_text(_export("LEFT_OUTER"), encoding="utf-8")

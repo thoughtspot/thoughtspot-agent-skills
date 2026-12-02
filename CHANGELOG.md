@@ -6,6 +6,8 @@ Skill-level changes are tracked in each skill's own `## Changelog` section.
 ---
 
 ## 2026-12-02
+- fix: `ts sisense build-liveboard --target-model` records in `migration-report.json` which Liveboard file the run wrote (`liveboard`, null when it wrote none), so a board an earlier run left in `--out` is never read as this run's
+- chore: bump ts-cli to v0.228.5
 - feat: update ts-convert-from-sisense to v1.2.0 — Step 4 can render a `--target-model` run's `migration-report.json` as a one-page HTML report (`scripts/render_report_html.py`); outcomes come from each row's status, NEEDS REVIEW is never shown as carried and its values are not counted as bound, and a title two widgets share is never matched to a tile
 - fix: `ts tableau build-model` renames a calculation that shares a parameter's name before references resolve, so other formulas follow it to `<name> Selection`; they used to read the old name as the parameter (`QTY Doubled` became the constant 10 instead of SUM(QUANTITY) × 10) with no error, and `ts tableau verify` reported the renamed calculation as missing (BL-668 item 1). A Model built by an earlier version keeps the wrong formula on an `--existing-guid` re-run (existing formulas are not replaced): regenerate it, or look for a formula referencing `[<name>]` beside a `<name> Selection` formula, then check each against the workbook (correct parameter references match too)
 - chore: bump ts-cli to v0.228.3

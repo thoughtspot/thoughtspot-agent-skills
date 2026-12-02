@@ -36,6 +36,7 @@ HERE = Path(__file__).resolve().parent
 # with widgets) rather than mislabel it. BL-674.
 CONTAINERS = ("richtexteditor", "WidgetsTabber")
 DONE = ("Migrated", "Approximated", "Merged")
+BOARD_CHARTS = ("FILTER", "-")      # ts_chart of the converter's board-level rows
 FIELD_REFS = re.compile(r"\[[^\]]*\]|'[^']*'|\"[^\"]*\"|`[^`]*`")
 
 # Labels group the converter's notes; they never replace them. Patterns match the converter's
@@ -148,14 +149,22 @@ def load_bundle(path):
     return bundle, dash, widgets
 
 
-def load_liveboard(out):
-    files = sorted(out.glob("*.liveboard.tml"))
-    if not files:
+def load_liveboard(out, report):
+    """The board THIS run wrote, as migration-report.json names it; null means it wrote none.
+    Never found by looking in --out: a board an earlier run left there would show its tiles."""
+    if "liveboard" not in report:
+        raise ReportError("migration-report.json does not say which Liveboard its run wrote (ts-cli before "
+                          "0.228.5); run `ts sisense build-liveboard --target-model` again")
+    name = report["liveboard"]
+    if name is None:
         return {}                    # nothing carried: the report still renders
+    if not isinstance(name, str) or Path(name).name != name or not name.endswith(".liveboard.tml"):
+        raise ReportError(f"migration-report.json names {name!r} as its Liveboard, not a file in --out-dir")
+    path = out / name
     try:
-        return yaml.safe_load(files[0].read_text(encoding="utf-8")).get("liveboard") or {}
+        return yaml.safe_load(path.read_text(encoding="utf-8")).get("liveboard") or {}
     except (OSError, yaml.YAMLError, AttributeError) as exc:
-        raise ReportError(f"cannot read {files[0]}: {exc}") from exc
+        raise ReportError(f"cannot read {path}, the Liveboard migration-report.json names: {exc}") from exc
 
 
 def load_target_model(path):
@@ -176,7 +185,7 @@ def load_context(a):
     rows = report.get("visuals") if isinstance(report, dict) else None
     if not isinstance(rows, list):
         raise ReportError(f"{out / 'migration-report.json'} has no 'visuals' list")
-    lb = load_liveboard(out)
+    lb = load_liveboard(out, report)
     return {"a": a, "bundle": bundle, "dash": dash, "widgets": widgets, "rows": rows, "lb": lb,
             "model": load_target_model(a.target_model),
             "readback": readback_list(a.readback),
@@ -248,11 +257,22 @@ def classify_widgets(ctx):
     if bad:
         raise ReportError(f"migration-report.json rows do not line up with the bundle's widgets "
                           f"(first mismatch: {bad[0]!r}); was it produced from this bundle?")
-    tally = collections.Counter(r.get("status") or "?" for _, r in pairs)
+    other = rows[len(data_w):]
+    n_drill = next((i for i, r in enumerate(other) if not is_drill_row(r)), len(other))
+    drill_rows = other[:n_drill]
+    tally = collections.Counter(r.get("status") or "?" for r in [r for _, r in pairs] + drill_rows)
     # every report row, not only data widgets: a drill-through table's row names its tile too
     row_names = collections.Counter(r.get("visual") for r in rows if isinstance(r, dict))
-    ctx.update(data_w=data_w, pairs=pairs, other_rows=rows[len(data_w):], tally=tally, row_names=row_names,
+    ctx.update(data_w=data_w, pairs=pairs, drill_rows=drill_rows, other_rows=other[n_drill:], tally=tally,
+               row_names=row_names, n_items=len(pairs) + len(drill_rows),
                n_done=sum(tally[s] for s in DONE), n_review=tally["NEEDS REVIEW"])
+
+
+def is_drill_row(row):
+    """A drill-through details table's row. The converter puts them straight after the widget rows
+    (target_answers._add_drills) and every board-level row after them (chips, settings, warnings)
+    carries ts_chart FILTER or "-". A details table is a tile, so it counts like a widget."""
+    return isinstance(row, dict) and row.get("ts_chart") not in BOARD_CHARTS
 
 
 def same_widget(w, row):
@@ -380,9 +400,8 @@ def group_findings(rows):
         if r.get("status") != "NEEDS REVIEW":
             continue
         hits = labels(r.get("note")) or [("tile", "Other reasons (see each row's note)")]
-        for _, l in hits:
-            if r.get("visual") not in groups[l]["items"]:
-                groups[l]["items"].append(r.get("visual"))
+        for _, l in hits:            # one entry per row: two widgets with one title are two
+            groups[l]["items"].append(r.get("visual") or "(untitled)")
     return groups
 
 
@@ -391,20 +410,26 @@ def cards(groups, scope):
     for l, g in groups.items():
         if g["scope"] != scope or not g["items"]:
             continue
+        names = [f"{t} ×{n}" if n > 1 else t for t, n in collections.Counter(g["items"]).items()]
         out.append(f'<div class="finding"><div class="finding-label">{E(l)} <span class="count">{len(g["items"])}</span></div>'
-                   f'<div class="chips">{chips(g["items"], 8)}</div></div>')
+                   f'<div class="chips">{chips(names, 8)}</div></div>')
     return "".join(out) or '<p class="muted small">None.</p>'
 
 
 # ---------------------------------------------------------------- sections
 
+def counted(ctx):
+    """What the headline counts: data widgets, and drill-through tables when there are any."""
+    return "data widgets and drill-through tables" if ctx["drill_rows"] else "data widgets"
+
+
 def section_hero(ctx):
-    n, done, review = len(ctx["data_w"]), ctx["n_done"], ctx["n_review"]
+    n, done, review = ctx["n_items"], ctx["n_done"], ctx["n_review"]
     pct = round(100 * done / n) if n else 0
     badge = "Tiles read back off the cluster" if ctx["is_live"] else "Preview: nothing imported or read back"
     other = n - done - review
     return f"""<section class="panel hero"><div><div class="hero-figure">{done}<small>/{n}</small></div>
-<div class="hero-label">data widgets the converter marked Migrated, Approximated or Merged</div>
+<div class="hero-label">{counted(ctx)} the converter marked Migrated, Approximated or Merged</div>
 <div class="badge"><span class="dot"></span>{E(badge)}</div></div>
 <div><div class="meter"><div class="meter-fill" style="width:{pct}%"></div></div>
 <div class="meter-scale"><span>{done} done</span><span>{review} need review</span><span>{other} other</span></div>
@@ -423,7 +448,7 @@ def section_stats(ctx):
     t = ctx["m_tally"]
     review = f", {t['review']} on widgets that need review" if t["review"] else ""
     return '<div class="stats">' + "".join([
-        stat("Needs review", str(ctx["n_review"]), "data widgets the converter flagged", "serious" if ctx["n_review"] else ""),
+        stat("Needs review", str(ctx["n_review"]), f"{counted(ctx)} the converter flagged", "serious" if ctx["n_review"] else ""),
         stat("Migrated", str(ctx["n_done"]), "Migrated, Approximated or Merged"),
         live,
         stat("Values bound", f"{t['bound'] + t['override']}<span class='of'>/{sum(t.values())}</span>",
@@ -470,6 +495,9 @@ def fold_widgets(ctx):
     rows = []
     for w, row in ctx["pairs"]:
         rows.append([E(w.get("title") or "(untitled)"), E(w.get("type") or ""), outcome_pill(row),
+                     E(row.get("ts_chart") or ""), tile_state(ctx, row), E(row.get("note") or "")])
+    for row in ctx["drill_rows"]:
+        rows.append([E(str(row.get("visual") or "")), "drill-through table", outcome_pill(row),
                      E(row.get("ts_chart") or ""), tile_state(ctx, row), E(row.get("note") or "")])
     return table(["Widget", "Sisense type", "Converter status", "ThoughtSpot chart", "Tile", "Converter note"], rows)
 
@@ -544,7 +572,8 @@ def section_folds(ctx):
     rec = fold_reconcile(ctx)
     steps = ctx["notes"].get("check_steps") or []
     parts = ['<h2 class="fold-head">The detail</h2>',
-             fold("Every data widget, its status and the converter's full note", fold_widgets(ctx), len(ctx["data_w"])),
+             fold("Every data widget and drill-through table, its status and the converter's full note",
+                  fold_widgets(ctx), ctx["n_items"]),
              fold("Board-level rows (filter chips, settings, warnings)", board, n_board),
              fold("Every value, and the model column it is bound to", table(
                  ["Widget", "Sisense value", "Sisense expression", "ThoughtSpot column", "Outcome"], ctx["meas_rows"]), len(ctx["meas_rows"])),
@@ -576,7 +605,7 @@ def render(ctx):
                                  "Behaviour of the Sisense dashboard itself, kept apart from conversion decisions.")
             + section_notes_list(ctx, "adaptations", "How the model was adapted", "")
             + section_decisions(ctx) + section_folds(ctx)
-            + f"<footer>Source of truth: migration-report.json ({len(ctx['rows'])} rows, {ctx['n_review']} data widgets "
+            + f"<footer>Source of truth: migration-report.json ({len(ctx['rows'])} rows, {ctx['n_review']} {counted(ctx)} "
               f"need review). Generated by the ts-convert-from-sisense skill's render_report_html.py.</footer>")
     css = (HERE / "report_assets" / "style.css").read_text(encoding="utf-8")
     js = (HERE / "report_assets" / "theme.js").read_text(encoding="utf-8")
@@ -601,7 +630,8 @@ def build(argv=None):
     apply_readback(ctx)
     measure_table(ctx)
     Path(ctx["a"].html).write_text(render(ctx), encoding="utf-8")
-    return {"html": ctx["a"].html, "data_widgets": len(ctx["data_w"]), "migrated": ctx["n_done"],
+    return {"html": ctx["a"].html, "data_widgets": len(ctx["data_w"]), "drill_tables": len(ctx["drill_rows"]),
+            "migrated": ctx["n_done"],
             "needs_review": ctx["n_review"], "tiles": len(ctx["tiles"]), "preview": not ctx["is_live"],
             "tiles_returning_rows": ctx["n_live"] if ctx["is_live"] else None}
 

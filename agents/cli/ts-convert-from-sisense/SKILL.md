@@ -259,17 +259,19 @@ python3 scripts/render_report_html.py --bundle <bundle.json> --out-dir out/ \
   [--notes notes.json] [--title "<dashboard>"] [--board-url <url>] --html report.html
 ```
 
-The page takes each data widget's outcome from its row status in `migration-report.json`:
-NEEDS REVIEW is counted on its own and never shown as carried, a value on a NEEDS REVIEW widget is
-not counted as bound, and every row's note is printed in full (labels only group them). A title
-that two tiles or two report rows share (two widgets with one title, or two untitled widgets) is
-reported as ambiguous and never matched to a tile, a value or a read-back entry. Without
-`--readback` the page is a preview and says so; with it, a tile counts as returning data only when
-its read-back row count is a number above 0, and a tile with an ambiguous title counts as not
-checked. `--dropped` lists tiles the
-user left out of the import. Report-specific facts the converter cannot derive (a defect in the
-source dashboard and its evidence, an adaptation decided with the customer, a Sisense-side
-reconciliation) go in `--notes`, never in the script.
+The page takes each data widget's outcome from its row status in `migration-report.json`: NEEDS
+REVIEW is counted on its own and never shown as carried, a value on a NEEDS REVIEW widget is not
+counted as bound, and every row's note is printed in full (labels only group them). A title that
+two tiles or two report rows share (two widgets with one title, or two untitled widgets) is
+reported as ambiguous and never matched to a tile, a value or a read-back entry. A drill-through
+details table is a tile, so it counts with the widgets. The page reads only the Liveboard
+`migration-report.json` names as this run's (ts-cli 0.228.5 or later), never another board left in
+`--out-dir`. Without `--readback` the page is a preview and says so; with it, a tile counts as
+returning data only when its read-back row count is a number above 0, and a tile with an ambiguous
+title counts as not checked. `--dropped` lists tiles the user left out of the import.
+Report-specific facts the converter cannot derive (a defect in the source dashboard and its
+evidence, an adaptation decided with the customer, a Sisense-side reconciliation) go in `--notes`,
+never in the script.
 
 ---
 
@@ -277,7 +279,7 @@ reconciliation) go in `--notes`, never in the script.
 
 | Version | Date | Summary |
 |---|---|---|
-| 1.2.0 | 2026-12-02 | **One-page HTML migration report (Step 4).** `agents/cli/ts-convert-from-sisense/scripts/render_report_html.py` renders a `--target-model` run's `migration-report.json` as one self-contained page: each data widget's outcome is its row status, NEEDS REVIEW is counted separately and never shown as carried (nor are its values counted as bound), every converter note is printed in full, a title two widgets or two tiles share is reported as ambiguous and never matched, and the page says preview unless `--readback` shows a tile returned rows. Report-specific facts come from `--notes`. Display only: emitted TML and classifications are unchanged. |
+| 1.2.0 | 2026-12-02 | **One-page HTML migration report (Step 4).** `agents/cli/ts-convert-from-sisense/scripts/render_report_html.py` renders a `--target-model` run's `migration-report.json` as one self-contained page: each data widget's outcome is its row status, NEEDS REVIEW is counted separately and never shown as carried (nor are its values counted as bound), every converter note is printed in full, a title two widgets or two tiles share is reported as ambiguous and never matched, a drill-through table counts with the widgets, only the Liveboard the run wrote is read (ts-cli 0.228.5 records it in the report), and the page says preview unless `--readback` shows a tile returned rows. Report-specific facts come from `--notes`. Display only: emitted TML and classifications are unchanged. |
 | 1.1.1 | 2026-11-27 | **A change of meaning needs approval (R1, BL-640).** If a converted formula was edited by hand during the run to get past an import error, a lint finding or a number mismatch, and its meaning now differs from the source, the step before import lists each one (source, formula, the difference) and waits for the user to approve it. The rule is in `ts-model-conversion-invariants.md` R1. |
 | 1.1.0 | 2026-11-27 | **Bind a dashboard to an existing Model (`build-liveboard --target-model`).** Fields resolve by table instance + column through role copies and relation keys; Sisense `count` is a distinct count; widget filters, tab sets, titles, rich text, layout and jump-to-dashboard drills are carried; chips use the exported-Liveboard shape (`in` / `not in`) with `excluded_visualizations`; `verify-render` lists suspect tiles. Cascading dashboard filter groups (Region > Country > City) become one chip per level instead of being dropped; measures show full values, not ThoughtSpot's abbreviated default. Viz binding uses the Model's exported `obj_id`, and a derived obj_id now drops parentheses and commas as the server does. Rebuilt live from a 31-widget dashboard (lint clean, import OK, every tile renders); the report flags what still needs a decision there. An allowlist at every level of the dashboard export and of the target Model (its filters, join types, join_progressive, column properties and warehouse tables) decides what is carried; anything not read or not verified is NEEDS REVIEW on the chip and every tile it affects, and an accounting gate names any plotted field a tile does not show. |
 | 1.0.9 | 2026-11-27 | **A conditional that an operator follows is bracketed (ts-cli v0.225.2, BL-649).** ThoughtSpot's `else` is greedy: `if ( c ) then a else b + 1` adds 1 only on the else branch (BL-632, live-verified). `IF([a] > 1, 1, 0) = 1` converted to `if (…) then 1 else 0 = 1`, marked Migrated. It is now `( if (…) then 1 else 0 ) = 1`. A conditional standing alone is unchanged |

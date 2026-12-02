@@ -2983,7 +2983,7 @@ ts sisense build-liveboard --input bundle.json --target-model target-model.json 
 | Flag | Default | Description |
 |---|---|---|
 | `--input`, `-i` | required | Sisense bundle JSON |
-| `--out`, `-o` | required | Output dir: `<name>.liveboard.tml` (+ `.answer.tml` per widget in default mode, `migration-report.json` in `--target-model` mode) |
+| `--out`, `-o` | required | Output dir: `<name>.liveboard.tml` (+ `.answer.tml` per widget in default mode, `migration-report.json` in `--target-model` mode, whose `liveboard` names the board file this run wrote, or is null when it wrote none) |
 | `--model-name` | — | Model the answers bind to; required without `--target-model` |
 | `--target-model` | — | Model TML file — raw YAML/JSON, or the JSON `ts tml export` prints. Its root `obj_id` (`--include-obj-id`) is used for the viz binding |
 | `--drill` | — | A jump-to-dashboard target's `.dash` or bundle JSON; repeatable |
