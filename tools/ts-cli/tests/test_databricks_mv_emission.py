@@ -293,3 +293,88 @@ def test_qualified_source_column_is_unchanged():
     e = _alias_out()["raw_amount"]
     assert (e["output_kind"], e["table"], e["column"], e["aggregation"]) == \
         ("column", "ORDERS", "amount", "SUM")
+
+
+# --- PR #775 review round 1 -------------------------------------------------------
+_LOD_MV = """
+version: 1.1
+source: cat.sch.orders
+dimensions:
+  - name: region
+    expr: source.region
+  - name: region_total
+    expr: SUM(source.amount) OVER (PARTITION BY region)
+  - name: rt
+    expr: region_total
+  - name: rt2
+    expr: region_total * 2
+measures:
+  - name: sum_rt
+    expr: SUM(region_total)
+  - name: avg_rt
+    expr: AVG(region_total)
+  - name: sum_alias
+    expr: SUM(rt)
+  - name: sum_computed
+    expr: SUM(rt2)
+  - name: sum_filtered_value
+    expr: SUM(region_total) FILTER (WHERE source.amount > 0)
+  - name: max_rt
+    expr: MAX(region_total)
+  - name: distinct_rt
+    expr: COUNT(DISTINCT region_total)
+  - name: filtered_by_lod
+    expr: SUM(source.amount) FILTER (WHERE region_total > 100)
+"""
+
+
+def _run_mv(mv):
+    from ts_cli.databricks.mv_parse import parse_metric_view
+    from ts_cli.databricks.mv_translate import translate_metric_view
+    out = translate_metric_view(parse_metric_view(mv), {"source": "ORDERS"})
+    return ({e["name"]: e for e in out["translated"]},
+            {s["name"]: s["reason"] for s in out["skipped"]})
+
+
+def test_aggregating_a_partitioned_lod_is_skipped():
+    # Databricks repeats the window value per row; ThoughtSpot's group_aggregate has one row per group
+    _, skipped = _run_mv(_LOD_MV)
+    for name in ("sum_rt", "avg_rt", "sum_alias", "sum_computed", "sum_filtered_value"):
+        assert "partitioned LOD" in skipped[name], name
+
+
+def test_lod_aggregates_that_agree_still_translate():
+    done, _ = _run_mv(_LOD_MV)
+    assert done["max_rt"]["ts_expr"] == "max ( [formula_Region Total] )"
+    assert done["distinct_rt"]["ts_expr"] == "unique count ( [formula_Region Total] )"
+    assert done["filtered_by_lod"]["ts_expr"].startswith("sum_if ( [formula_Region Total] > 100")
+
+
+_SKIPPED_MV = """
+version: 1.1
+source: cat.sch.orders
+dimensions:
+  - name: status
+    expr: CASE WHEN BIT_COUNT(source.status_bits) > 2 THEN 'Open' ELSE 'Closed' END
+  - name: status_code
+    expr: status
+measures:
+  - name: open_orders
+    expr: COUNT(1) FILTER (WHERE status_code = 'Open')
+  - name: open_orders2
+    expr: COUNT(1) FILTER (WHERE status = 'Open')
+  - name: n_status
+    expr: COUNT(DISTINCT status)
+  - name: max_status
+    expr: MAX(status)
+  - name: raw
+    expr: SUM(source.amount)
+"""
+
+
+def test_a_skipped_dimension_is_never_read_as_the_column():
+    done, skipped = _run_mv(_SKIPPED_MV)
+    assert set(skipped) == {"status", "status_code", "open_orders", "open_orders2",
+                            "n_status", "max_status"}
+    assert all("skipped" in skipped[n] for n in skipped if n != "status")
+    assert done["raw"]["output_kind"] == "column"

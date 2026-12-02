@@ -115,6 +115,15 @@ SCALAR_LOD_NOTE = (
 # columns only. translate_metric_view fills the map as dimensions translate, so a
 # later or skipped dimension is never a target.
 _DIM_REFS: ContextVar[dict[str, str]] = ContextVar("_DIM_REFS", default={})
+#: The map's value for a dimension the converter skipped: Databricks still reads the name
+#: as that dimension (it shadows a same-named source column), so it is refused, never
+#: read as the column (BL-629).
+_SKIPPED = "\0skipped"
+
+
+def visible_dims() -> dict[str, str]:
+    """The translated dimensions in the current map (skipped ones left out)."""
+    return {k: v for k, v in _DIM_REFS.get().items() if v != _SKIPPED}
 
 
 def dimension_ref(entry: dict) -> str:
@@ -131,7 +140,12 @@ def _dimension_ref(path: str) -> str | None:
     segs = split_dot_path(path.strip())
     if len(segs) != 1:
         return None
-    return _DIM_REFS.get().get(segs[0].casefold())
+    ref = _DIM_REFS.get().get(segs[0].casefold())
+    if ref == _SKIPPED:
+        raise UntranslatableError(
+            f"'{segs[0]}' names a dimension that was skipped; Databricks reads the "
+            f"dimension there, not the same-named source column")
+    return ref
 
 
 def make_resolver(tables: dict, scalars: list[dict] | None = None,
@@ -309,7 +323,7 @@ def _refuse_dimension_names_in_window(dim: dict) -> None:
     """Whether Databricks reads a bare name inside an OVER () argument as an earlier
     dimension or as the source column is unprobed (BL-629), and the two can differ
     (a truncated month vs the raw date), so a name that is both is refused."""
-    shadowed = [n for n in names_in(dim["inner_expr"]) if n.casefold() in _DIM_REFS.get()]
+    shadowed = [n for n in names_in(dim["inner_expr"]) if n.casefold() in visible_dims()]
     if shadowed:
         raise UntranslatableError(
             f"'{shadowed[0]}' inside the OVER () argument names an earlier dimension; "
@@ -511,7 +525,7 @@ def _refuse_skipped_earlier_dimension(dim: dict, parsed: dict,
         if d is dim:
             break
         earlier.append(str(d["name"]).casefold())
-    skipped = set(earlier) - set(_DIM_REFS.get())
+    skipped = {n for n in earlier if _DIM_REFS.get().get(n, _SKIPPED) == _SKIPPED}
     hit = [n for n in names_in(dim["inner_expr"] if whole else dim["expr"])
            if n.casefold() in skipped]
     if hit:
@@ -527,7 +541,7 @@ def _translate_dimension_in_mv(dim: dict, parsed: dict, tables: dict,
     OVER () dimension, which becomes a scalar subquery (BL-638)."""
     _refuse_skipped_earlier_dimension(dim, parsed, lods)
     if dim["kind"] == "computed":
-        named = [n for n in references(dim["expr"], lods) if n in _DIM_REFS.get()]
+        named = [n for n in references(dim["expr"], lods) if n in visible_dims()]
         if named:
             resolver = make_resolver(tables)
             ts = translate_latest_period_flag(
@@ -539,7 +553,7 @@ def _translate_dimension_in_mv(dim: dict, parsed: dict, tables: dict,
     entry = translate_dimension(dim, tables)
     # Fail closed: whatever the expression's form, a dimension whose translation
     # still reads a whole-table LOD is the comparison BL-638 found wrong.
-    leaked = [lods[n]["name"] for n, ref in _DIM_REFS.get().items()
+    leaked = [lods[n]["name"] for n, ref in visible_dims().items()
               if n in lods and ref in (entry.get("ts_expr") or "")]
     if leaked:
         raise UntranslatableError(
@@ -553,6 +567,83 @@ _LOD_IN_MEASURE_NOTE = (
     "references the whole-table '{lod}' ({ref}). A row compared to it in a "
     "dimension gives wrong numbers in ThoughtSpot (BL-638); inside a measure this is "
     "unverified, so check its numbers against the Metric View.")
+
+
+def _register_dimension(dim: dict, by_name: dict, skip_names: set, visible: dict,
+                        lod_refs: set) -> None:
+    """Add a dimension to the name map once translated (or as skipped), and note it
+    when it is a partitioned LOD or is built on one."""
+    key = str(dim["name"]).casefold()
+    if dim["name"] in skip_names or dim["name"] not in by_name:
+        visible.setdefault(key, _SKIPPED)
+        return
+    entry = by_name[dim["name"]]
+    ref = dimension_ref(entry)
+    visible.setdefault(key, ref)
+    partitioned = dim["kind"] == "lod_window" and dim["partition_by"]
+    if partitioned or any(r in (entry.get("ts_expr") or "") for r in lod_refs):
+        lod_refs.add(ref)
+
+
+_ROW_SAFE_AGGS = ("min", "max", "unique count", "condition")
+_FN_BEFORE_RE = re.compile(r"(unique count|[a-z_]+)\s*$")
+
+
+def _enclosing_function(expr: str, pos: int) -> str | None:
+    """The function whose argument list holds expr[pos], skipping plain brackets. A
+    position in the condition (first argument) of a `*_if` reads as "condition": it
+    filters rows and does not aggregate the value."""
+    depth, commas = 0, 0
+    for i in range(pos - 1, -1, -1):
+        ch = expr[i]
+        if ch == ")":
+            depth += 1
+        elif ch == "," and not depth:
+            commas += 1
+        elif ch == "(":
+            if depth:
+                depth -= 1
+                continue
+            m = _FN_BEFORE_RE.search(expr[:i].rstrip())
+            if m:
+                fn = m.group(1)
+                return "condition" if fn.endswith("_if") and not commas else fn
+            commas = 0
+    return None
+
+
+_LOD_AGG_REASON = (
+    "aggregates the partitioned LOD dimension {ref} with {fn}: in Databricks the window "
+    "value repeats on every source row and the measure adds those rows; in ThoughtSpot "
+    "group_aggregate gives one row per group, so the outer {fn} counts each group once "
+    "and the numbers differ. MIN, MAX and COUNT(DISTINCT) agree; build this one by hand")
+
+
+def _refuse_aggregates_over_lods(translated: list, skipped: list, skip_names: set,
+                                 lod_refs: set) -> None:
+    """Skip a measure that sums, averages or counts a partitioned LOD dimension, or one
+    built on it (BL-629 review): the row-vs-group grain differs."""
+    for entry in list(translated):
+        if entry.get("role") != "measure":
+            continue
+        expr = entry.get("ts_expr") or ""
+        for ref in lod_refs:
+            fns = {_enclosing_function(expr, p) for p in _find_all(expr, ref)}
+            bad = sorted(str(f) for f in fns if f not in _ROW_SAFE_AGGS)
+            if bad:
+                translated.remove(entry)
+                skipped.append({"name": entry["name"], "role": "measure", "reason":
+                                _LOD_AGG_REASON.format(ref=ref, fn=bad[0])})
+                skip_names.add(entry["name"])
+                break
+
+
+def _find_all(text: str, sub: str) -> list[int]:
+    out, i = [], text.find(sub)
+    while i != -1:
+        out.append(i)
+        i = text.find(sub, i + 1)
+    return out
 
 
 def _flag_measures_on_whole_table_lods(translated: list[dict], lods: dict[str, dict],
@@ -582,13 +673,12 @@ def _translate_metric_view(parsed: dict, tables: dict, allow_row_lag: bool) -> d
 
     visible = _DIM_REFS.get()  # the dict set for this run, filled in place
     lods = whole_table_lods(parsed)
+    lod_refs: set[str] = set()  # partitioned-LOD dimensions and those built on them
     for dim in parsed["dimensions"]:
         _translate_item(lambda: _translate_dimension_in_mv(dim, parsed, tables, lods),
                         dim["name"], "dimension",
                         translated, skipped, by_name, skip_names)
-        if dim["name"] in by_name and dim["name"] not in skip_names:
-            visible.setdefault(str(dim["name"]).casefold(),
-                               dimension_ref(by_name[dim["name"]]))
+        _register_dimension(dim, by_name, skip_names, visible, lod_refs)
 
     deferred: list[dict] = []
     for m in parsed["measures"]:
@@ -620,7 +710,8 @@ def _translate_metric_view(parsed: dict, tables: dict, allow_row_lag: bool) -> d
     _translate_cross_measures(deferred, parsed, tables, translated, skipped,
                               by_name, skip_names, window_measures, allow_row_lag)
 
-    _flag_measures_on_whole_table_lods(translated, lods, visible, by_name)
+    _flag_measures_on_whole_table_lods(translated, lods, visible_dims(), by_name)
+    _refuse_aggregates_over_lods(translated, skipped, skip_names, lod_refs)
     filter_out = None
     total = len(parsed["dimensions"]) + len(parsed["measures"])
     if parsed["filter"] is not None:

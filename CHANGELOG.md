@@ -5,8 +5,8 @@ Skill-level changes are tracked in each skill's own `## Changelog` section.
 
 ---
 
-## 2026-11-28
-- fix: the Databricks Metric View converter reads a dimension named by a direct dimension (`status_code: status`) or by a simple aggregate (`SUM(amount_usd)`) as that dimension, not a same-named source column; a measure filtered on such an alias returned 0 in ThoughtSpot (BL-629)
+## 2026-12-02
+- fix: the Databricks Metric View converter reads a dimension named by a direct dimension (`status_code: status`) or by a simple aggregate (`SUM(amount_usd)`) as that dimension, not a same-named source column (a measure filtered on such an alias returned 0 in ThoughtSpot); refuses a name matching a dimension it skipped; and skips an additive aggregate over a partitioned LOD dimension, whose grain differs (BL-629)
 - chore: bump ts-cli to v0.228.1
 
 ## 2026-11-27
