@@ -371,7 +371,7 @@ are roughly ordered by value÷effort.
 | BL-559 | Tableau converter defaults a missing ELSE to `else 0` inside MEDIAN/MAX/STDEV | 2026-12-15 |
 | BL-570 | Seven Model builders omit `join_progressive`, and an absent property behaves as off: every query joins every table | 2026-12-15 |
 | BL-609 | Power BI `_calc_approx` keeps only the first aggregate's argument, so a CALCULATE over a compound expression returns the wrong number labelled Approximated | 2027-01-31 |
-| ~~BL-611~~ | ~~Power BI `translate_dax` rewrites text inside string literals and column names (`"[Amount]"`, `"a && b"`, `T[NOT]`), labelled Migrated~~ | DONE (2026-11-27) |
+| ~~BL-611~~ | ~~Power BI `translate_dax` rewrites text inside string literals and column names (`"[Amount]"`, `"a && b"`, `T[NOT]`), labelled Migrated~~ | DONE (2026-12-02) |
 | BL-580 | Step 7's "rerun when formulas are filtered" explanation is wrong: a same-batch dependency is rewritten and kept, not filtered, so the "retry once" advice fixes nothing in that case | next Tableau skill touch that reaches Step 7, or 2026-12-31 |
 | BL-629 | from-databricks-mv: a dimension referencing another dimension is emitted as a nonexistent table column; lint does not check formula exprs — converter fixed 2026-11-27; lint XREF over `formulas[].expr` still open | 2026-12-15 |
 | ~~BL-630~~ | ~~from-databricks-mv: a display-title clash between a column and a formula silently drops the column~~ | DONE (2026-11-27) |
@@ -556,6 +556,7 @@ are roughly ordered by value÷effort.
 | BL-671 | formula-fidelity: generated edge-case rows and counterexample shrinking | 2027-01-31 |
 | BL-672 | ossie-roundtrip: ANSI-only mode with a VALIDATE_ONLY import | 2027-01-31 |
 | BL-673 | MV semi-additive `first`/`last`: NULL sort-key placement unverified | 2027-01-31 |
+| BL-675 | Power BI DAX: quotes inside comments open a literal span (plus the CALCULATE locator in a `[name]`, a timing-ratio test) | 2027-01-31 |
 
 ### Tier 4 — Deferred
 
@@ -18614,7 +18615,7 @@ PR #517 keeps the inputs its quote-aware argument splitter newly lets through (a
 ## BL-611 — `translate_dax` rewrites text inside DAX string literals and column names, so a filter on a string holding `[Col]`, `&&` or `NOT` matches a different value, labelled Migrated `Tier 2`
 
 
-**Status: DONE (2026-11-27).** Every whole-text rewrite and scan in `translate_dax` runs through `_sub_outside` / `_finditer_outside`, which skip quoted text and `[names]`; `_legacy_reads_differently` is gone and its tests flipped to assert the value as written; a test per bullet below goes red with the fix reverted (`test_bl611_a_rewrite_leaves_literals_and_names_alone`); item 4's two test nits are done. Two things the legacy net also covered are kept explicitly: the lossy CALCULATE rewrites stay away from any measure the earlier splitter misread, checked over the whole measure (BL-609), and a name holding `[` or `]` is refused.
+**Status: DONE (2026-12-02).** Every whole-text rewrite and scan in `translate_dax` but one runs through `_sub_outside` / `_finditer_outside`, which skip quoted text and `[names]` and resume a search at the end of the span a match starts in, so a match that runs out of a literal does not hide the reference after it. The exception is the CALCULATE rewrites' locator (`_calc_all_to_group_agg`, `_approx_calculate`), which the whole-measure `_split_reads_differently` check guards instead: a `,` `(` or `)` inside a string or a 'table name' keeps a measure away from it, a `[name]` holding `CALCULATE(` does not (BL-675). Also: `_legacy_reads_differently` is gone and its tests flipped to assert the value as written; a test per bullet below goes red with the fix reverted (`test_bl611_a_rewrite_leaves_literals_and_names_alone`); item 4's two test nits are done. Two things the legacy net also covered are kept explicitly: the lossy CALCULATE rewrites stay away from any measure the earlier splitter misread, checked over the whole measure (BL-609), and a name holding `[` or `]` is refused.
 
 **Filed:** 2026-11-19. **Source:** the PR #517 round-6 review, and two finds the PR's author reported in the same thread. All four are on `main` for text the earlier splitter read. PR #517 lets none of them through further: text the earlier splitter reads differently at a call the translator splits (`IF`, `AND`, `OR`, `DIVIDE`, `ROUND`, `CEILING`, `FLOOR`, `CALCULATE`) stays NEEDS REVIEW (`_legacy_reads_differently`, `_split_reads_differently`), and a gated measure is refused when an earlier rewrite changed one of its string literals. Calls the translator does not split are exposed as on main: `CONCATENATE(T[Last], ",  ")` gives `concat([T::Last], ', ')`, a wrong literal, on both.
 
@@ -20409,3 +20410,44 @@ semi-additive measure over a nullable order dimension may pick a different row. 
 NULL period row in the fixture), record the rule, and refuse or annotate when the placements
 differ.
 
+## BL-675 — Power BI DAX: quotes inside comments open a literal span `Tier 3`
+
+**Filed:** 2026-12-02. **Source:** the maintainer review of PR #777 (BL-611). **Relates to:** BL-661 item 1. **Target:** 2027-01-31.
+
+**What.** Since BL-611, `translate_dax`'s rewrites and scans skip quoted text and `[names]`.
+`_opaque_spans` finds those, and it does not know DAX comments. So a single `"` or `'` inside a
+`//`, `--` or `/* */` comment opens a span that runs to the end of the text. Every call after it is
+hidden from `_review_reason` and the unmapped-function scan.
+
+- `SUM(T[x]) // 12" pipes`, then `+ SUMX(T, T[y])` on the next line. `main` refused it (the review
+  scan saw SUMX). Now the DAX is emitted verbatim as Migrated, and the import fails.
+- A `CALCULATE` on that next line is emitted verbatim too, where `main` rewrote it.
+- The reverse: `/* Customer's LTV */ DIVIDE([A], [B])` translated on `main`. Now the `'` opens a
+  'table name' that swallows `[A]`, and the measure is refused as "a column or table name holds a [
+  or ]".
+
+Both are loud (an import failure or a refusal), not a wrong value.
+
+Teaching only `_opaque_spans` about comments would move the misread, not remove it.
+`_opaque_end`, `_split_args`, `_match_paren`, `_string_literals`, `_split_reads_differently` and
+`dax_col_refs` each scan for quotes themselves. So `DIVIDE([A] /* it's */, [B])` would still
+mis-split.
+
+**Do.** Fix it with BL-661 item 1. Strip comments outside quoted text and names once, before
+translation. Use one scanner that reads strings, 'table names', `[names]` and comments in order, so
+no later scanner sees a comment. Test both examples above, and a comment holding `[`, `]` and `""`.
+
+**Also from the same review.**
+
+1. **The CALCULATE rewrites' locator does not skip names.** `_calc_all_to_group_agg` and
+   `_approx_calculate` find their call with a plain `re.search`.
+   - The whole-measure `_split_reads_differently` check guards strings and 'table names': a `,`
+     `(` or `)` inside one keeps the measure away from the rewrites.
+   - It does not guard a `[name]` whose parens nest. `SUM(T[CALCULATE(SUM(a), FILTER(T, x = 1))])`
+     becomes `sum([T::sum_if(x = 1, a)])`, Approximated. Loud: the column does not exist.
+   - Do: route both locators through `_finditer_outside`. Test that the name survives and that a
+     real CALCULATE beside it is still found.
+2. **`test_value_set_is_linear` can flake.** It asserts a timing ratio in
+   `tests/test_powerbi_gated.py`: 40,000 members against 20,000, best of three, under 3.2.
+   - Under `pytest -n auto` the load can change between the two measurements.
+   - Do: count the work (calls into the scanner), or interleave the n and 2n runs.
