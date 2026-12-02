@@ -115,3 +115,32 @@ def test_rename_skips_a_name_in_use_and_is_idempotent():
     assert rename_param_clashing_calcs(ds, [{"name": "QTY"}]) == {"QTY": "QTY Selection 2"}
     assert ds["calc_map"]["[Calculation_1]"] == "QTY Selection 2"
     assert rename_param_clashing_calcs(ds, [{"name": "QTY"}]) == {}
+
+
+def test_orphan_calc_rename_keeps_it_an_orphan():
+    ds = {"calculated_fields": [{"name": "Calculation_1", "caption": "QTY",
+                                 "formula": "SUM([Returns::Amount]) * [Parameters].[Parameter 1]"}],
+          "calc_map": {"Calculation_1": "QTY"}, "orphan_calcs": ["QTY", "Other"]}
+    rename_param_clashing_calcs(ds, [{"name": "QTY"}])
+    assert ds["orphan_calcs"] == ["QTY Selection", "Other"]
+
+
+def test_merge_flow_receives_the_followed_reference(tmp_path, monkeypatch):
+    from ts_cli.commands import tableau as tableau_cmd
+    seen = {}
+    monkeypatch.setattr(tableau_cmd, "_export_model_tml",
+                        lambda guid, profile: {"model": {"model_tables": [], "columns": []}})
+
+    def fake_merge_flow(*, cleaned_formulas, ds, **kwargs):
+        seen["formulas"] = {f["name"]: f["expr"] for f in cleaned_formulas}
+        return {"datasource": ds["name"], "formulas_added": 0}
+
+    monkeypatch.setattr(tableau_cmd, "_merge_flow", fake_merge_flow)
+    twb = tmp_path / "wb.twb"
+    twb.write_text(_TWB.format(pname="Parameter 1", cname="Calculation_1"))
+    res = runner.invoke(app, ["tableau", "build-model", str(twb), "--existing-guid", "G",
+                              "--profile", "p", "--output-dir", str(tmp_path / "o"),
+                              "--dry-run"])
+    assert res.exit_code == 0, res.stdout + res.stderr
+    assert "QTY Selection" in seen["formulas"]["QTY Doubled"]
+    assert seen["formulas"]["Param Plus"].rstrip().endswith("[QTY]")

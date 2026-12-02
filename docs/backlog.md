@@ -383,7 +383,7 @@ are roughly ordered by value÷effort.
 | BL-657 | Table column `name` vs `db_column_name`: `ts tml lint` resolves a Model `column_id` against either (import accepts only `name`), and merge mode can bind a bare ref to the wrong column | 2026-12-15 |
 | BL-658 | Sisense `--target-model`: one join-tree comparison per tile in place of the per-case path checks | 2027-01-31 |
 | BL-665 | Sisense `--target-model`: a formula-only column chart is emitted with no `axis_configs`; plus #746 report follow-ups | 2026-12-18 |
-| BL-668 | A formula renamed `<name> Selection` for a parameter clash keeps every reference to its old name, which then binds to the parameter (silent wrong number); Tableau drops a column behind a same-named calc unseen by verify; case-only clash leftovers | 2026-12-18 |
+| BL-668 | Formula renames leave references on the old name — parameter clash fixed in 0.228.3 for `build-model`; column clash (`Formula X`) still reads the column (silent wrong number); Tableau column drop unseen by verify; case-only clashes | 2026-12-18 |
 
 ### Tier 3 — Opportunistic
 
@@ -20287,7 +20287,7 @@ ThoughtSpot compares names case-insensitively (live 2026-12-02, validate-only im
 `Order Priority` beside formula `order priority`, and formula `Qty` beside parameter `QTY`, are
 both rejected). `resolve_name_collisions` in `ts_cli/formula_common.py` compares exactly.
 
-**Item 1 DONE (2026-12-02, ts-cli 0.228.3):** `tableau/params.py::rename_param_clashing_calcs` renames before `resolve_all_internal_refs`, which no longer rewrites a `[Parameters].[X]` reference; `verify` replays it. Left from item 1: `build-liveboard` reads neither this rename nor the column-clash `Formula X` one, so a tile on a renamed calc names the old caption (outcome not probed).
+**Item 1 partly done (2026-12-02, ts-cli 0.228.3), `build-model` and its merge flow:** `tableau/params.py::rename_param_clashing_calcs` renames before `resolve_all_internal_refs`, which no longer rewrites a `[Parameters].[X]` reference; `verify` replays it. Left from item 1: `build-liveboard` reads neither this rename nor the column-clash `Formula X` one, so a tile on a renamed calc names the old caption (`search_query: "[QTY] [QTY Doubled]"`; outcome not probed); and `ts tableau translate-formulas` (the hand-assembly path) has no rename step, so a calc whose internal name equals its caption comes out as `[QTY]` for both the calc and the parameter.
 
 **1. Silent wrong number (why Tier 2).** The pass renames a formula that shares a parameter's
 name to `<name> Selection`, but no caller rewrites references to the old name
@@ -20308,6 +20308,16 @@ Fixture: column `[REGION_CD]` captioned `Region`, calc `region` = `COUNTD([REGIO
 Model keeps `region` and loses the `Region` dimension; `ts tableau verify` returns `ok: true`
 (it has no column check). Only the existing "clashes with column name" warning shows it. Rename
 rather than drop, and add a column check to verify.
+
+**4. Column-clash rename leaves references on the column — silent wrong number.** Found by
+the review of the item-1 fix (2026-12-02). The column-vs-formula rename (`Formula X`,
+`naming.detect_name_clashes`) still runs after references resolve, and
+`apply_name_clash_renames` rewrites only `[formula_X]`, a form that does not exist until
+`build_model_tml` adds the prefix, so it never fires. Fixture: column `[Sales]`; calc `Sales` =
+`SUM([Sales]) * 1.1`; calc `Sales Plus One` = `[Calculation_1] + 1` → `Formula Sales: sum ( [Sales]) * 1.1`
+and `Sales Plus One: [Sales] + 1`, which reads the column (no ×1.1). Lint clean; verify `ok: true`
+with one 67% partial-match warning. Same on main. Fix as item 1 did: rename before
+`resolve_all_internal_refs`, and let verify replay it. **Target:** 2026-12-18.
 
 **3. Case-only clashes still reach import (loud).** Refusing or resolving them inside the shared
 pass was tried in #781 and reverted:

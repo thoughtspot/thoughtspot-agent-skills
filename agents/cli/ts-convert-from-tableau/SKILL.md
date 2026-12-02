@@ -2515,6 +2515,5 @@ ThoughtSpot lowercases both sides of every string comparison (`=`, `!=`, `in { }
 | Version | Date | Summary |
 |---|---|---|
 | 1.47.4 | 2026-12-02 | References follow a parameter-clash rename (BL-668; ts-cli v0.228.3). |
-| 1.47.3 | 2026-11-27 | Step 7 asks for approval of any hand-edited formula whose meaning differs from the source (invariant R1, BL-640). |
 
-**Older entries (v1.0.0–v1.47.2):** see [references/changelog-archive.md](references/changelog-archive.md) for the full history — the operative rules/gotchas from those entries are already reflected in the procedure above.
+**Older entries (v1.0.0–v1.47.3):** see [references/changelog-archive.md](references/changelog-archive.md) for the full history — the operative rules/gotchas from those entries are already reflected in the procedure above.

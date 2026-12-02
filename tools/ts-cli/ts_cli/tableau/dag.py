@@ -249,7 +249,7 @@ def resolve_all_internal_refs(
             if internal_ref in formula:
                 # Not inside `[Parameters].[X]`: a parameter named like a calc stays a
                 # parameter reference (BL-668).
-                formula = re.sub(r"(?<!\[Parameters\]\.)" + re.escape(internal_ref),
+                formula = re.sub(r"(?<!\[[Pp]arameters\]\.)" + re.escape(internal_ref),
                                  lambda _m, r=caption_ref: r, formula)
         entry = dict(c)
         entry["formula"] = formula

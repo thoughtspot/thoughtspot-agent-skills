@@ -175,9 +175,12 @@ def rename_param_clashing_calcs(ds: dict, parameters: list[dict]) -> dict[str, s
     parameter is still ``[Parameters].[...]``: once both resolve to ``[QTY]`` they cannot
     be told apart, and renaming the formula afterwards left every reference to it binding
     to the parameter — a silent wrong number (BL-668). A pass-through calculation (one
-    that only returns the parameter) is left alone; translation omits it.
+    that only returns the parameter by its caption, ``[Parameters].[<caption>]``) is left
+    alone; translation omits it. One written ``[Parameters].[Parameter 1]`` is renamed and
+    emitted (same value).
 
-    Mutates ``ds["calculated_fields"]`` captions and ``ds["calc_map"]`` values in place.
+    Mutates ``ds["calculated_fields"]`` captions, ``ds["calc_map"]`` values and
+    ``ds["orphan_calcs"]`` in place.
     Returns ``{old_caption: new_caption}``.
     """
     params = [p for p in parameters if p.get("caption") or p.get("name")]
@@ -193,6 +196,8 @@ def rename_param_clashing_calcs(ds: dict, parameters: list[dict]) -> dict[str, s
     for key, caption in list(calc_map.items()):
         if caption in renames:
             calc_map[key] = renames[caption]
+    if ds.get("orphan_calcs"):
+        ds["orphan_calcs"] = [renames.get(c, c) for c in ds["orphan_calcs"]]
     return renames
 
 
