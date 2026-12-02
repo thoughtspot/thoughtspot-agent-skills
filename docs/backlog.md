@@ -556,7 +556,7 @@ are roughly ordered by value÷effort.
 | BL-671 | formula-fidelity: generated edge-case rows and counterexample shrinking | 2027-01-31 |
 | BL-672 | ossie-roundtrip: ANSI-only mode with a VALIDATE_ONLY import | 2027-01-31 |
 | BL-673 | MV semi-additive `first`/`last`: NULL sort-key placement unverified | 2027-01-31 |
-| BL-675 | Power BI DAX: quotes inside comments open a literal span (plus the CALCULATE locator in a `[name]`, a timing-ratio test) | 2027-01-31 |
+| BL-675 | Power BI DAX: a measure with a comment is refused until comments can be stripped (plus the CALCULATE locator in a `[name]`, a timing-ratio test) | 2027-01-31 |
 
 ### Tier 4 — Deferred
 
@@ -18615,7 +18615,7 @@ PR #517 keeps the inputs its quote-aware argument splitter newly lets through (a
 ## BL-611 — `translate_dax` rewrites text inside DAX string literals and column names, so a filter on a string holding `[Col]`, `&&` or `NOT` matches a different value, labelled Migrated `Tier 2`
 
 
-**Status: DONE (2026-12-02).** Every whole-text rewrite and scan in `translate_dax` but one runs through `_sub_outside` / `_finditer_outside`, which skip quoted text and `[names]` and resume a search at the end of the span a match starts in, so a match that runs out of a literal does not hide the reference after it. The exception is the CALCULATE rewrites' locator (`_calc_all_to_group_agg`, `_approx_calculate`), which the whole-measure `_split_reads_differently` check guards instead: a `,` `(` or `)` inside a string or a 'table name' keeps a measure away from it, a `[name]` holding `CALCULATE(` does not (BL-675). Also: `_legacy_reads_differently` is gone and its tests flipped to assert the value as written; a test per bullet below goes red with the fix reverted (`test_bl611_a_rewrite_leaves_literals_and_names_alone`); item 4's two test nits are done. Two things the legacy net also covered are kept explicitly: the lossy CALCULATE rewrites stay away from any measure the earlier splitter misread, checked over the whole measure (BL-609), and a name holding `[` or `]` is refused.
+**Status: DONE (2026-12-02).** The regex rewrites and scans in `translate_dax` run through `_sub_outside` / `_finditer_outside`, which skip quoted text and `[names]` and resume a search at the end of the span a match starts in, so a match that runs out of a literal does not hide the reference after it. Passes with scanners of their own (`_sub_col_refs`, `wrap_passthrough_calls`, `in_set_reason`, the gated parser, `ts_finalize_formula`) skip quoted text their own way. The CALCULATE rewrites' locator (`_calc_all_to_group_agg`, `_approx_calculate`) does not skip it: the whole-measure `_split_reads_differently` check guards it, and a `[name]` holding `CALCULATE(` gets past (BL-675). The quoted-text scan does not read DAX comments, so a measure carrying one is refused (BL-675). Also: `_legacy_reads_differently` is gone and its tests flipped to assert the value as written; a test per bullet below goes red with the fix reverted (`test_bl611_a_rewrite_leaves_literals_and_names_alone`); item 4's two test nits are done. Two things the legacy net also covered are kept explicitly: the lossy CALCULATE rewrites stay away from any measure the earlier splitter misread, checked over the whole measure (BL-609), and a name holding `[` or `]` is refused.
 
 **Filed:** 2026-11-19. **Source:** the PR #517 round-6 review, and two finds the PR's author reported in the same thread. All four are on `main` for text the earlier splitter read. PR #517 lets none of them through further: text the earlier splitter reads differently at a call the translator splits (`IF`, `AND`, `OR`, `DIVIDE`, `ROUND`, `CEILING`, `FLOOR`, `CALCULATE`) stays NEEDS REVIEW (`_legacy_reads_differently`, `_split_reads_differently`), and a gated measure is refused when an earlier rewrite changed one of its string literals. Calls the translator does not split are exposed as on main: `CONCATENATE(T[Last], ",  ")` gives `concat([T::Last], ', ')`, a wrong literal, on both.
 
@@ -20410,32 +20410,31 @@ semi-additive measure over a nullable order dimension may pick a different row. 
 NULL period row in the fixture), record the rule, and refuse or annotate when the placements
 differ.
 
-## BL-675 — Power BI DAX: quotes inside comments open a literal span `Tier 3`
+## BL-675 — Power BI DAX: a measure with a comment is refused until comments can be stripped `Tier 3`
 
-**Filed:** 2026-12-02. **Source:** the maintainer review of PR #777 (BL-611). **Relates to:** BL-661 item 1. **Target:** 2027-01-31.
+**Filed:** 2026-12-02. **Source:** the maintainer review of PR #777 (BL-611) and its independent re-review. **Relates to:** BL-661 item 1. **Target:** 2027-01-31.
 
-**What.** Since BL-611, `translate_dax`'s rewrites and scans skip quoted text and `[names]`.
-`_opaque_spans` finds those, and it does not know DAX comments. So a single `"` or `'` inside a
-`//`, `--` or `/* */` comment opens a span that runs to the end of the text. Every call after it is
-hidden from `_review_reason` and the unmapped-function scan.
+**What.** Since BL-611, `translate_dax`'s rewrites skip the quoted text `_opaque_spans` finds.
+`_opaque_spans` does not know DAX comments, so a quote inside a comment opened a span.
 
-- `SUM(T[x]) // 12" pipes`, then `+ SUMX(T, T[y])` on the next line. `main` refused it (the review
-  scan saw SUMX). Now the DAX is emitted verbatim as Migrated, and the import fails.
-- A `CALCULATE` on that next line is emitted verbatim too, where `main` rewrote it.
-- The reverse: `/* Customer's LTV */ DIVIDE([A], [B])` translated on `main`. Now the `'` opens a
-  'table name' that swallows `[A]`, and the measure is refused as "a column or table name holds a [
-  or ]".
+- Two apostrophes in two comments paired up into one 'table name'. The code between them was hidden
+  from every rewrite, labelled Migrated.
+- `ROUND(SUM(Sales[Amount]) / 1000 /* customer's revenue */, 2 /* don't show more */)` kept DAX's
+  `ROUND`. ThoughtSpot reads its `2` as a rounding increment. `main` refused it.
+- `CONCATENATE(Files[Folder] /* user's folder */, "\\server\share" /* don't change */)` kept the
+  literal in DAX form, which ThoughtSpot reads as `\servershare`. `main` got it right.
+- A lone quote ran a span to the end of the text and hid every call after it.
 
-Both are loud (an import failure or a refusal), not a wrong value.
+**Stop-gap (PR #777).** `translate_dax` refuses any measure carrying a `//`, `--` or `/* */` comment
+outside quoted text (`_comment_reason`), as the gated parser and the IN-set check already did.
+The review's two 60,000-input fuzz corpora with comments now give no commented measure as Migrated
+or Approximated. The cost: `main` translated a commented measure, comment included. Commented
+measures are common in real Power BI models, and each is now a manual rebuild.
 
-Teaching only `_opaque_spans` about comments would move the misread, not remove it.
-`_opaque_end`, `_split_args`, `_match_paren`, `_string_literals`, `_split_reads_differently` and
-`dax_col_refs` each scan for quotes themselves. So `DIVIDE([A] /* it's */, [B])` would still
-mis-split.
-
-**Do.** Fix it with BL-661 item 1. Strip comments outside quoted text and names once, before
-translation. Use one scanner that reads strings, 'table names', `[names]` and comments in order, so
-no later scanner sees a comment. Test both examples above, and a comment holding `[`, `]` and `""`.
+**Do.** Strip comments outside quoted text before translation, once BL-661 item 1 has probed live
+how ThoughtSpot reads the result. Use one scanner that reads strings, 'table names', `[names]` and
+comments in order (`_DAX_COMMENT_START` already finds where a comment starts). Then lift the refusal,
+and test both examples above.
 
 **Also from the same review.**
 
@@ -20444,7 +20443,7 @@ no later scanner sees a comment. Test both examples above, and a comment holding
    - The whole-measure `_split_reads_differently` check guards strings and 'table names': a `,`
      `(` or `)` inside one keeps the measure away from the rewrites.
    - It does not guard a `[name]` whose parens nest. `SUM(T[CALCULATE(SUM(a), FILTER(T, x = 1))])`
-     becomes `sum([T::sum_if(x = 1, a)])`, Approximated. Loud: the column does not exist.
+     becomes `sum([T::sum_if(x = 1, a)])`, Approximated. The column does not exist, so import fails.
    - Do: route both locators through `_finditer_outside`. Test that the name survives and that a
      real CALCULATE beside it is still found.
 2. **`test_value_set_is_linear` can flake.** It asserts a timing ratio in
