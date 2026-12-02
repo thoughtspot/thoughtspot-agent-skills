@@ -473,6 +473,7 @@ MULTI_TWB = f"""<?xml version='1.0'?>
         <metadata-record class='column'><remote-name>LEVEL</remote-name><local-name>[LEVEL]</local-name><parent-name>[T]</parent-name><local-type>string</local-type></metadata-record>
         <metadata-record class='column'><remote-name>LEVEL</remote-name><local-name>[{LEVEL8}]</local-name><parent-name>[T]</parent-name><local-type>string</local-type></metadata-record>
         <metadata-record class='column'><remote-name>ID</remote-name><local-name>[ID]</local-name><parent-name>[T]</parent-name><local-type>integer</local-type></metadata-record>
+        <metadata-record class='column'><remote-name>X</remote-name><local-name>[X]</local-name><parent-name>[T]</parent-name><local-type>string</local-type></metadata-record>
         <metadata-record class='column'><remote-name>UID</remote-name><local-name>[UID]</local-name><parent-name>[U]</parent-name><local-type>integer</local-type></metadata-record>
       </metadata-records>
       <object-graph><relationships><relationship><expression op='='><expression op='[ID]'/><expression op='[UID]'/></expression></relationship></relationships></object-graph>
@@ -481,22 +482,33 @@ MULTI_TWB = f"""<?xml version='1.0'?>
     <column name='[{LEVEL8}]' datatype='string' role='dimension'/>
     <column name='[ID]' datatype='integer' role='dimension'/>
     <column name='[UID]' datatype='integer' role='dimension'/>
+    <column name='[X]' datatype='string' role='dimension'/>
     <column name='[Is Campaign]' datatype='integer' role='measure' caption='Is Campaign'>
       <calculation class='tableau' formula="IF [{LEVEL8}] = 'campaign' THEN 1 ELSE 0 END"/>
+    </column>
+    <column name='[On X]' datatype='integer' role='measure' caption='On X'>
+      <calculation class='tableau' formula="IF [X] = 'campaign' THEN 1 ELSE 0 END"/>
+    </column>
+    <column name='[On Level]' datatype='integer' role='measure' caption='On Level'>
+      <calculation class='tableau' formula="IF [LEVEL] = 'campaign' THEN 1 ELSE 0 END"/>
     </column>
   </datasource>
 </workbook>
 """
 
 
-def _merge(tmp_path, monkeypatch, live_cols, column_map):
-    """Merge MULTI_TWB into a mocked live model; return (merged exprs, result)."""
+def _merge(tmp_path, monkeypatch, live_cols, column_map, single=False):
+    """Merge a workbook into a mocked live model; return (merged exprs, result, stderr).
+
+    MULTI_TWB (two tables) gives table-prefixed refs before the merge; the
+    single-table TWB gives unprefixed ones, which the merge qualifies later.
+    """
     import ts_cli.model_builder as model_builder
     from ts_cli.commands import tableau as tableau_cmd
+    tables, extra = (["ORDERS"], []) if single else (["T", "U"], [{"name": "UID", "column_id": "U::UID"}])
     monkeypatch.setattr(tableau_cmd, "_export_model_tml", lambda guid, profile: {"model": {
-        "name": "M", "model_tables": [{"name": "T"}, {"name": "U"}],
-        "columns": [{"name": c, "column_id": f"T::{c}"} for c in live_cols]
-                   + [{"name": "UID", "column_id": "U::UID"}],
+        "name": "M", "model_tables": [{"name": t} for t in tables],
+        "columns": [{"name": c, "column_id": f"{tables[0]}::{c}"} for c in live_cols] + extra,
         "formulas": [], "parameters": []}})
     merged = {}
     real_merge = model_builder.merge_formulas_into_model
@@ -507,7 +519,7 @@ def _merge(tmp_path, monkeypatch, live_cols, column_map):
 
     monkeypatch.setattr(model_builder, "merge_formulas_into_model", spy)
     twb = tmp_path / "wb.twb"
-    twb.write_text(MULTI_TWB)
+    twb.write_text(TWB if single else MULTI_TWB)
     args = ["tableau", "build-model", str(twb), "--existing-guid", "G", "--profile", "p",
             "--output-dir", str(tmp_path / "o"), "--dry-run"]
     if column_map is not None:
@@ -516,7 +528,7 @@ def _merge(tmp_path, monkeypatch, live_cols, column_map):
         args += ["--column-name-map", str(cmap)]
     res = runner.invoke(app, args)
     assert res.exit_code == 0, res.stdout + res.stderr
-    return merged, json.loads(res.stdout)[0]
+    return merged, json.loads(res.stdout)[0], res.stderr
 
 
 def _csq_warned(result):
@@ -525,7 +537,7 @@ def _csq_warned(result):
 
 
 def test_merge_column_map_keeps_a_ref_to_the_live_suffixed_column(tmp_path, monkeypatch):
-    merged, result = _merge(tmp_path, monkeypatch, ["TIER", LEVEL8, "ID"], {"LEVEL": "TIER"})
+    merged, result, _ = _merge(tmp_path, monkeypatch, ["TIER", LEVEL8, "ID"], {"LEVEL": "TIER"})
     assert f"[T::{LEVEL8}]" in merged["Is Campaign"]
     assert "[T::TIER]" not in merged["Is Campaign"]
     assert not _csq_warned(result)
@@ -539,6 +551,38 @@ def test_merge_strips_a_suffix_the_live_model_lacks_and_warns(
         tmp_path, monkeypatch, live, column_map, ref):
     # as on main: the suffix is stripped onto LEVEL, a map then moves it, and
     # the run still carries the "Unresolved Custom SQL Query alias" warning
-    merged, result = _merge(tmp_path, monkeypatch, live, column_map)
+    merged, result, err = _merge(tmp_path, monkeypatch, live, column_map)
     assert ref in merged["Is Campaign"]
     assert _csq_warned(result)
+    if column_map:  # counts Is Campaign's prefixed suffixed ref and On Level, as on main
+        assert "Applied column-name map to 2 formulas" in err
+
+
+def test_merge_drops_an_unprefixed_suffixed_ref_the_live_model_lacks(tmp_path, monkeypatch):
+    # as on main: an unprefixed `[LEVEL (Custom SQL Query8)]` is stripped to
+    # LEVEL, which the live model lacks, so the formula is dropped (loud). The
+    # map must not move it onto TIER: the formula reads the suffixed column's
+    # data, not LEVEL's renamed column.
+    merged, result, _ = _merge(tmp_path, monkeypatch, ["TIER", "SALES"], {"LEVEL": "TIER"}, single=True)
+    assert "Is Campaign" not in merged
+    assert _csq_warned(result)
+    assert result["formulas_filtered"] == 1
+
+
+@pytest.mark.parametrize("column_map", [
+    {"X": LEVEL8, "LEVEL": "TIER"},
+    {"LEVEL": "TIER", "X": LEVEL8},
+])
+def test_merge_never_strips_a_suffix_a_map_value_introduced(tmp_path, monkeypatch, column_map):
+    # X maps to a suffixed name the live model lacks: stripping that suffix and
+    # then mapping LEVEL -> TIER would bind the formula to TIER silently
+    merged, _, _ = _merge(tmp_path, monkeypatch, ["TIER", "X", "ID"], column_map)
+    assert "On X" not in merged
+
+
+def test_merge_map_value_with_another_columns_suffix_is_not_stripped(tmp_path, monkeypatch):
+    # {"LEVEL": "TIER (Custom SQL Query3)"} with the live model holding only
+    # TIER: stripping the value's suffix would read TIER silently
+    merged, _, _ = _merge(tmp_path, monkeypatch, ["TIER", "X", "ID"],
+                          {"LEVEL": "TIER (Custom SQL Query3)"})
+    assert "On Level" not in merged

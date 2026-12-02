@@ -302,28 +302,34 @@ def collect_existing_model_context(existing_tml: dict) -> dict:
     }
 
 
+def merge_csq_keep(ctx: dict, column_name_map: dict[str, str] | None = None) -> set[str]:
+    """Upper-cased ``(Custom SQL Query N)`` names merge mode neither strips nor remaps.
+
+    The live model's own columns are real. A ``--column-name-map`` value names a
+    target column, so a suffix it introduces is never stripped onto its base and
+    then mapped again: the ref stays unresolved and the merge drops the formula
+    (loud), instead of binding it to a sibling column with no warning.
+    """
+    keep = {c.upper() for c in ctx.get("existing_cols", ())}
+    return keep | {v.upper() for v in (column_name_map or {}).values()}
+
+
 def prepare_formulas_for_merge(
     cleaned_formulas: list[dict],
     ctx: dict,
-    column_name_map: dict[str, str] | None = None,
+    csq_keep: set[str] | None = None,
 ) -> tuple[list[dict], int]:
     """CSQ-strip, bare-ref fix, ``formula_`` prefix, and double-agg fix.
 
     Mutates ``cleaned_formulas`` expressions in place (matching the original
     inline behavior), then builds the ``{expr, id, name}`` dicts the merge
-    consumes. Returns ``(formula_dicts, bare_fixed_count)``.
-
-    ``column_name_map`` (already applied by the caller) is applied again after
-    the strip: it matches whole refs, so a suffix stripped onto its base column
-    only now names a key of the map.
+    consumes. Returns ``(formula_dicts, bare_fixed_count)``. ``csq_keep``
+    defaults to the live model's columns (see ``merge_csq_keep``).
     """
     # A suffixed column the live model really has (kept by --warehouse-columns
     # at GENERATE time) must keep its suffix, or the ref silently rebinds to
     # the unsuffixed sibling column.
-    strip_csq_suffixes(cleaned_formulas, ctx.get("existing_cols"))
-    if column_name_map:
-        from ts_cli.tableau.reconcile import rewrite_formula_refs
-        rewrite_formula_refs(cleaned_formulas, column_name_map)
+    strip_csq_suffixes(cleaned_formulas, ctx.get("existing_cols") if csq_keep is None else csq_keep)
 
     new_formula_names = {f["name"] for f in cleaned_formulas}
     all_formula_names = ctx["formula_names"] | new_formula_names

@@ -385,7 +385,12 @@ def drop_junk_formulas(formulas: list[dict]) -> tuple[list[dict], list[str]]:
     return _cascade_dropped_formulas(kept, dropped)
 
 
-def rewrite_expr_refs(expr: str, name_map: dict[str, str]) -> str:
+_CSQ_TAIL = r"\s+\(\s*Custom SQL Query\d*\)"
+
+
+def rewrite_expr_refs(
+    expr: str, name_map: dict[str, str], keep_suffixed: set[str] | None = None,
+) -> str:
     """Rewrite bracketed column refs in a formula expression by ``name_map``.
 
     Rewrites ``[old]`` -> ``[new]`` and ``[table::old]`` -> ``[table::new]``.
@@ -397,25 +402,40 @@ def rewrite_expr_refs(expr: str, name_map: dict[str, str]) -> str:
     already-rewritten expression is a no-op because no ``old`` refs remain.
     Assumes ``name_map`` has no chained keys (validated by
     ``validate_name_map`` at load time).
+
+    ``keep_suffixed`` (merge mode; upper-cased, see ``build_model.merge_csq_keep``)
+    also renames the base of a table-prefixed ``[T::OLD (Custom SQL Query N)]``
+    whose full name is not in it, as the ``\b`` match did before the suffix strip,
+    so the stripped ref follows the map. An unprefixed suffixed ref is left alone.
     """
     for old, new in name_map.items():
         expr = re.sub(r"::" + re.escape(old) + r"(?=\])", lambda _m, new=new: "::" + new, expr)
+        if keep_suffixed is not None:
+            expr = re.sub(
+                r"::" + re.escape(old) + r"(" + _CSQ_TAIL + r")(?=\])",
+                lambda m, old=old, new=new: (
+                    m.group(0) if (old + m.group(1)).upper() in keep_suffixed
+                    else "::" + new + m.group(1)),
+                expr,
+            )
         expr = expr.replace("[" + old + "]", "[" + new + "]")
     return expr
 
 
-def rewrite_formula_refs(formulas: list[dict], name_map: dict[str, str]) -> int:
+def rewrite_formula_refs(
+    formulas: list[dict], name_map: dict[str, str], keep_suffixed: set[str] | None = None,
+) -> int:
     """Apply ``name_map`` to each formula's ``expr`` in place.
 
     Returns the number of formulas whose expression changed. Empty map is a
-    no-op (returns 0).
+    no-op (returns 0). ``keep_suffixed``: see ``rewrite_expr_refs``.
     """
     if not name_map:
         return 0
     changed = 0
     for f in formulas:
         before = f.get("expr", "")
-        after = rewrite_expr_refs(before, name_map)
+        after = rewrite_expr_refs(before, name_map, keep_suffixed)
         if after != before:
             f["expr"] = after
             changed += 1

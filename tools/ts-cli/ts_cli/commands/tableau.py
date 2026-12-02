@@ -504,6 +504,7 @@ def _merge_flow(
     )
     from ts_cli.tableau.build_model import (
         collect_existing_model_context,
+        merge_csq_keep,
         prepare_formulas_for_merge,
     )
     from ts_cli.tableau.reconcile import rewrite_formula_refs
@@ -516,17 +517,15 @@ def _merge_flow(
             err=True,
         )
 
-    if column_name_map:
-        n_rewritten = rewrite_formula_refs(cleaned_formulas, column_name_map)
-        if n_rewritten:
-            typer.echo(
-                f"  Applied column-name map to {n_rewritten} formulas "
-                f"({len(column_name_map)} mappings)",
-                err=True,
-            )
-
     ctx = collect_existing_model_context(existing_tml)
-    formula_dicts, bare_fixed = prepare_formulas_for_merge(cleaned_formulas, ctx, column_name_map)
+    csq_keep = merge_csq_keep(ctx, column_name_map)
+    if column_name_map:
+        n_rewritten = rewrite_formula_refs(cleaned_formulas, column_name_map, csq_keep)
+        if n_rewritten:
+            typer.echo(f"  Applied column-name map to {n_rewritten} formulas "
+                       f"({len(column_name_map)} mappings)", err=True)
+
+    formula_dicts, bare_fixed = prepare_formulas_for_merge(cleaned_formulas, ctx, csq_keep)
     if bare_fixed:
         typer.echo(f"  Fixed bare refs in {bare_fixed} formulas", err=True)
 

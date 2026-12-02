@@ -20310,7 +20310,9 @@ re-review (head `f4ef5f74`).
    (`strip_csq_suffixes(keep=)`) disagree on an unnumbered `(Custom SQL Query)` ref, on a suffixed
    string literal, and on `LEVEL(Custom SQL Query8)`. One shared regex and one keep/strip function in
    `reconcile.py`, with `build_model` delegating. `load_warehouse_columns` reads a file inside a module
-   documented as pure: move it with the other loaders (item 5).
+   documented as pure: move it with the other loaders (item 5). In merge mode the strip also reaches
+   inside a string literal: `'[LEVEL (Custom SQL Query8)]'` becomes `'[LEVEL]'`, as on main, and the
+   alias warning fires (a second map pass in `cadf9490` briefly made it `'[T::TIER]'`).
 5. **`commands/tableau.py` ratchet.** Raised 1596 → 1625 for the option's wiring. Moving the three JSON
    option loaders (`_load_table_name_map`, `_load_column_name_map`, `_load_warehouse_columns`, ~55
    lines) to `tableau/` would bring it back under 1596; lower the ratchet then. The ratchet comment
@@ -20355,8 +20357,11 @@ re-review (head `f4ef5f74`).
     commit).** `apply_reconciliation` and `rewrite_expr_refs` matched `::COL\b`, which read a kept
     `[T::LEVEL (Custom SQL Query8)]` as a ref to `LEVEL`, and in merge mode `--column-name-map
     {"LEVEL": "TIER"}` then moved it onto `TIER` with no warning. Both now match the whole ref
-    (`::COL(?=\])`); merge mode re-applies the map after the suffix strip, so a suffix the live
-    model lacks still follows the map as before.
+    (`::COL(?=\])`). In merge mode, a table-prefixed suffixed ref the live model lacks still has
+    its base mapped before the strip, as on main; an unprefixed one is not, so its formula is
+    dropped, as on main. A suffix that a map value introduces is never stripped, so that formula
+    is dropped instead of binding to a sibling column. (`cadf9490` mapped again after the strip,
+    which bound both of those silently; replaced in the next commit.)
 
 **Done when.** Each item is fixed with a test, or recorded here as declined with its reason.
 
