@@ -2515,6 +2515,6 @@ ThoughtSpot lowercases both sides of every string comparison (`=`, `!=`, `in { }
 
 | Version | Date | Summary |
 |---|---|---|
-| 1.48.0 | 2026-11-27 | `--warehouse-columns` keeps real suffixed columns (ts-cli v0.229.0). |
+| 1.48.0 | 2026-12-02 | `--warehouse-columns` keeps real suffixed columns (ts-cli v0.229.0). |
 
 **Older entries (v1.0.0–v1.47.4):** see [references/changelog-archive.md](references/changelog-archive.md) for the full history; the procedure above already reflects their rules.
