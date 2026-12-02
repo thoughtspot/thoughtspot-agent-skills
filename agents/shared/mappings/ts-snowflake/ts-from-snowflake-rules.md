@@ -1331,6 +1331,7 @@ group_aggregate ( sum ( [T::COL] ) , query_groups ( ) - { [T::DIM] } , query_fil
 cumulative_sum ( [T::COL] , [T::ORDER_COL] )
 
 # Window — with group_aggregate bridge
-moving_sum ( group_aggregate ( sum ( [T::COL] ) , { [T::PK] } , query_filters ( ) ) , -1 , 0 , [T::ORDER_COL] )
-moving_sum ( group_aggregate ( count_if ( [T::BOOL] , [T::PK] ) , { [T::PK] } , query_filters ( ) ) , -1 , 0 , [T::ORDER_COL] )
+moving_sum ( group_aggregate ( sum ( [T::COL] ) , { [T::PK] } , query_filters ( ) ) , 2 , 0 , [T::ORDER_COL] )
+moving_sum ( group_aggregate ( count_if ( [T::BOOL] , [T::PK] ) , { [T::PK] } , query_filters ( ) ) , 2 , 0 , [T::ORDER_COL] )
+# offsets: start = rows preceding, end = rows following; ( -1 , 0 ) is rejected at query time
 ```

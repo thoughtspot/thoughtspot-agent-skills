@@ -247,7 +247,10 @@ def resolve_all_internal_refs(
         formula = c.get("formula", "")
         for internal_ref, caption_ref in bracket_map.items():
             if internal_ref in formula:
-                formula = formula.replace(internal_ref, caption_ref)
+                # Not inside `[Parameters].[X]`: a parameter named like a calc stays a
+                # parameter reference (BL-668).
+                formula = re.sub(r"(?<!\[[Pp]arameters\]\.)" + re.escape(internal_ref),
+                                 lambda _m, r=caption_ref: r, formula)
         entry = dict(c)
         entry["formula"] = formula
         resolved.append(entry)

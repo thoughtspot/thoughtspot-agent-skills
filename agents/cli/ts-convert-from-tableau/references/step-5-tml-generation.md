@@ -167,7 +167,9 @@ Procedure when the `.tds` is unavailable — hand-assembly (live-verified 2026-0
 > **(M14) Collision-renamed formulas.** When a formula's name collides with a column or
 > parameter (e.g. formula `Sales` vs column `SALES`, or formula `Metric` vs parameter
 > `Metric`), `build-model` renames the formula (`Formula Sales`, `Metric Selection`, …).
-> Downstream liveboard tiles (Step 10) must reference the **renamed** form, and any
+> After a **parameter**-clash rename, other formulas' references follow it (`build-model`,
+> ts-cli 0.228.3, BL-668). After a **column**-clash rename (`Formula X`) they do not yet:
+> they still read the column (BL-668 item 4) — check them at Step 7. Downstream liveboard tiles (Step 10) must reference the **renamed** form, and any
 > coverage/gap diff must account for renames or it over-counts "missing".
 
 ## Blend-merged models (multiple datasources spanning one connected component) — hand assembly

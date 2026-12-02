@@ -12,6 +12,7 @@ import yaml
 
 from ts_cli.tableau.client import TableauClient, _resolve_tableau_profile
 from ts_cli.tableau.import_retry import _IMPORT_EXIT_ZERO, _import_with_retry
+from ts_cli.tableau.params import rename_param_clashing_calcs
 
 
 # ---------------------------------------------------------------------------
@@ -1113,7 +1114,7 @@ def _process_datasource(
         ds, scoped_columns = apply_table_name_map(ds, scoped_columns, name_map)
         typer.echo(f"  Applied table name map ({len(name_map)} entries)", err=True)
 
-    # Build dependency levels from raw calcs (before resolution strips refs)
+    param_clash_renames = rename_param_clashing_calcs(ds, parsed["parameters"])  # BL-668
     raw_levels = build_formula_levels(ds["calculated_fields"], ds["calc_map"])
 
     # Pre-process: resolve copy-style and Calculation_ refs to display names
@@ -1134,12 +1135,10 @@ def _process_datasource(
     cleaned_cols, cleaned_formulas, rename_map = resolve_name_collisions(
         ds["columns"], translated, parsed["parameters"],
     )
-    # Fix #B: merge in the column/formula name-clash renames (a distinct
-    # collision class — formula-vs-physical-column, detected earlier inside
-    # translate_formulas — from resolve_name_collisions' own formula-vs-
-    # parameter renames) so every rename this run applied is visible in one
-    # place (`result["name_renames"]`), not just the parameter-collision kind.
-    rename_map = {**name_clashes, **rename_map}
+    # Fix #B: merge every rename this run applied — parameter-clash (BL-668),
+    # column-vs-formula (inside translate_formulas) and resolve_name_collisions'
+    # own — so all are visible in one place (`result["name_renames"]`).
+    rename_map = {**param_clash_renames, **name_clashes, **rename_map}
     if rename_map:
         typer.echo(f"  Renamed: {rename_map}", err=True)
 
