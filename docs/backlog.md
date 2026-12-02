@@ -556,6 +556,7 @@ are roughly ordered by value÷effort.
 | BL-671 | formula-fidelity: generated edge-case rows and counterexample shrinking | 2027-01-31 |
 | BL-672 | ossie-roundtrip: ANSI-only mode with a VALIDATE_ONLY import | 2027-01-31 |
 | BL-673 | MV semi-additive `first`/`last`: NULL sort-key placement unverified | 2027-01-31 |
+| BL-674 | Sisense HTML report: #746 follow-ups (tracebacks on odd widgets, raw panels, uv `python3`, preview dot, value-title matching, repeated read-back names, merged values in the stat, tiles stat green beside review, no shared row predicate) | 2027-01-31 |
 | BL-675 | Power BI DAX: a measure with a comment is refused until comments can be stripped (plus the CALCULATE locator in a `[name]`, a timing-ratio test) | 2027-01-31 |
 
 ### Tier 4 — Deferred
@@ -20516,6 +20517,63 @@ semi-additive measure over a nullable order dimension may pick a different row. 
 NULL period row in the fixture), record the rule, and refuse or annotate when the placements
 differ.
 
+## BL-674 — Sisense HTML report: #746 follow-ups `Tier 3`
+
+**Filed:** 2026-12-02. **Source:** the adversarial reviews of PR #746 (`agents/cli/ts-convert-from-sisense/scripts/render_report_html.py`), items the maintainer fixes on that PR left for later. **Target:** 2027-01-31.
+
+Line numbers are the renderer as merged with #746. Fixed on #746, not open: a board an earlier
+run left in `--out` (the converter now names the board it wrote in `migration-report.json`, and
+the page reads only that), drill-through tables left out of the headline, and reason cards
+counting titles instead of rows.
+- **Tracebacks on widgets the converter tolerates.** A value item whose `jaql` is not an object
+  (`"jaql": "x"`) raises `AttributeError` in `widget_values` (`:329`); a numeric widget title
+  raises `TypeError` in `same_widget` (`:283`). The converter converts both bundles (exit 0).
+  The script promises one line, never a traceback (`ReportError`): check the types and say which
+  widget.
+- **Values read from raw panels.** `widget_values` (`:322`) walks `metadata.panels` itself, not
+  the fields the converter parsed (`parse_widget`, `parsing.py:356`), so the page can list a
+  value the converter never read or miss one it did. Read the parsed fields.
+- **The documented `python3` lacks ts-cli when ts-cli is a uv tool.** SKILL.md Step 4 runs
+  `python3 scripts/render_report_html.py`; after `uv tool install`, ts-cli lives only in the
+  tool's own environment, and the script's error does not say how to reach it. Document the uv
+  form.
+- **The preview badge has a green dot.** `.badge .dot` is always `var(--good)` (`style.css:50`),
+  including on "Preview: nothing imported or read back". Mute it in preview.
+- **Value titles compared exactly.** `bound_column` (`:344`) matches the Sisense value title
+  exactly against the tile column's `custom_name` or `name`. The converter's `_label_for`
+  (`target_fields.py:36-43`) strips the title, and sets no `custom_name` when the title equals the
+  column's output name ignoring case. So a value titled ` Cost ` (custom name `Cost`) or
+  `total visit cost` (no custom name; the column is `Total Visit Cost`) is on the tile but shows
+  "Needs a person". Normalise as `_label_for` does, through one helper both use.
+- **Two values with one title on one widget.** `bound_column` (`:344-348`) takes the first column
+  that matches, so two values titled `Amount` on a Migrated widget, bound to two different
+  columns, both show the first column as bound. A value title two values of one widget share
+  should be ambiguous, as a shared widget title is.
+- **A name repeated in `--readback`: the first entry wins.** `readback_rows` (`:227`) keeps the
+  first entry for a tile, so `["Clinic Cost", 4], ["Clinic Cost", 0]` shows a green "4 row(s)".
+  Entries that disagree should leave the tile unchecked.
+- **The Values stat leaves out a merged value.** A value on a Merged tab grain is in the stat's
+  denominator (`:454`), but neither its sub-line nor the Values bar (`:599`) has a bucket for it:
+  1 bound, 1 merged and 1 not carried reads "1/3, 1 need a person", and the bar "of 2".
+- **"Tiles returning rows" goes green while a tile needs review.** It is green when every tile
+  not left out returned rows, including a tile whose widget or drill-through table is NEEDS REVIEW
+  (the stat counts data returned, not correctness; the headline counts the review). Decide whether
+  green should also need no flagged tile.
+- **No shared predicate for which widgets get a report row, or which rows are tiles.**
+  `_widget_tiles` (`target_answers.py:761`) decides the first inline (a `WidgetsTabber` or
+  `richtexteditor` becomes a note tile with no row), and the renderer copies the list by hand
+  (`CONTAINERS`, `:37`). It also tells drill-through rows from board-level rows by `ts_chart`
+  (`BOARD_CHARTS`, `:39`; `is_drill_row`, `:271`), a convention nothing enforces. Open PR #779
+  makes a BloX text card a note tile with no row; once it lands, a report with such a card stops
+  lining up with the bundle's widgets and the renderer refuses it, until the list changes too.
+  Export one predicate (or a row field) from `target_answers` and use it in both.
+- **The board name in `migration-report.json` is checked as text only.** `load_liveboard`
+  refuses a path, but follows a symlink inside `--out-dir`, and a NUL in the name raises a
+  traceback. Placing a symlink needs write access to the out dir, so nothing new is exposed.
+  Resolve the path and check it stays in `--out-dir`, and refuse a NUL in one line.
+- **The refusal of a report without `liveboard` says "run again".** A report from ts-cli before
+  0.228.5 has no field, and running the older ts-cli again gives the same report. Say to upgrade
+  ts-cli, and add a test for the refusal.
 ## BL-675 — Power BI DAX: a measure with a comment is refused until comments can be stripped `Tier 3`
 
 **Filed:** 2026-12-02. **Source:** the maintainer review of PR #777 (BL-611) and its independent re-review. **Relates to:** BL-661 item 1. **Target:** 2027-01-31.

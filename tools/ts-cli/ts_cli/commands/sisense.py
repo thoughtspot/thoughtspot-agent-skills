@@ -257,10 +257,14 @@ def _target_liveboard(inv, target_model, model_fqn, ov, drill_files, out) -> Non
     out_dir = Path(out)
     out_dir.mkdir(parents=True, exist_ok=True)
     lb = result.get("liveboard")
+    # the report names the board THIS run wrote (null when none), so a board an earlier run left
+    # in --out is never read as this run's (render_report_html.py reads only this file)
+    board = f"{_slug(result['report_name'])}.liveboard.tml" if lb else None
     if lb:
-        (out_dir / f"{_slug(result['report_name'])}.liveboard.tml").write_text(dump_tml_yaml(lb), encoding="utf-8")
+        (out_dir / board).write_text(dump_tml_yaml(lb), encoding="utf-8")
     (out_dir / "migration-report.json").write_text(
-        json.dumps({"report_name": result["report_name"], "visuals": result["visual_rows"]}, indent=2), encoding="utf-8")
+        json.dumps({"report_name": result["report_name"], "liveboard": board, "visuals": result["visual_rows"]},
+                   indent=2), encoding="utf-8")
     vr = result["visual_rows"]
 
     def _c(s):
