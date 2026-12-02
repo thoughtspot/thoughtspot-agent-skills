@@ -20313,11 +20313,20 @@ rather than drop, and add a column check to verify.
 the review of the item-1 fix (2026-12-02). The column-vs-formula rename (`Formula X`,
 `naming.detect_name_clashes`) still runs after references resolve, and
 `apply_name_clash_renames` rewrites only `[formula_X]`, a form that does not exist until
-`build_model_tml` adds the prefix, so it never fires. Fixture: column `[Sales]`; calc `Sales` =
+`build_model_tml` adds the prefix, so it never fires. Fixture: column `[Sales]` with a metadata-record (without one the column is dropped instead, item 2's path); calc `Sales` =
 `SUM([Sales]) * 1.1`; calc `Sales Plus One` = `[Calculation_1] + 1` → `Formula Sales: sum ( [Sales]) * 1.1`
 and `Sales Plus One: [Sales] + 1`, which reads the column (no ×1.1). Lint clean; verify `ok: true`
 with one 67% partial-match warning. Same on main. Fix as item 1 did: rename before
-`resolve_all_internal_refs`, and let verify replay it. **Target:** 2026-12-18.
+`resolve_all_internal_refs`, and let verify replay it. When the column's display name differs
+from the old caption (the `Region`/`Delivery Region` case in `verify.py`), the references resolve
+to nothing and import fails loudly instead. **Target:** 2026-12-18.
+
+**Item-1 review leftovers (PR #782, 2026-12-02):** the merge-flow test stubs `_merge_flow`, so
+`prepare_formulas_for_merge` and the filter are unpinned (spy on `merge_formulas_into_model`
+instead); `dag.py`'s `[Pp]arameters` lookbehind misses `[PARAMETERS]` (hand-edited workbooks
+only) and its docstring still says "Replace ALL internal refs"; `formula_common.resolve_name_collisions`
+keeps its own `<name> Selection` rule without the next-free-name step, unreachable for Tableau
+now (left as is: other callers pass no parameters).
 
 **3. Case-only clashes still reach import (loud).** Refusing or resolving them inside the shared
 pass was tried in #781 and reverted:
