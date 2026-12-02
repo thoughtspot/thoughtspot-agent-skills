@@ -124,7 +124,8 @@ def _mask_quoted(text: str) -> str:
     return "".join(out)
 
 
-_FRAME_KW_RE = re.compile(r"\b(ROWS|RANGE)\s+(?=BETWEEN\b|UNBOUNDED\b|CURRENT\b|\d)")
+_FRAME_KW_RE = re.compile(
+    r"\b(ROWS|RANGE|GROUPS)\s+(?=BETWEEN\b|UNBOUNDED\b|CURRENT\b|INTERVAL\b|'|\d)")
 
 
 def _clause_boundaries(upper: str) -> tuple:
@@ -150,13 +151,19 @@ def _parse_order_cols(spec: str, start: int, end: int) -> list[dict]:
         part = part.strip()
         if not part:
             continue
-        tokens = part.split()
-        direction = "asc"
-        for t in tokens[1:]:
-            if t.upper() in ("ASC", "DESC"):
-                direction = t.lower()
-        cols.append({"col": tokens[0], "dir": direction})
+        m = _ORDER_ITEM_RE.match(part)
+        if not m:
+            # an expression key (`yr * 100 + mo`, `a || b`) or stray text: kept whole so
+            # the plain-column test refuses it, never cut to its first word
+            cols.append({"col": part, "dir": "asc"})
+            continue
+        cols.append({"col": m.group(1), "dir": (m.group(2) or "asc").lower()})
     return cols
+
+
+_ORDER_ITEM_RE = re.compile(
+    r'^((?:"[^"]+"|[A-Za-z_][\w$]*)(?:\.(?:"[^"]+"|[A-Za-z_][\w$]*))*)'
+    r'(?:\s+(ASC|DESC))?(?:\s+NULLS\s+(?:FIRST|LAST))?\s*$', re.IGNORECASE)
 
 
 def _split_top_level(text: str) -> list[str]:

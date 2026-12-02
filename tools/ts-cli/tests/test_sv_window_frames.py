@@ -90,3 +90,21 @@ def test_an_emitted_window_carries_the_grain_note_end_to_end():
     assert any("BL-323" in a for a in running["annotations"])
     regional = next(e for e in out["translated"] if e["name"] == "REGIONAL_TOTAL")
     assert not any("BL-323" in a for a in regional["annotations"])
+
+
+# --- PR #776 review round 2 --------------------------------------------------------
+@pytest.mark.parametrize("spec", [
+    "PARTITION BY EXCLUDING dates.d ORDER BY dates.d RANGE INTERVAL '6 days' PRECEDING",
+    "ORDER BY dates.d RANGE INTERVAL '6 days' PRECEDING",
+    "PARTITION BY EXCLUDING dates.yr ORDER BY dates.yr * 100 + dates.mo",
+    "ORDER BY a || b",
+    "ORDER BY d GROUPS BETWEEN 2 PRECEDING AND CURRENT ROW",
+])
+def test_order_items_and_frames_are_read_whole(spec):
+    with pytest.raises(UntranslatableError):
+        _tw(spec)
+
+
+def test_order_item_modifiers_and_quoted_keys():
+    assert _tw("ORDER BY t.d ASC NULLS FIRST") == "cumulative_sum ( [T::x] , [T::t.d] )"
+    assert _tw('ORDER BY dates."Order Date"') == 'cumulative_sum ( [T::x] , [T::dates."Order Date"] )'

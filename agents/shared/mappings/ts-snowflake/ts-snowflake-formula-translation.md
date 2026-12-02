@@ -583,7 +583,7 @@ measure's grain, not the window's partition.
 | SV window clause | ThoughtSpot translation | Rationale |
 |---|---|---|
 | `PARTITION BY EXCLUDING dim ORDER BY dim ROWS UNBOUNDED PRECEDING` | `cumulative_sum ( [T::col] , [T::dim] )` | EXCLUDING matches TS's dynamic partition behaviour |
-| `ORDER BY dim ROWS UNBOUNDED PRECEDING` (no PARTITION BY), or `ORDER BY dim` with no frame (SQL's default frame) | `cumulative_sum ( [T::col] , [T::dim] )` | The partition comes from the search, as with EXCLUDING. **Corrected 2026-11-28:** this row said `moving_sum ( … , -1 , 0 , … )`; ThoughtSpot rejects that window at query time (`INVALID_WINDOWING_FUNCTION_ARGUMENTS`, live on the internal cluster) |
+| `ORDER BY dim ROWS UNBOUNDED PRECEDING` (no PARTITION BY), or `ORDER BY dim` with no frame (SQL's default frame) | `cumulative_sum ( [T::col] , [T::dim] )` with a grain note (BL-323) | The source runs one window across every other dimension; ThoughtSpot partitions by the other searched dimensions, so they agree only when the search groups by the order column alone. **Corrected 2026-11-28:** this row said `moving_sum ( … , -1 , 0 , … )`, which ThoughtSpot rejects at query time |
 | `PARTITION BY dim1 ORDER BY dim2 ROWS UNBOUNDED PRECEDING` (fixed partition) | **Refused** by `translate-formulas` (BL-242), with the reason | No native form: a window cannot declare its own partition — see the caveat below |
 
 The `moving_sum ( group_aggregate ( … ) , -1 , 0 , … )` form this table used to give
@@ -609,9 +609,8 @@ Two practical rules follow:
   is the faithful alternative: the wrapper forces `dim1` into the GROUP BY so the declared
   partition holds regardless of the search.
 
-The first two rows of the table are unaffected — `PARTITION BY EXCLUDING` genuinely matches
-ThoughtSpot's dynamic partition, and the no-PARTITION-BY row is already flagged as needing
-explicit grain. Full evidence and the reclassification it drove:
+The first row of the table is unaffected — `PARTITION BY EXCLUDING` genuinely matches
+ThoughtSpot's dynamic partition; the no-PARTITION-BY row carries the grain note. Full evidence and the reclassification it drove:
 [thoughtspot-formula-patterns.md](../../schemas/thoughtspot-formula-patterns.md) *Window Functions*.
 
 ### Moving Functions
