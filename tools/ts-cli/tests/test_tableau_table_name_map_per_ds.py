@@ -491,3 +491,66 @@ def test_verify_cli_accepts_the_table_name_map(tmp_path):
     res = CliRunner().invoke(app, args + ["--table-name-map", str(tmap)])
     assert res.exit_code == 0, res.stdout + res.stderr
     assert "dropped" not in res.stdout
+
+
+# --- which wrapped keys join (BL-667 items 2 and 10) ---------------------------
+
+@pytest.mark.parametrize("wrapper", ["DATE", "FLOAT", "UPPER", "TRIM", "ROUND", "YEAR"])
+def test_a_key_wrapped_in_anything_but_int_or_str_makes_no_join(wrapper):
+    # A join on the bare columns cannot reproduce DATE()/UPPER()/...: which rows
+    # match changes. No join, a skip warning naming the wrapper, no review entry.
+    ds = _rels((f"{wrapper}([ID (Q1)])", "[ID (Q2)]"))
+    joins, warnings, reviews = _extract_noodle_joins(ds, [{"name": "Q1"}, {"name": "Q2"}], [])
+    assert joins == [] and reviews == []
+    assert len(warnings) == 1 and f"{wrapper}()" in warnings[0] and "skipped" in warnings[0]
+
+
+@pytest.mark.parametrize("left, right", [
+    ("INT([ID (Q1)])", "INT([ID (Q2)])"),
+    ("STR([ID (Q1)])", "[ID (Q2)]"),
+    ("int([ID (Q1)])", "[ID (Q2)]"),
+])
+def test_an_int_or_str_key_joins_on_the_bare_columns_for_review(left, right):
+    joins, warnings, reviews = _extract_noodle_joins(
+        _rels((left, right)), [{"name": "Q1"}, {"name": "Q2"}], [])
+    assert len(joins) == 1 and warnings == [] and len(reviews) == 1
+
+
+def _wrapped_key_twb(tmp_path: Path, left: str, right: str) -> Path:
+    from tests.test_tableau_build_model_tables import COLLISION_TWB
+    twb = tmp_path / "wrapped.twb"
+    twb.write_text(COLLISION_TWB
+                   .replace("op='[LineItemId (agg_booked_monthly)]'", f"op='{left}'")
+                   .replace("op='[LineItemId (v_lineitem_budgetline)]'", f"op='{right}'"))
+    return twb
+
+
+def _build(tmp_path: Path, twb: Path) -> dict:
+    out = tmp_path / "out"
+    res = CliRunner().invoke(app, [
+        "tableau", "build-model", str(twb), "--connection", "CONN",
+        "--output-dir", str(out), "--database", "DB", "--schema", "PUBLIC"])
+    assert res.exit_code == 0, res.stdout + res.stderr
+    [result] = json.loads(res.stdout)
+    model = yaml.safe_load(next(out.glob("*.phase0.model.tml")).read_text())["model"]
+    joins = [j for t in model["model_tables"] for j in t.get("joins", [])]
+    return {"result": result, "joins": joins, "stderr": res.stderr}
+
+
+def test_build_model_reports_an_int_cast_join_as_join_review(tmp_path):
+    built = _build(tmp_path, _wrapped_key_twb(
+        tmp_path, "INT([LineItemId (agg_booked_monthly)])",
+        "INT([LineItemId (v_lineitem_budgetline)])"))
+    assert len(built["joins"]) == 1
+    reviews = [w for w in built["result"].get("validation_warnings", [])
+               if w.get("kind") == "join_review"]
+    assert len(reviews) == 1 and "INT()" in reviews[0]["warnings"][0]
+
+
+def test_build_model_makes_no_join_from_a_date_cast_key(tmp_path):
+    built = _build(tmp_path, _wrapped_key_twb(
+        tmp_path, "DATE([LineItemId (agg_booked_monthly)])",
+        "[LineItemId (v_lineitem_budgetline)]"))
+    assert built["joins"] == []
+    kinds = {w.get("kind") for w in built["result"].get("validation_warnings", [])}
+    assert "join" in kinds and "join_review" not in kinds

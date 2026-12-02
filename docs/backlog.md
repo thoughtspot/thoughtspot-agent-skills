@@ -383,7 +383,7 @@ are roughly ordered by value÷effort.
 | BL-657 | Table column `name` vs `db_column_name`: `ts tml lint` resolves a Model `column_id` against either (import accepts only `name`), and merge mode can bind a bare ref to the wrong column | 2026-12-15 |
 | BL-658 | Sisense `--target-model`: one join-tree comparison per tile in place of the per-case path checks | 2027-01-31 |
 | BL-665 | Sisense `--target-model`: a formula-only column chart is emitted with no `axis_configs`; plus #746 report follow-ups | 2026-12-18 |
-| BL-667 | Follow-ups from the per-datasource `--table-name-map` PR: a test for the `join_review` wiring, Step 7's decline path, relationship operands read from `metadata-record`s, wrapper allow-list, `obj_id` reuse, non-Latin slugs in sibling converters | 2027-01-15 |
+| BL-667 | Follow-ups from the per-datasource `--table-name-map` PR: Step 7's decline path, relationship operands read from `metadata-record`s, `obj_id` reuse, non-Latin slugs in sibling converters | 2027-01-15 |
 | BL-668 | Formula renames leave references on the old name — parameter clash fixed in 0.228.3 for `build-model`; column clash (`Formula X`) still reads the column (silent wrong number); Tableau column drop unseen by verify; case-only clashes | 2026-12-18 |
 
 ### Tier 3 — Opportunistic
@@ -20303,10 +20303,11 @@ were not:
    own name ends in parentheses (`[Sales (USD)]`) are skipped (now with a warning).
    `twb._metadata_column_records` already maps each local name to its `parent-name` table and
    resolved all four on the reviewer's probe. Overlaps BL-278 shape 2.
-2. **Which wrappers to unwrap.** Any one-argument function is unwrapped and the join made on
-   the bare columns, reported for review. `INT`/`STR` keep most joins intact; `DATE`, `UPPER`,
-   `TRIM`, `ROUND`, `YEAR` change which rows match. Decide an allow-list (skip the rest), or
-   carry the wrapper into the join as a formula.
+2. ~~**Which wrappers to unwrap.**~~ **Fixed in #780 (maintainer commit).** Only an
+   `INT()`/`STR()` cast is joined on the bare columns (reported for review); any other wrapper
+   (`DATE`, `FLOAT`, `UPPER`, `TRIM`, `ROUND`, `YEAR`, …) makes no join and is reported in
+   `join_warnings` (`noodle_joins._REVIEWABLE_CASTS`). Carrying a wrapper into the join as a
+   formula is still open.
 3. **Cross-run `obj_id`.** A display name `Orders` gets `obj_id` `orders-tableau`, the same as
    any table named `ORDERS` imported by an earlier run. Check on a cluster whether an import
    carrying that `obj_id` and no `guid` updates the earlier object. Within a run the conflict
@@ -20332,11 +20333,10 @@ were not:
 From the third review (head 72f22b56), shipped without a further round by the user's rule
 (no Blocker, ship):
 
-10. **No test for the `join_review` wiring (Should-fix).** Setting `twb.py`'s
-    `"join_reviews"` to `[]`, folding reviews into `join_warnings`, or dropping the `REVIEW:`
-    stderr lines leaves every test green. Add a parse- or build-model-level test on a
-    two-table direct datasource with `INT([ID (A)]) = INT([ID (B)])`, asserting a non-empty
-    `join_reviews` and the `kind: "join_review"` entry.
+10. ~~**No test for the `join_review` wiring (Should-fix).**~~ **Fixed in #780
+    (maintainer commit):** `test_build_model_reports_an_int_cast_join_as_join_review` runs
+    build-model end to end and fails when `twb.py` writes `[]` or the entry is dropped. The
+    `REVIEW:` lines of `ts tableau parse`'s summary are still untested.
 11. **Step 7's "N" leaves an unjoined table (Should-fix).** `step-7-review-templates.md`
     says to remove a declined join; the Model then has a table joined to nothing, which
     the parser's own comment says import rejects, and lint has no unjoined-table check.

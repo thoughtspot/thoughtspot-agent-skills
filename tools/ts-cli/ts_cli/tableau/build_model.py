@@ -678,9 +678,10 @@ def join_warning_entries(ds: dict) -> list[dict]:
     """`validation_warnings` entries for the datasource's joins.
 
     `kind: "join"`: joins and relationships the parser skipped (`join_warnings`).
-    `kind: "join_review"`: joins it made on the bare columns of a key wrapped in a
-    function (`join_reviews`), which can match different rows than the source and
-    need approval before import (invariant R1).
+    `kind: "join_review"`: joins it made on the bare columns of a key cast with
+    `INT()`/`STR()` (`join_reviews`), which can match different rows than the source
+    and need approval before import (invariant R1). A key in any other wrapper
+    makes no join and is a `kind: "join"` entry.
     Carries `kind` because the rest of that list is per-FORMULA —
     `validate_pre_import` returns `{name: <formula name>, warnings}` — while
     these are per-datasource: same shape, different meaning. The skill and the

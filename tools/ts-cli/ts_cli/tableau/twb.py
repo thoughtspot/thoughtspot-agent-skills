@@ -314,7 +314,7 @@ def parse_twb(twb_path: str | Path) -> dict:
             # Surfaced to the caller instead of silently dropped, so
             # build-model can fold them into its warnings/report.
             "join_warnings": join_warnings,
-            # Joins made on the bare columns of a key wrapped in a function:
+            # Joins made on the bare columns of a key cast with INT()/STR():
             # they can match different rows, so the skill asks before import.
             "join_reviews": join_reviews,
             "calculated_fields": calcs,

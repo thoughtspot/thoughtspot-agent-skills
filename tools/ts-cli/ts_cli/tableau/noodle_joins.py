@@ -19,6 +19,11 @@ from typing import Optional
 _REF_WITH_TABLE = re.compile(r"^(.*?)\s*\((.+)\)\s*$")
 # One function call around a single bracketed reference: `INT([ORDER_ID])`.
 _WRAPPED_REF = re.compile(r"^([A-Za-z_]\w*)\s*\(\s*(\[.*\])\s*\)$")
+# The only wrappers a join on the bare column may stand in for, flagged for
+# review: a type cast between integer and text keeps most joins intact. Any other
+# (DATE, FLOAT, UPPER, TRIM, ROUND, YEAR, ...) changes which rows match, so the
+# relationship is skipped, not joined (BL-667 item 2).
+_REVIEWABLE_CASTS = frozenset({"INT", "STR"})
 
 
 def _detail_id_count(view: dict) -> int:
@@ -44,7 +49,8 @@ def _relationship_operand(op: str) -> tuple[str, Optional[str], Optional[str]]:
     column's name was not disambiguated, so the text does not say its table
     (table is None; BL-278). Tableau can also wrap the reference in one function
     call, ``INT([<col> (<Table Name>)])``; the wrapper is unwrapped and returned
-    so the caller can report it. Reading the wrapped text as a reference made
+    so the caller can report it, or skip the relationship when the wrapper is not
+    an ``INT``/``STR`` cast. Reading the wrapped text as a reference made
     `INT` the column and the inner reference the table, which invented a join
     between two tables that do not exist. ``]]`` is Tableau's escaped ``]``.
 
@@ -89,10 +95,10 @@ def _extract_noodle_joins(
     exists to join. With no ``tables`` and no ``sql_views`` to check against,
     nothing is dropped. A relationship whose table cannot be read from either
     operand, or whose condition is not one ``=`` comparison (an ``AND`` of several,
-    ``<=``), is skipped with a warning (BL-278). A key wrapped in a function is
-    joined on the bare column and reported in the third list, ``reviews``: the
-    join can match different rows than the source. Returns
-    ``(joins, warnings, reviews)``.
+    ``<=``), is skipped with a warning (BL-278). A key wrapped in ``INT()`` or
+    ``STR()`` is joined on the bare column and reported in the third list,
+    ``reviews``: the join can match different rows than the source. A key in any
+    other wrapper is skipped with a warning. Returns ``(joins, warnings, reviews)``.
     """
     grain = {v.get("name"): _detail_id_count(v) for v in sql_views}
     known = {t.get("name") for t in (tables or [])} | {v.get("name") for v in sql_views}
@@ -141,6 +147,11 @@ def _relationship_join(
     if skipped:
         return None, f"relationship {lop} = {rop} skipped: {skipped}"
     wrappers = sorted({w for w in (lwrap, rwrap) if w})
+    other = [w for w in wrappers if w.upper() not in _REVIEWABLE_CASTS]
+    if other:
+        return None, (f"relationship {lop} = {rop} skipped: a join on the bare columns "
+                      f"cannot reproduce {', '.join(other)}() (only INT()/STR() are joined, "
+                      "for review)")
     warning = (f"relationship {lop} = {rop} joined on the bare columns without "
                f"{', '.join(wrappers)}(): the join can match different rows than "
                "Tableau's, so review it before import" if wrappers else None)
