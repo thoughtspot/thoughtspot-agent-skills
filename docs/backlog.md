@@ -20287,7 +20287,7 @@ after it) or declined here with the reason.
 Most items are a narrower path the flag does not cover yet, or a duplicated rule. Item 2's
 multi-table GENERATE path does give a wrong number (a formula reads `[T::LEVEL]` while the Model
 keeps `LEVEL (Custom SQL Query8)`; the only signal is the generic "Unresolved Custom SQL Query
-alias" warning), as does item 11 on a Liveboard; both predate the PR. Items 10-16 come from the
+alias" warning), as does item 11 on a Liveboard; both predate the PR. Items 10-15 come from the
 re-review (head `f4ef5f74`).
 
 1. **Merge into a multi-table Model can bind a suffixed ref to the wrong table.** `_remap_multi_table`
