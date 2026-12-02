@@ -164,3 +164,58 @@ def substitute_sql_view_parameters(
             issues.append({"name": sv.get("name", ""), "warnings": warnings})
 
     return issues
+
+
+def rename_param_clashing_calcs(ds: dict, parameters: list[dict]) -> dict[str, str]:
+    """Rename a calculation whose caption is a parameter's name, BEFORE references resolve.
+
+    ThoughtSpot rejects a formula and a parameter with one name, so the calculation must
+    be renamed (``<caption> Selection``). Done here, while a reference to the calculation
+    is still ``[Calculation_NNN]`` (or its own bracketed name) and a reference to the
+    parameter is still ``[Parameters].[...]``: once both resolve to ``[QTY]`` they cannot
+    be told apart, and renaming the formula afterwards left every reference to it binding
+    to the parameter — a silent wrong number (BL-668). A pass-through calculation (one
+    that only returns the parameter by its caption, ``[Parameters].[<caption>]``) is left
+    alone; translation omits it. One written ``[Parameters].[Parameter 1]`` is renamed and
+    emitted (same value).
+
+    Mutates ``ds["calculated_fields"]`` captions, ``ds["calc_map"]`` values and
+    ``ds["orphan_calcs"]`` in place.
+    Returns ``{old_caption: new_caption}``.
+    """
+    params = [p for p in parameters if p.get("caption") or p.get("name")]
+    conflicts = detect_param_conflicts(ds.get("calculated_fields", []), params)
+    clashing = sorted(c for c, why in conflicts.items() if "pass-through" not in why)
+    if not clashing:
+        return {}
+    renames = _selection_names(clashing, _names_in_use(ds, params))
+    for cf in ds.get("calculated_fields", []):
+        if cf.get("caption") in renames:
+            cf["caption"] = renames[cf["caption"]]
+    calc_map = ds.get("calc_map", {})
+    for key, caption in list(calc_map.items()):
+        if caption in renames:
+            calc_map[key] = renames[caption]
+    if ds.get("orphan_calcs"):
+        ds["orphan_calcs"] = [renames.get(c, c) for c in ds["orphan_calcs"]]
+    return renames
+
+
+def _names_in_use(ds: dict, params: list[dict]) -> set[str]:
+    """Casefolded parameter, calculation and column names (ThoughtSpot names ignore case)."""
+    names = [p.get("caption") or p.get("name") for p in params]
+    names += [c.get("caption", "") for c in ds.get("calculated_fields", [])]
+    names += [(c.get("caption") or c.get("name", "")).strip("[]") for c in ds.get("columns", [])]
+    return {str(n).casefold() for n in names}
+
+
+def _selection_names(clashing: list[str], taken: set[str]) -> dict[str, str]:
+    """``{name: "<name> Selection"}``, numbered ``2``, ``3``... past a name in ``taken``."""
+    renames: dict[str, str] = {}
+    for old in clashing:
+        new, n = f"{old} Selection", 2
+        while new.casefold() in taken:
+            new, n = f"{old} Selection {n}", n + 1
+        taken.add(new.casefold())
+        renames[old] = new
+    return renames
