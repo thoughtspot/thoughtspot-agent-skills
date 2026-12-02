@@ -749,3 +749,42 @@ def test_bl611_a_rewrite_leaves_literals_and_names_alone(dax, kwargs, expected):
 def test_bl611_a_lone_amp_inside_a_string_is_not_a_concatenation():
     _, status, note = translate_dax('IF(T[s] = "x & y", 1, 0)')
     assert status == "Migrated" and "concatenation" not in note
+
+
+# --- BL-611 review: a match that starts inside a literal or a name ends the skip there ---
+# A regex match can start inside a span and run past its end, into the next reference.
+# Leaving the whole match as written also left that reference unrewritten.
+
+def test_bl611_a_match_running_out_of_a_literal_leaves_the_next_reference_rewritten():
+    """`_BRACKET_REF` from the `[` inside `'['` reaches the `]` of `[Amount]`, so the real
+    `[Amount]` was left unqualified, labelled Migrated."""
+    expr, status, _ = translate_dax('IF([Status] = "[", [Amount], 0)', home_table="T",
+                                    home_cols={"Status", "Amount"})
+    assert (expr, status) == ("(if ([T::Status] = '[') then [T::Amount] else 0)", "Migrated")
+
+
+def test_bl611_a_date_subtraction_after_a_bracket_literal_is_still_rewritten():
+    """The date-subtraction pattern from the `[` inside `'['` swallowed `[T::a] - [T::b]`,
+    which then stayed a `-` between two dates ThoughtSpot has no operator for."""
+    expr, status, _ = translate_dax('IF(T[s] = "[", T[a] - T[b], 0)',
+                                    date_cols={"T::a", "T::b"})
+    assert (expr, status) == (
+        "(if ([T::s] = '[') then diff_days([T::a], [T::b]) else 0)", "Migrated")
+
+
+def test_bl611_a_literal_after_a_quote_in_a_name_keeps_its_value():
+    """`DAX_STRING` from the `"` inside `T[a"b]` reached the opening quote of `"C:\\x"`,
+    which was then emitted in DAX form, `"C:\\x"`: ThoughtSpot reads that as `C:x`
+    (`formula_text.py`). It must be printed with the backslash doubled."""
+    expr, status, _ = translate_dax('IF(T[a"b] = "C:\\x", 1, 0)')
+    assert (expr, status) == ('(if ([T::a"b] = "C:\\\\x") then 1 else 0)', "Migrated")
+
+
+def test_bl611_distinctcount_inside_a_string_or_a_name_is_not_a_call():
+    """The DISTINCTCOUNT note scan read a string's text as a call and marked the measure
+    Approximated with a note about blank keys it does not have."""
+    for dax, expected in (
+            ('IF(T[s] = "DISTINCTCOUNT(x)", 1, 0)',
+             "(if ([T::s] = 'DISTINCTCOUNT(x)') then 1 else 0)"),
+            ("SUM(T[DISTINCTCOUNT(x)])", "sum([T::DISTINCTCOUNT(x)])")):
+        assert translate_dax(dax) == (expected, "Migrated", "")

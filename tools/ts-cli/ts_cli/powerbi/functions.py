@@ -204,42 +204,58 @@ def _opaque_spans(s: str, protect: str = "\"'["):
     return spans
 
 
-def _inside_span(spans, starts, pos: int) -> bool:
-    """True when ``pos`` falls in one of the ``_opaque_spans`` ``spans`` (``starts`` is
-    their start offsets). Bisected, not scanned, so N literals and N matches cost
-    N log N, not N*N."""
+def _span_end_holding(spans, starts, pos: int):
+    """The end of the ``_opaque_spans`` span holding ``pos``, or None when ``pos`` is
+    outside every span (``starts`` is their start offsets). Bisected, not scanned, so N
+    literals and N matches cost N log N, not N*N."""
     k = bisect.bisect_right(starts, pos) - 1
-    return k >= 0 and pos < spans[k][1]
-
-
-def _sub_outside(pattern, repl, s: str, protect: str = "\"'["):
-    """``pattern.sub(repl, s)`` with every match that STARTS inside an ``_opaque_spans``
-    span left as written.
-
-    Every whole-text rewrite in ``translate_dax`` goes through this or
-    ``_finditer_outside``. A regex run over the whole expression reaches inside a string
-    literal and a column name, and each such rewrite changes what the formula MEANS:
-    ``"a && b"`` compared as ``'a and b'``, ``"[Amount]"`` as ``'[Fact::Amount]'``,
-    ``T[NOT]`` read as ``[T::not]`` (BL-611). The pattern still runs against the whole
-    string, so a lookaround sees the character on the other side of a span's edge."""
-    spans = _opaque_spans(s, protect)
-    starts = [a for a, _b in spans]
-
-    def _one(m):
-        if _inside_span(spans, starts, m.start()):
-            return m.group(0)
-        return repl(m) if callable(repl) else m.expand(repl)
-
-    return pattern.sub(_one, s)
+    return spans[k][1] if k >= 0 and pos < spans[k][1] else None
 
 
 def _finditer_outside(pattern, s: str, protect: str = "\"'["):
-    """``pattern.finditer(s)`` with every match starting inside an ``_opaque_spans``
-    span dropped. Offsets are into ``s``, so a caller can slice around them."""
+    """Every ``pattern`` match in ``s``, left to right, that starts outside the
+    ``_opaque_spans`` spans. Offsets are into ``s``, so a caller can slice around them.
+
+    A match that starts inside a span is dropped and the search RESUMES AT THE SPAN'S END,
+    not at the match's. A match can run out of a span: ``\\[([^\\]]+)\\]`` from the ``[``
+    inside ``'['`` reaches the ``]`` of the ``[Amount]`` after it, and ``DAX_STRING`` from
+    the ``"`` inside ``T[a"b]`` reaches the opening quote of the next literal. Skipping the
+    whole match left that real reference or literal unrewritten (BL-611 review). The
+    pattern still runs against the whole string, so a lookaround sees the character on the
+    other side of a span's edge."""
     spans = _opaque_spans(s, protect)
     starts = [a for a, _b in spans]
-    return [m for m in pattern.finditer(s)
-            if not _inside_span(spans, starts, m.start())]
+    out, pos, n = [], 0, len(s)
+    while pos <= n:
+        m = pattern.search(s, pos)
+        if m is None:
+            break
+        end = _span_end_holding(spans, starts, m.start())
+        if end is not None:
+            pos = end
+            continue
+        out.append(m)
+        pos = m.end() if m.end() > m.start() else m.end() + 1
+    return out
+
+
+def _sub_outside(pattern, repl, s: str, protect: str = "\"'["):
+    """``pattern.sub(repl, s)`` over the matches ``_finditer_outside`` keeps: text inside
+    an ``_opaque_spans`` span is left as written.
+
+    The rewrites and scans in ``translate_dax`` go through this or ``_finditer_outside``
+    (the CALCULATE rewrites' locator does not; ``_split_reads_differently`` guards it). A
+    regex run over the whole expression reaches inside a string literal and a column name,
+    and each such rewrite changes what the formula MEANS: ``"a && b"`` compared as
+    ``'a and b'``, ``"[Amount]"`` as ``'[Fact::Amount]'``, ``T[NOT]`` read as ``[T::not]``
+    (BL-611)."""
+    out, pos = [], 0
+    for m in _finditer_outside(pattern, s, protect):
+        out.append(s[pos:m.start()])
+        out.append(repl(m) if callable(repl) else m.expand(repl))
+        pos = m.end()
+    out.append(s[pos:])
+    return "".join(out)
 
 
 def _split_args(s):
@@ -639,6 +655,7 @@ def _qualify_home_and_dates(expr, home_table, home_cols, date_cols):
 
 
 _RUN_OF_SPACE = re.compile(r"\s+")
+_DISTINCTCOUNT_CALL = re.compile(r"\bDISTINCTCOUNT\s*\(", re.I)
 
 
 def _bracket_name_reason(src: str):
@@ -671,7 +688,7 @@ def translate_dax(dax, home_table=None, home_cols=None, date_cols=None, measure_
     literals = _string_literals(src)
 
     src, note_bits = _apply_calculate_rewrites(src, measure_dax, physical_cols)
-    if re.search(r"\bDISTINCTCOUNT\s*\(", src, re.I):
+    if _finditer_outside(_DISTINCTCOUNT_CALL, src):       # not inside text (BL-611)
         note_bits.append(DISTINCTCOUNT_NOTE)
 
     reason = _review_reason(src)
