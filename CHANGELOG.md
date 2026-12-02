@@ -6,6 +6,8 @@ Skill-level changes are tracked in each skill's own `## Changelog` section.
 ---
 
 ## 2026-12-02
+- feat: `ts tableau build-model --warehouse-columns` keeps a `(Custom SQL Query N)` column that exists verbatim in the warehouse table as its own column, instead of stripping the suffix onto its unsuffixed sibling; merge mode keeps a suffixed ref the existing Model has. A `--column-name-map` key, and `--reconcile-table`, now match a whole column ref, so `LEVEL` no longer rewrites a `LEVEL (Custom SQL Query8)` column the Model has; in merge mode a map value naming a `(Custom SQL Query N)` column the Model lacks now drops the formula instead of reading the unsuffixed column (ts-convert-from-tableau 1.48.0)
+- chore: bump ts-cli to v0.229.0
 - fix: `ts sisense build-liveboard --target-model` records in `migration-report.json` which Liveboard file the run wrote (`liveboard`, null when it wrote none), so a board an earlier run left in `--out` is never read as this run's
 - chore: bump ts-cli to v0.228.5
 - feat: update ts-convert-from-sisense to v1.2.0 — Step 4 can render a `--target-model` run's `migration-report.json` as a one-page HTML report (`scripts/render_report_html.py`); outcomes come from each row's status, NEEDS REVIEW is never shown as carried and its values are not counted as bound, and a title two widgets share is never matched to a tile
