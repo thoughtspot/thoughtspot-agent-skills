@@ -416,7 +416,7 @@ are roughly ordered by value÷effort.
 | BL-059 | ts-audit: set (cohort) usage analysis checks | — |
 | BL-072 | Tableau hierarchies and value aliases (+ inverse-trig) | 2026-12-31 |
 | BL-101 | Chart-axis-role in `ts metadata report` | — |
-| BL-102 | Databricks MV `parameters:` parse + emit | — |
+| BL-102 | Databricks MV `parameters:` parse + emit; a parameter is read as a source column today (stop-gap: refuse) | 2026-12-18 |
 | BL-111 | `--connection` filter: converter rewiring (remaining) | — |
 | ~~BL-112~~ | ~~Rewire smoke_ts_audit.py onto `ts audit run/report`~~ | RESOLVED (2026-10-30 — the smoke runs `ts audit run` and `report`, checks rule ids against the catalog, and tests the audit's own PII patterns; ts-audit 3.6.0) |
 | BL-116 | Live destructive dependency-manager smoke | — |
@@ -551,6 +551,11 @@ are roughly ordered by value÷effort.
 | BL-655 | `test_worked_examples.py` breaks on pytest 10 (class-scoped fixture as an instance method) | 2027-01-31 |
 | BL-659 | Sisense `--target-model`: round-6 review leftovers (`isBetween`/`isCondition` accepted with any value, field_map onto an unreachable instance, two masked no-`datatype` gaps) | 2027-01-31 |
 | BL-661 | Power BI main DAX path: comments pass into the formula, and PR #517 review leftovers | 2027-01-31 |
+| BL-669 | `docs/ossie` function map: stale reverse rows, self-contradictions, stale citations | 2027-01-31 |
+| BL-670 | to-databricks-mv: synonyms and display names not capped (11+ synonyms fail `CREATE`) | 2027-01-31 |
+| BL-671 | formula-fidelity: generated edge-case rows and counterexample shrinking | 2027-01-31 |
+| BL-672 | ossie-roundtrip: ANSI-only mode with a VALIDATE_ONLY import | 2027-01-31 |
+| BL-673 | MV semi-additive `first`/`last`: NULL sort-key placement unverified | 2027-01-31 |
 
 ### Tier 4 — Deferred
 
@@ -3502,6 +3507,18 @@ it needs the same 18.2 warehouse.
 **Target:** no fixed date — next Databricks-from touch, paired with the 13.1 companion work.
 
 ---
+
+**Extended 2026-12-02 (Ossie converter review, finding A1) — a silent wrong answer today.**
+`parse-mv` reports `unknown_key: parameters` but exits 0, and `translate-formulas` then reads a
+parameter name as a source column: `SUM(amount) FILTER (WHERE order_currency = currency)` with
+`currency` a parameter becomes `sum_if ( [ORDERS::o_currency] = [ORDERS::currency] , … )`,
+"Translated 3/3". It fails import, unless the table has a `currency` column, when it returns the
+wrong number. **Stop-gap, no 18.2 warehouse needed:** parse `parameters:`, and refuse every
+expression that names a parameter, before the source-column fallback. Substituting the default
+(what upstream does) fixes the parameter at one value, a change of meaning, so it is allowed only
+with approval at the review checkpoint (invariant R1). Also stale: `mv_build_model.py` ("MVs have
+no parameters") and `coverage-matrix.md` L3 ("Parsed but not translated"; it is not parsed).
+**Target for the stop-gap:** 2026-12-18.
 
 ## BL-103 — Retest `searchConnection` with explicit `authentication_type` for OAuth hierarchy `Tier 4`
 
@@ -16305,6 +16322,17 @@ recommended formula; both are noise questions for roadmap PR 2.3.
 
 **Target:** 2026-12-31.
 
+**Extended 2026-12-02 (Ossie converter review, finding C1/C5).** Two additions once it runs:
+1. **Absent-function rule, the cheapest gate.** Fail when an upstream catalog template names a
+   function our formula reference marks as absent: `nullif`, `isnotnull`,
+   `sql_number_aggregate_op`, `starts_with` and the rest struck out in
+   `agents/shared/schemas/thoughtspot-formula-patterns.md`. Upstream emits all three named ones
+   today (`SUM(NULLIFZERO(x))` → `sum ( nullif ( … ) )`, which ThoughtSpot rejects). Deterministic,
+   few false positives; it would have caught them.
+2. **Say what it compared.** Print the resolved checkout path, its `git rev-parse` and commit
+   date, and warn past N days old. Locally it resolved a sibling checkout 147 commits behind, so
+   a stale copy read as agreement.
+
 ## BL-495 — `ts dbt-export build-model --import` imports a Model whose Tables' `ts_rls_rules` were never applied `Tier 2`
 
 **Filed:** 2026-10-29. **Source:** the `pr-reviewer` pass on the audit 2026-10-29 dbt fix PR (#687), sibling of finding 17.2.
@@ -19815,6 +19843,13 @@ Both mostly fail at import rather than silently.
 **Fix direction.** Apply `NOT` to the whole BETWEEN predicate, and refuse a subquery in `IN`
 with a reason.
 
+**Extended 2026-12-02 (Ossie converter review, finding A3).** The MV tokenizer's operator pattern
+(`mv_sql.py`) knows `<= >= != <> ||` and single characters only, so it splits operators it does
+not know and emits them: `a <=> b` → `[F::a] <= > [F::b]`, `a == 1` → `= =`, `a << 2` → `< <`,
+`a >> 2` → `> >`. Loud at import, not caught by lint. Add them to the pattern; map `==` to `=`;
+map `<=>` to a null-safe form or refuse it; refuse the shifts with a reason. Test that every
+operator the tokenizer accepts is on an allow-list.
+
 ## BL-651 — ts-audit: four small defects from the 2026-11-27 SE demo cluster run `Tier 3`
 
 **Filed:** 2026-11-27. **Source:** a full, read-only audit of the SE demo cluster's 150-Model
@@ -20290,3 +20325,65 @@ calcs case-insensitively. Sisense drops calc placeholder columns from `_build_mo
 `Amount` and `amount (Calc)`. Snowflake SV casefolds its duplicate-title check as the MV builder
 does. Add a `ts tml lint` rule for case-insensitive duplicate display names. `casefold()` goes
 beyond the ASCII evidence (`Straße` / `STRASSE`): use ASCII-safe `lower()` unless probed.
+
+## BL-669 — `docs/ossie` function map: stale reverse rows, self-contradictions, stale citations `Tier 3`
+
+**Filed:** 2026-12-02. **Source:** `~/Dev/research/OSSIE_CONVERTER_LEARNINGS/` (maintainer's local research notes, 2026-11-27 Ossie converter review), findings C2–C4. **Target:** 2027-01-31.
+
+`docs/ossie/ts-ossie-function-mapping.md` has drifted from upstream and from our own references:
+- **Reverse direction, ours stale:** fixed-grain `group_aggregate` is written as
+  `AGG(m) OVER (PARTITION BY …)`; upstream's 2026-11-16 probe and ours (2026-11-16)
+  show a nested GROUP BY, never a window. `moving_*`/`cumulative_*` are "partial composition";
+  the partition is the query's, so they should be refused. `cumulative_*` with no order composes
+  to `OVER ()`.
+- **Contradicts our formula reference:** `CAST(x AS VARCHAR)` → `to_string ( [x] )` (`to_string`
+  rejects Text; BL-343); `TO_DATE(string)` → `'yyyy-MM-dd'` (Snowflake only; BL-602).
+- **Stale citations:** the currency anchor cites `apache/ossie @ b5da5d6` (the converter moved to
+  apache/ossie-converters on 2026-10-21); reverse-catalog line citations use pre-split paths.
+- The reverse tables share no check with upstream's `reverse-inventory.md`: extend
+  `check_ossie_mapping_sync.py` to it (with BL-494).
+
+## BL-670 — to-databricks-mv: synonyms and display names are not capped `Tier 3`
+
+**Filed:** 2026-12-02. **Source:** `~/Dev/research/OSSIE_CONVERTER_LEARNINGS/` (maintainer's local research notes, 2026-11-27 Ossie converter review), finding A2. **Target:** 2027-01-31.
+
+Databricks caps synonyms at 10 per item and 255 characters each, and `display_name` at 255
+(`agents/shared/schemas/databricks-metric-view.md`, finding 13.9). `mv_emit_classify.py` copies
+`synonyms` through unchanged and nothing in `ts_cli/databricks/` caps them, so a ThoughtSpot
+column with 11+ synonyms (common after `ts-object-model-coach`) yields an MV that fails at
+`CREATE`. Cap in `_column_meta`, list what was dropped in the unmapped report, same for
+`display_name`; skill PATCH bump.
+
+## BL-671 — formula-fidelity: generated edge-case rows and counterexample shrinking `Tier 3`
+
+**Filed:** 2026-12-02. **Source:** `~/Dev/research/OSSIE_CONVERTER_LEARNINGS/` (maintainer's local research notes, 2026-11-27 Ossie converter review), finding A4 (upstream's DuckDB portability check). **Target:** 2027-01-31.
+
+`tools/formula-fidelity/` uses hand-authored fixtures, and `ts databricks verify` compares on
+whatever the warehouse holds; BL-639 records two results that passed "only on lucky fixtures".
+Upstream generates rows per case: NULLs, an all-NULL group, a filter matching nothing, zeros,
+duplicates, negatives, fractions, values next to every literal in either expression, an empty
+table; then shrinks a failing case to a minimal counterexample. Do the same in formula-fidelity
+(offline, DuckDB or the warehouse as oracle). The shape list (empty filter, all-NULL group) also
+belongs in `verify` fixture guidance, beside BL-664 item 5.
+
+## BL-672 — ossie-roundtrip: an ANSI-only mode with a VALIDATE_ONLY import `Tier 3`
+
+**Filed:** 2026-12-02. **Source:** `~/Dev/research/OSSIE_CONVERTER_LEARNINGS/` (maintainer's local research notes, 2026-11-27 Ossie converter review), finding D1. **Target:** 2027-01-31.
+
+`tools/ossie-roundtrip` exports real Models, so each formula's THOUGHTSPOT entry passes through
+verbatim and catalog-rendered formulas never reach an import; upstream's tests are offline and
+textual. One validate-only import would have caught `nullif`/`sql_number_aggregate_op` (BL-494).
+Add a mode that strips the THOUGHTSPOT entries and stash, converts, and runs
+`ts tml import --policy VALIDATE_ONLY` on a scratch cluster, with a small hand-authored Ossie
+corpus, one model per catalog family.
+
+## BL-673 — MV semi-additive `first`/`last`: NULL sort-key placement unverified `Tier 3`
+
+**Filed:** 2026-12-02. **Source:** `~/Dev/research/OSSIE_CONVERTER_LEARNINGS/` (maintainer's local research notes, 2026-11-27 Ossie converter review), finding A5. **Target:** 2027-01-31.
+
+Databricks sorts a window `ORDER BY` ASC NULLS FIRST. Nothing in `mv_window_translate.py` or the
+schema doc says where ThoughtSpot's `first_value`/`last_value` puts a NULL sort key, so a
+semi-additive measure over a nullable order dimension may pick a different row. Probe live (a
+NULL period row in the fixture), record the rule, and refuse or annotate when the placements
+differ.
+
