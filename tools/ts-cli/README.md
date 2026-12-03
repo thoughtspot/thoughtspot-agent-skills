@@ -2483,7 +2483,9 @@ To give the ThoughtSpot table a readable name over the physical table, use an ob
 formula scopes take the `name`; `fqn` and the Table's `db_table` take the `db_table`. A
 target with only `name` keeps the parsed `db_table`. A `db_table` (or a string target) is
 the bare table name: a dotted `SCHEMA.TABLE` is refused, since the Table takes its schema
-from `--schema`. build-model writes one Table per
+from `--schema`, and so is one the Table TML would rewrite (characters outside
+`[0-9A-Za-z_]`: `Order Details` would become `Order_Details`, a non-Latin name `col`),
+since two stated tables could then land on one. build-model writes one Table per
 name, so a map that would put two physical tables under one name (or two names that
 make the same `<slug>.table.tml`) is refused before anything is written, checked over
 every datasource even with `--datasource`. Tables are compared by the `db_table` the

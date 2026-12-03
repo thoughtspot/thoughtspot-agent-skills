@@ -335,7 +335,7 @@ def _two_ds(table_a="sqlproxy", table_b="sqlproxy"):
      DS_B: {"sqlproxy": {"name": "Orders", "db_table": "ORDERS_US"}}},
     # two names that slug to one file
     {DS_A: {"sqlproxy": {"name": "Orders A", "db_table": "ORDERS_A"}},
-     DS_B: {"sqlproxy": "ORDERS_A_"}},
+     DS_B: {"sqlproxy": "orders_a"}},
 ])
 def test_two_physical_tables_under_one_table_name_conflict(raw):
     maps = resolve_table_name_maps(raw, [DS_A, DS_B])
@@ -383,6 +383,36 @@ def test_schema_qualified_db_table_is_refused_naming_the_entry(raw, where):
     msg = str(exc.value)
     assert msg.startswith(where + ": db_table ") and "schema-qualified" in msg
     assert "\n" not in msg
+
+
+@pytest.mark.parametrize("raw, written", [
+    ({DS_A: {"sqlproxy": {"name": "Order Details", "db_table": "Order Details"}}},
+     "'Order_Details'"),
+    ({DS_A: {"sqlproxy": {"name": "Orders", "db_table": "注文"}}}, "'col'"),
+    ({DS_A: {"sqlproxy": "Order Details"}}, "'Order_Details'"),
+    ({"sqlproxy": "ORDERS_"}, "'ORDERS'"),
+])
+def test_db_table_the_table_tml_would_rewrite_is_refused(raw, written):
+    # `Order Details` and `Order_Details` (or two non-Latin names, both `col`)
+    # would land on one physical table, with no error.
+    with pytest.raises(ValueError) as exc:
+        resolve_table_name_maps(raw, [DS_A, DS_B])
+    assert f"would be written as {written}" in str(exc.value) and "'sqlproxy'" in str(exc.value)
+
+
+def test_build_model_refuses_two_datasources_on_one_rewritten_physical_table(tmp_path):
+    tmap = tmp_path / "map.json"
+    tmap.write_text(json.dumps({
+        DS_A: {"sqlproxy": {"name": "Order Details", "db_table": "Order Details"}},
+        DS_B: {"sqlproxy": {"name": "Order Details V2", "db_table": "Order_Details"}},
+    }))
+    out = tmp_path / "out"
+    res = CliRunner().invoke(app, [
+        "tableau", "build-model", str(_twb(tmp_path)), "--connection", "CONN",
+        "--table-name-map", str(tmap), "--output-dir", str(out)])
+    assert res.exit_code == 1
+    assert "would be written as 'Order_Details'" in res.stderr
+    assert not list(out.glob("*.tml"))
 
 
 def test_dotted_display_name_over_a_bare_db_table_is_accepted():

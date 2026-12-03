@@ -123,6 +123,16 @@ def _refuse_qualified_db_table(where: str, value) -> None:
     if db and "." in db:
         raise ValueError(f"{where}: db_table {db!r} is schema-qualified; give the table "
                          "name alone (database and schema come from --database/--schema)")
+    # The Table TML's db_table goes through tables._parsed_db_table, which
+    # rewrites anything outside [0-9A-Za-z_] (`Order Details` -> `Order_Details`,
+    # a non-Latin name -> `col`): two stated tables could land on one physical
+    # table with no error. Refuse a db_table that would not be written as given.
+    from ts_cli.tableau.tables import _parsed_db_table
+    written = _parsed_db_table({"db_table": db}) if db else None
+    if db and written != db:
+        raise ValueError(f"{where}: db_table {db!r} would be written as {written!r}; give "
+                         "the warehouse table name as the Table TML can carry it "
+                         "([0-9A-Za-z_]), or a {\"name\", \"db_table\"} target")
 
 
 def resolve_table_name_maps(raw: dict, datasource_names: list[str]) -> dict[str, dict]:
@@ -135,7 +145,8 @@ def resolve_table_name_maps(raw: dict, datasource_names: list[str]) -> dict[str,
     form to land on different tables. A target is a name (the ThoughtSpot table
     name and the physical ``db_table``), or ``{"name": ..., "db_table": ...}``
     to set them separately; either key may be left out. The ``db_table`` (a
-    string target's value) is a bare table name: a dotted one is refused.
+    string target's value) is a bare table name the Table TML carries as given:
+    a dotted one, or one ``tables._dbname`` would rewrite, is refused.
 
     Raises ``ValueError`` naming the problem: a document that is not an object,
     a malformed target, a schema-qualified ``db_table``, or a nested map under a

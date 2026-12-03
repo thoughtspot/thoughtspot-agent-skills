@@ -20363,7 +20363,11 @@ From the third review (head 72f22b56), shipped without a further round by the us
     `tables._dbname`, so `Order Details` and `Order_Details` (or two non-Latin names, which
     become `col`) are one Table. Predates this PR (Fix #C); requirement 2's "db_table keeps
     the physical table" does not hold for names with spaces or non-Latin characters. The
-    README's "refused before anything is written" reads as absolute.
+    README's "refused before anything is written" reads as absolute. **Map targets fixed
+    in #780 (maintainer commit):** a stated `db_table` (or string target) that the Table
+    TML would rewrite is refused. Still open for *parsed* table names, which are rewritten
+    unchecked; and the refusal is new for flat string targets such as `"Order Details"`,
+    which main accepted (and wrote as `Order_Details`).
 
 From the maintainer fixes on #780 (2026-12-03), found and not fixed there:
 
