@@ -586,3 +586,38 @@ def test_merge_map_value_with_another_columns_suffix_is_not_stripped(tmp_path, m
     merged, _, _ = _merge(tmp_path, monkeypatch, ["TIER", "X", "ID"],
                           {"LEVEL": "TIER (Custom SQL Query3)"})
     assert "On Level" not in merged
+
+
+# --- --warehouse-columns after a per-datasource display-name map ------------
+
+def test_resolve_bound_finds_the_entry_by_db_table_under_a_display_name():
+    from ts_cli.tableau.build_model import resolve_bound_suffixed
+    ds = {"tables": [{"name": "Orders Fact", "db_table": "ORDERS_EU"}],
+          "columns": _cols("LEVEL", LEVEL8)}
+    bound, msg = resolve_bound_suffixed(ds, {"ORDERS_EU": ["LEVEL", LEVEL8]}, None)
+    assert bound == {LEVEL8.upper()} and "1 suffixed column(s) kept" in msg
+    # the display name still finds it, and wins over the db_table entry
+    bound, _ = resolve_bound_suffixed(
+        ds, {"Orders Fact": ["LEVEL", LEVEL8], "ORDERS_EU": ["LEVEL"]}, None)
+    assert bound == {LEVEL8.upper()}
+
+
+@pytest.mark.parametrize("key", ["ORDERS_EU", "Orders Fact"])
+def test_build_model_binds_warehouse_columns_through_a_per_datasource_display_name(
+        tmp_path, key):
+    twb = tmp_path / "wb.twb"
+    twb.write_text(TWB)
+    parsed = tmp_path / "parsed.json"
+    assert runner.invoke(app, ["tableau", "parse", str(twb), "-o", str(parsed)]).exit_code == 0
+    ds_name = json.loads(parsed.read_text())["datasources"][0]["name"]
+    tmap = tmp_path / "map.json"
+    tmap.write_text(json.dumps(
+        {ds_name: {"ORDERS": {"name": "Orders Fact", "db_table": "ORDERS_EU"}}}))
+    wh = tmp_path / "wh.json"
+    wh.write_text(json.dumps({key: ["LEVEL", LEVEL8, "SALES"]}))
+    out, table, model = _build(
+        tmp_path, ["--table-name-map", str(tmap), "--warehouse-columns", str(wh)])
+    assert table["name"] == "Orders Fact" and table["db_table"] == "ORDERS_EU"
+    assert sorted(c["db_column_name"] for c in table["columns"]) == ["LEVEL", LEVEL8, "SALES"]
+    expr = next(f["expr"] for f in model["formulas"] if f["name"] == "Is Campaign")
+    assert LEVEL8 in expr

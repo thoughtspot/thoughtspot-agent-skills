@@ -2373,12 +2373,12 @@ ts tableau build-model "workbook.twbx" \
 | `--model-name`, `-m` | no | Model name (default: derived from datasource name) |
 | `--datasource`, `-d` | no | Filter to a single datasource |
 | `--dry-run` | no | Report stats only — don't write files |
-| `--table-name-map` | no | GENERATE mode only (no `--existing-guid`). Path to a JSON file mapping TWB physical table name → ThoughtSpot table TML `name`, for when they differ (warehouse-normalized names, sqlproxy/published-datasource scoping). Ignored (with a stderr note) when `--existing-guid` is set. |
+| `--table-name-map` | no | GENERATE mode only (no `--existing-guid`). Path to a JSON file mapping TWB physical table name → ThoughtSpot table, for when they differ (warehouse-normalized names, sqlproxy/published-datasource scoping). Entries can be keyed by datasource, and a target can set the table `name` and `db_table` separately; see "Table name remapping" below. Ignored (with a stderr note) when `--existing-guid` is set. |
 | `--database`, `-D` | no | GENERATE mode only. Warehouse database for the emitted Table TML(s) `db` field. Empty is fine for offline emission + local `ts tml lint`. (Short flag is `-D`, not `-d` — `-d` is already `--datasource`.) |
 | `--schema`, `-s` | no | GENERATE mode only. Warehouse schema for the emitted Table TML(s) `schema` field. Empty is fine for offline emission + local `ts tml lint`. |
 | `--reconcile-table` | no | GUID of an existing ThoughtSpot table to reconcile emitted columns against (consultant/stand-in-view case). Requires `--profile`. |
 | `--reconcile-plan` | no | With `--reconcile-table`: print the reconcile plan (suggested mappings + drops) as JSON and exit without writing TML. |
-| `--warehouse-columns` | no | GENERATE mode only. JSON file listing the target warehouse table's real column names: a list, a `{"columns": [...]}` table-metadata response (Unity Catalog `tables/get` shape), or `{"<table name>": [...]}` keyed by the ThoughtSpot table name after `--table-name-map`. On a single-table datasource, a `(Custom SQL Query N)` column that exists there verbatim (case-insensitive) is kept as its own column and formula refs keep pointing at it; without this flag a `(Custom SQL Query<digits>)` suffix is stripped and the column collapses onto its unsuffixed sibling (an unnumbered `(Custom SQL Query)` suffix is not stripped either way). When its caption is also another column's name, the kept column is named by its full suffixed name. Ignored with `--existing-guid`, where merge mode keeps a suffixed ref when the existing model has that column. |
+| `--warehouse-columns` | no | GENERATE mode only. JSON file listing the target warehouse table's real column names: a list, a `{"columns": [...]}` table-metadata response (Unity Catalog `tables/get` shape), or `{"<table name>": [...]}` keyed by the ThoughtSpot table name after `--table-name-map` or by its `db_table`. On a single-table datasource, a `(Custom SQL Query N)` column that exists there verbatim (case-insensitive) is kept as its own column and formula refs keep pointing at it; without this flag a `(Custom SQL Query<digits>)` suffix is stripped and the column collapses onto its unsuffixed sibling (an unnumbered `(Custom SQL Query)` suffix is not stripped either way). When its caption is also another column's name, the kept column is named by its full suffixed name. Ignored with `--existing-guid`, where merge mode keeps a suffixed ref when the existing model has that column. |
 | `--column-name-map` | no | JSON file mapping datasource column → target column name (from the confirmed reconcile plan). Applies in GENERATE mode (with `--reconcile-table`, apply mode) and in MERGE mode (`--existing-guid`), where it rewrites re-derived formula refs so renamed columns resolve against the existing model. |
 
 Column-id qualification and suffix/junk stripping (Tier-1 cleanup) run automatically on
@@ -2461,6 +2461,40 @@ TML: `model.tables[].name` and `.fqn`, `model_tables[].name` and join `with`/`on
 endpoints, `columns[].column_id` table prefixes, and any `[TABLE::COL]` refs formula
 translation embeds via column scoping. Tables absent from the map pass through
 unchanged. Implemented by `apply_table_name_map()` in `ts_cli/tableau/build_model.py`.
+
+**Per datasource.** Two published datasources both parse to a table named `sqlproxy`,
+so a flat map sends both to the same table. Key entries by datasource name (as
+`ts tableau parse` reports it) to send each to its own table; flat entries still apply
+to every datasource, and a datasource's own entry overrides them:
+
+```json
+{
+  "orders | Project : Data Sources": {"sqlproxy": "ORDERS"},
+  "returns | Project : Data Sources": {"sqlproxy": "RETURNS"}
+}
+```
+
+A datasource the map does not cover logs `Table name map: 0 of N table(s) mapped`; a
+nested entry under a key that names no datasource is refused, listing the names.
+
+**Display name.** A string target sets both the Table TML `name` and its `db_table`.
+To give the ThoughtSpot table a readable name over the physical table, use an object:
+`{"sqlproxy": {"name": "Orders", "db_table": "ORDERS"}}`. Joins, `column_id`s and
+formula scopes take the `name`; `fqn` and the Table's `db_table` take the `db_table`. A
+target with only `name` keeps the parsed `db_table`. A `db_table` (or a string target) is
+the bare table name: a dotted `SCHEMA.TABLE` is refused, since the Table takes its schema
+from `--schema`, and so is one the Table TML would rewrite (characters outside
+`[0-9A-Za-z_]`, or a leading or trailing `_`: `Order Details` would become
+`Order_Details`, `_airbyte_raw_orders` `airbyte_raw_orders`, a non-Latin name `col`),
+since two stated tables could then land on one. build-model writes one Table per
+name, so a map that would put two physical tables under one name (or two names that
+make the same `<slug>.table.tml`) is refused before anything is written, checked over
+every datasource even with `--datasource`. Tables are compared by the `db_table` the
+Table TML gets (last segment, case kept): a map's `ORDERS` and a parsed
+`ANALYTICS.PUBLIC.ORDERS` are one table, `orders` and `ORDERS` two. A name with non-ASCII characters gets a hash suffix
+in its file name and `obj_id`, so two such names stay apart. Pass the same
+map to `ts tableau verify`, or a mapped table reads as dropped. Implemented by
+`resolve_table_name_maps()` / `table_name_map_for()` in the same module.
 
 **SQL View emission and name disambiguation:** each Custom SQL relation
 (`<relation type='text'>`) becomes one `.sql_view.tml`, which the model references by
@@ -2802,6 +2836,7 @@ ts tableau verify --parse parsed.json --model out/orders.model.tml
 |---|---|---|
 | `--parse`, `--input`, `-i` | yes | `ts tableau parse` output JSON (`--input` accepted as an alias, matching `build-liveboard`'s convention) |
 | `--model`, `-m` | yes | The generated `*.model.tml` file to verify |
+| `--table-name-map` | no | The map `build-model` was given: the parse's tables are renamed as build-model renamed them, so a mapped table is not read as dropped (and still is when the Model lacks its new name) |
 
 Runs four checks (implemented in `ts_cli/tableau/verify.py::verify_conversion`, pure —
 no Tableau/ThoughtSpot connection):

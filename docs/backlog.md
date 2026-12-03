@@ -383,6 +383,7 @@ are roughly ordered by value÷effort.
 | BL-657 | Table column `name` vs `db_column_name`: `ts tml lint` resolves a Model `column_id` against either (import accepts only `name`), and merge mode can bind a bare ref to the wrong column | 2026-12-15 |
 | BL-658 | Sisense `--target-model`: one join-tree comparison per tile in place of the per-case path checks | 2027-01-31 |
 | BL-665 | Sisense `--target-model`: a formula-only column chart is emitted with no `axis_configs`; plus #746 report follow-ups | 2026-12-18 |
+| BL-667 | Follow-ups from the per-datasource `--table-name-map` PR: Step 7's decline path, relationship operands read from `metadata-record`s, `obj_id` reuse, non-Latin slugs in sibling converters | 2027-01-15 |
 | BL-668 | Formula renames leave references on the old name — parameter clash fixed in 0.228.3 for `build-model`; column clash (`Formula X`) still reads the column (silent wrong number); Tableau column drop unseen by verify; case-only clashes | 2026-12-18 |
 
 ### Tier 3 — Opportunistic
@@ -590,7 +591,7 @@ are roughly ordered by value÷effort.
 | BL-662 | MV/SV cast and naming leftovers from PR #771: `to_date` over other date-valued inputs, the Snowflake siblings, a date literal compared with text, `.title()` on digits | 2027-01-31 |
 | BL-663 | R1 and YAML-entry leftovers from PR #772: hand-written formulas for refused constructs, citation drift, Tableau ✅ on an approved change, `read_text()` without an encoding | 2027-01-31 |
 | BL-664 | Follow-ups from PR #773 (`ts databricks verify`): no numeric check in from-snowflake-sv, a falsy AgentQL value read as NULL, partly quoted MV names, three AgentQL quoting helpers | 2027-01-31 |
-| BL-666 | Tableau `--warehouse-columns` review leftovers: multi-table merge binds a suffixed ref to the wrong table, silent no-ops, warehouse spelling, one suffix rule in three regexes, ratchet offset, `verify` after `--table-name-map` | 2027-01-31 |
+| BL-666 | Tableau `--warehouse-columns` review leftovers: multi-table merge binds a suffixed ref to the wrong table, silent no-ops, warehouse spelling, one suffix rule in three regexes, ratchet offset (`verify` after `--table-name-map` fixed in #780) | 2027-01-31 |
 
 ---
 
@@ -11376,7 +11377,10 @@ keys        [{"left": "INT", "right": "INT"}]
 ```
 
 Neither side names a table the datasource has, and `INT` is a type rather than a column, so
-the entry binds to nothing downstream. **Pre-existing and outside SCAL-330635's changes** —
+the entry binds to nothing downstream. **Third shape fixed 2026-11-27** (ts-cli 0.230.0):
+one function around a key is unwrapped before the reference is read. Shapes 1 and 2 still
+emit no join, but are no longer silent: a relationship whose table cannot be read, or whose
+condition is not one `=` (an `AND` composite, `<=`), is reported in `join_warnings`. **Pre-existing and outside SCAL-330635's changes** —
 byte-identical output was produced by `main` and by that branch, which touched
 `_extract_joins` only and never `_extract_noodle_joins`. Recorded here because it is the same
 function and the same class of silent loss as the two shapes above; whether it is a third
@@ -20284,6 +20288,134 @@ by the converter itself, with a test on a formula-only column chart.
 **Done when.** The converter bug is fixed with its test, and each report item is fixed (in #746 or
 after it) or declined here with the reason.
 
+## BL-667 — Follow-ups from the per-datasource `--table-name-map` PR `Tier 2`
+
+**Filed:** 2026-11-27. **Source:** the `pr-ready` review (pr-reviewer and
+conversion-consistency auditor) of branch `fix/tableau-per-datasource-table-map`
+(ts-cli 0.230.0). **Target:** 2027-01-15.
+
+The review's Blocker and the Should-fixes a user would hit were fixed in that PR. These
+were not:
+
+1. **Read a relationship operand's table from the parse, not the text.**
+   `noodle_joins._relationship_operand` reads the owning table out of `[col (Table)]`, so a
+   bare operand, `DATETRUNC('month', [TS (Q1)])`, `INT(STR([ID (Q1)]))` and a column whose
+   own name ends in parentheses (`[Sales (USD)]`) are skipped (now with a warning).
+   `twb._metadata_column_records` already maps each local name to its `parent-name` table and
+   resolved all four on the reviewer's probe. Overlaps BL-278 shape 2.
+2. ~~**Which wrappers to unwrap.**~~ **Fixed in #780 (maintainer commit).** Only an
+   `INT()`/`STR()` cast is joined on the bare columns (reported for review); any other wrapper
+   (`DATE`, `FLOAT`, `UPPER`, `TRIM`, `ROUND`, `YEAR`, …) makes no join and is reported in
+   `join_warnings` (`noodle_joins._REVIEWABLE_CASTS`). Carrying a wrapper into the join as a
+   formula is still open.
+3. **Cross-run `obj_id`.** A display name `Orders` gets `obj_id` `orders-tableau`, the same as
+   any table named `ORDERS` imported by an earlier run. Check on a cluster whether an import
+   carrying that `obj_id` and no `guid` updates the earlier object. Within a run the conflict
+   check now covers it; a non-ASCII name's `obj_id` carries a hash of the name.
+4. **A name-only target over `sqlproxy`.** `{"sqlproxy": {"name": "Orders"}}` keeps the parsed
+   `db_table`, the literal `sqlproxy`, which is never a warehouse table. Refuse it, or say in the
+   README and SKILL.md that a `sqlproxy` target needs `db_table` (auditor WARN).
+5. **Map validation messages.** An unknown key in a target (`{"name", "schema"}`) is refused as
+   "not a datasource in this workbook", and the test pins that text; an object target placed
+   directly under a datasource key (a natural shorthand for a one-table datasource) is read as a
+   flat entry and maps nothing. Name the real mistake in both.
+6. **README precision.** "`fqn` and the Table's `db_table` take the `db_table`": the Table gets
+   the sanitised last segment, the Model's `tables[].fqn` the raw value.
+7. **Stale comment.** `tableau/joins.py` says it mirrors `parse_ref()` in
+   `_extract_noodle_joins`; that is now `noodle_joins._relationship_operand`.
+8. **`]]` in a relationship key.** `[A]]B (Q1)]` keeps Tableau's escape in the join key, so
+   `on:` names `A]]B` against the Table column `A]B` and lint fails it (XREF). Same as before
+   this PR; unescape it with a test.
+9. **Table vs SQL View names.** The conflict check covers Tables only: a display name equal
+   to another datasource's Custom SQL relation name builds a Table and a SQL View with one
+   name (exit 0). Already possible with string targets; extend the check to `sql_views`.
+
+From the third review (head 72f22b56), shipped without a further round by the user's rule
+(no Blocker, ship):
+
+10. ~~**No test for the `join_review` wiring (Should-fix).**~~ **Fixed in #780
+    (maintainer commit):** `test_build_model_reports_an_int_cast_join_as_join_review` runs
+    build-model end to end and fails when `twb.py` writes `[]` or the entry is dropped. The
+    `REVIEW:` lines of `ts tableau parse`'s summary are still untested.
+11. **Step 7's "N" leaves an unjoined table (Should-fix).** `step-7-review-templates.md`
+    says to remove a declined join; the Model then has a table joined to nothing, which
+    the parser's own comment says import rejects, and lint has no unjoined-table check.
+    Offer options that still import: separate single-table Models (Step 3's `S`), a SQL
+    View that keeps the cast, or fixing the key type in the warehouse.
+12. **Hand-assembled models (auditor WARN).** Blend-merged and multi-query models are
+    built by hand, get no Step 5b `validation_warnings`, and the hand-assembly procedure
+    never cites the parse's `datasources[].join_reviews`. Cite it in the R1 line and in
+    `step-5-tml-generation.md`.
+13. **Non-Latin slugs elsewhere (auditor WARN, reviewer Nit).** Move `tables.name_slug` to a
+    shared module and use it in the PowerBI, Sisense and Qlik table emitters (all turn a
+    non-Latin name into `obj`), and for the Model, SQL View and cohort file names in
+    `commands/tableau.py`: two datasources captioned `注文` and `返品` write one
+    `.model.tml`, and the first Model is lost with nothing reporting it (same before this PR).
+14. **Warning text and stale records.** The AND / `<=` warning names no relationship;
+    `<=` belongs to BL-219, whose text still says the noodle extractor drops non-`=`
+    relationships unlogged and lacks `join_warnings`; BL-278's Affects line still names
+    `twb.py`; `noodle_joins.py`'s module docstring still says two lists are returned.
+15. **Migration report.** `migration-report-format.md` classifies `kind: "join"` entries by
+    `_extract_joins`'s phrases only, with no row for `no table named`, `cannot be read` or
+    `its condition is`; `join_review` is routed to "Formulas needing review", a formula
+    table, and called "Joins that changed meaning" in the Step 7 template. Use one label.
+16. **Rewritten physical names.** The conflict check compares the `db_table` after
+    `tables._dbname`, so `Order Details` and `Order_Details` (or two non-Latin names, which
+    become `col`) are one Table. Predates this PR (Fix #C); requirement 2's "db_table keeps
+    the physical table" does not hold for names with spaces or non-Latin characters. The
+    README's "refused before anything is written" reads as absolute. **Map targets fixed
+    in #780 (maintainer commit):** a stated `db_table` (or string target) that the Table
+    TML would rewrite is refused. Still open for *parsed* table names, which are rewritten
+    unchecked; and the refusal is new for flat string targets such as `"Order Details"`,
+    which main accepted (and wrote as `Order_Details`).
+
+From the maintainer fixes on #780 (2026-12-03), found and not fixed there:
+
+17. **`--warehouse-columns` keyed by the TWB table name.** The entry is found by the
+    ThoughtSpot name after the map or by its `db_table`; a file keyed by the TWB relation
+    name (`sqlproxy`, or a pre-map name) still matches nothing. Loud (`0 suffixed column(s)
+    kept`), not silent; either accept that key or say so in the `--help` text.
+18. **Flat-map dotted targets are now refused.** A string target such as `"SALES.ORDERS"`
+    was accepted before #780 and emitted a Model `fqn` whose schema the Table TML dropped.
+    It is refused now; a user re-running an old map file sees the error. Note it in the
+    SKILL.md Step 5b sentence when the skill has context-cost room.
+19. ~~**`verify` replays the renames on the parse in place.**~~ **Fixed in #780
+    (maintainer commit).** It was not harmless: the rename ran on `apply_table_name_map`'s
+    shallow copy, changing the parse's calc captions but not its `orphan_calcs`, so in one
+    `verify --dir` run a second model on the same datasource read a renamed orphan
+    (`QTY Selection`) as a dropped formula, a false ERROR. The rename now runs on the
+    parse's datasource before the map (the two commute). It still mutates the loaded parse;
+    copy it if a non-idempotent pass is ever added.
+
+From the independent review of the maintainer fixes (head 372b5c7a, no Blocker):
+
+20. **`--warehouse-columns` last-segment fallback applies without a map.** The lookup by
+    `db_table` (raw, then last segment) runs for every single-table datasource, so a file
+    key that is *another* table's ThoughtSpot name, equal to this table's physical name,
+    is read as this table's column list. Look up by `db_table` only when a map target
+    set it, or warn when the entry came from the fallback.
+21. **The `join_review` text names the pre-map table.** The message is built at parse
+    time from the TWB operands (`[ID (Q1)]`), so after `--table-name-map` Step 7 shows a
+    table name the Model does not have. Carry the mapped name, or say which Model table.
+22. **Two casts in one message.** `INT([a]) = STR([b])` reads "joined on the bare
+    columns without INT, STR()". Name each side's wrapper.
+23. **`verify`'s conflict check is untested.** `ts tableau verify --table-name-map` runs
+    `_load_table_name_map`, which also refuses a map that puts two physical tables under
+    one name; no test drives that refusal through `verify`.
+24. **A warehouse table whose real name the Table TML rewrites cannot be mapped.** `_dbname`
+    (`tables.py:48`) collapses characters outside `[0-9A-Za-z_]` and strips a leading or
+    trailing `_`, and #780 refuses a mapped `db_table` it would change. So a legal warehouse
+    name such as `_airbyte_raw_orders`, `ORDERS_` or `Order Details` fails loudly with no way
+    to map it (on `main` it was silently written as another table). Do: keep a stated
+    `db_table` as given (quoting it where the warehouse needs it), then lift the refusal.
+25. **A column captioned like a parameter is not renamed.** `[QUANTITY]` captioned `QTY` beside
+    a parameter `QTY` gives a Model column `QTY`, a parameter `QTY` and the formula
+    `sum([Order Lines::QUANTITY]) * [QTY]`; lint and verify are clean. Same on `main`.
+    BL-668 covers formula/parameter and formula/column clashes, not column/parameter. Probe
+    what ThoughtSpot does at import, then rename or refuse.
+
+**Done when.** Each item is fixed with a test, or declined here with the reason.
+
 ## BL-666 — Tableau `--warehouse-columns`: review leftovers from the CSQ suffixed-column PR `Tier 3`
 
 **Filed:** 2026-11-27. **Source:** pr-ready review of `fix/tableau-csq-suffixed-columns` (the
@@ -20329,10 +20461,10 @@ re-review (head `f4ef5f74`), items 16-19 from the review of the maintainer fix (
 7. **Loader robustness.** `read_text()` with no encoding (cp1252 on Windows below Python 3.15); a
    directory or unreadable path escapes `except ValueError` as a traceback. The sibling loaders share
    the pattern.
-8. **`ts tableau verify` after `--table-name-map`.** Reports "Physical table(s) dropped from the model:
-   sqlproxy" whenever the map renames `sqlproxy` (`tableau/verify.py`), so Step 6's fidelity gate fails
-   on correct output for the Step 5b procedure. Pre-existing; teach `verify.py` the rename (BL-314
-   class) with a test that a genuine drop still fails.
+8. ~~**`ts tableau verify` after `--table-name-map`.**~~ **Fixed in #780.** `ts tableau verify
+   --table-name-map` replays the map (`verify._datasource_as_built`, beside the BL-668 rename), so a
+   mapped `sqlproxy` reads as renamed; `test_verify_with_a_map_still_fires_on_a_genuine_drop` keeps
+   the gate firing when the Model lacks the mapped name. Step 6 must be given the same map.
 9. **I3 advisory.** A generated formula MEASURE carries no `index_type: DONT_INDEX` (auditor WARN;
    not new in this PR).
 
