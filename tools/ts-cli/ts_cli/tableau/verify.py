@@ -491,7 +491,9 @@ def check_limitation_coverage(tiers: dict[str, str]) -> dict:
 # ---------------------------------------------------------------------------
 
 
-def verify_conversion_dir(parsed: dict, models: list[tuple[str, dict]]) -> dict:
+def verify_conversion_dir(
+    parsed: dict, models: list[tuple[str, dict]], name_maps: Optional[dict] = None,
+) -> dict:
     """Aggregate ``verify_conversion`` across every model in a `build-model` output
     directory — backs ``ts tableau verify --dir`` (one call instead of one per model).
 
@@ -512,7 +514,7 @@ def verify_conversion_dir(parsed: dict, models: list[tuple[str, dict]]) -> dict:
     models_with_errors: list[str] = []
 
     for label, model_tml in models:
-        report = verify_conversion(parsed, model_tml)
+        report = verify_conversion(parsed, model_tml, name_maps=name_maps)
         per_model.append({"model_file": label, **report})
         total_errors += report["summary"]["errors"]
         total_warnings += report["summary"]["warnings"]
@@ -531,7 +533,34 @@ def verify_conversion_dir(parsed: dict, models: list[tuple[str, dict]]) -> dict:
     }
 
 
-def verify_conversion(parsed: dict, model_tml: dict) -> dict:
+def _datasource_as_built(parsed, model_name: str, name_maps: Optional[dict]) -> dict:
+    """The parse's datasource for ``model_name`` with the renames ``build-model``
+    makes replayed, so a deliberate rename never reads as a drop. Each pass is
+    idempotent:
+
+    - colliding SQL View names are disambiguated (the parse JSON on disk is not);
+    - a calc that shares a parameter's name is renamed (BL-668);
+    - ``--table-name-map`` renames tables (``name_maps`` as
+      ``resolve_table_name_maps`` returns it).
+
+    The calc rename runs on the parse's own datasource, before the map's copy:
+    run on the copy, it changed the shared calc dicts but not the parse's
+    ``orphan_calcs``, so the next model checked against the same datasource read
+    a renamed orphan as a dropped formula. build-model maps first; the two commute
+    (the map touches tables, joins and ``columns[].table``; the rename touches
+    calc captions, ``calc_map`` and ``orphan_calcs``).
+    """
+    if isinstance(parsed, dict) and parsed.get("datasources"):
+        disambiguate_sql_view_names(parsed["datasources"])
+    ds = _pick_datasource(parsed or {}, model_name)
+    rename_param_clashing_calcs(ds, (parsed or {}).get("parameters") or [])
+    if name_maps:
+        from ts_cli.tableau.build_model import apply_table_name_map, table_name_map_for
+        ds, _ = apply_table_name_map(ds, {}, table_name_map_for(name_maps, ds.get("name", "")))
+    return ds
+
+
+def verify_conversion(parsed: dict, model_tml: dict, name_maps: Optional[dict] = None) -> dict:
     """Diff a parsed Tableau workbook against the generated Model TML.
 
     ``parsed`` is a ``ts tableau parse`` output (``{"datasources": [...]}``)
@@ -544,18 +573,16 @@ def verify_conversion(parsed: dict, model_tml: dict) -> dict:
     ``ts tml lint --dir`` (``lint_cross_references``) and is intentionally
     out of scope here.
 
+    ``name_maps`` is build-model's ``--table-name-map`` as
+    ``resolve_table_name_maps`` returns it: the parse's tables are renamed as
+    build-model renamed them, so a mapped table is compared under its new name
+    and still reads as dropped when the Model lacks that name.
+
     Returns ``{"ok": bool, "checks": [...], "summary": {...}}`` — ``ok`` is
     False iff any check carries an ERROR-severity finding.
     """
     model = (model_tml.get("model", model_tml) or {}) if isinstance(model_tml, dict) else {}
-    # `build-model` disambiguates colliding SQL View names; the parse JSON on disk does
-    # not, so the same pass runs here or a renamed view reads as a dropped one. Idempotent.
-    if isinstance(parsed, dict) and parsed.get("datasources"):
-        disambiguate_sql_view_names(parsed["datasources"])
-    ds = _pick_datasource(parsed or {}, model.get("name", ""))
-    # `build-model` renames a calc that shares a parameter's name (BL-668); replay it,
-    # or the renamed calc reads as dropped. Idempotent.
-    rename_param_clashing_calcs(ds, (parsed or {}).get("parameters") or [])
+    ds = _datasource_as_built(parsed, model.get("name", ""), name_maps)
 
     classified = classify_formulas(
         ds.get("calculated_fields", []), orphan_calcs=set(ds.get("orphan_calcs", [])))

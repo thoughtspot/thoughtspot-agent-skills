@@ -1522,3 +1522,23 @@ def test_all_chip_with_unread_settings_is_needs_review():
                unsupported=["somethingNew"])
     res = build_target_liveboard(_inv([_visits()], [odd]), _target())
     assert _row(res, "Visits")["status"] == "NEEDS REVIEW"
+
+
+def test_report_names_the_liveboard_this_run_wrote(tmp_path):
+    """migration-report.json names the board file this run wrote, or null when it wrote none, so
+    a board an earlier run left in --out is never read as this run's (#746 report page)."""
+    from ts_cli.commands.sisense import _target_liveboard
+    target = _target()
+    model = tmp_path / "model.json"
+    model.write_text(json.dumps([{"edoc": target}] + [{"edoc": t} for t in _tables_for(target)]), encoding="utf-8")
+    out = tmp_path / "out"
+    carried = _w("w1", "Cost", "indicator", [_f("[fact_visit.cost]", "value", "measure", "sum")])
+    _target_liveboard(_inv([carried]), str(model), None, {}, [], str(out))
+    first = json.loads((out / "migration-report.json").read_text(encoding="utf-8"))
+    assert first["liveboard"] == "acme-visits.liveboard.tml" and (out / first["liveboard"]).is_file()
+    uncarried = _w("w1", "Cost", "indicator", [_f("[fact_visit.no_such_column]", "value", "measure", "sum")])
+    _target_liveboard(_inv([uncarried]), str(model), None, {}, [], str(out))
+    second = json.loads((out / "migration-report.json").read_text(encoding="utf-8"))
+    assert second["visuals"][0]["visual"] == "Cost" and second["visuals"][0]["status"] == "NEEDS REVIEW"
+    # run 1's board is still on disk; the report says this run wrote none
+    assert second["liveboard"] is None and (out / "acme-visits.liveboard.tml").is_file()

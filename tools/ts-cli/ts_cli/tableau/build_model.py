@@ -96,10 +96,164 @@ def _remap_multi_table(
     return fixed_scoped, f"Remapped {remapped}/{len(scoped_columns)} sqlproxy columns"
 
 
+_TARGET_KEYS = frozenset({"name", "db_table"})
+
+
+def _is_table_target(value) -> bool:
+    """A table-name-map target: a non-empty name, or {"name"?, "db_table"?} strings."""
+    if isinstance(value, str):
+        return bool(value)
+    return (isinstance(value, dict) and bool(value) and set(value) <= _TARGET_KEYS
+            and all(isinstance(v, str) and v for v in value.values()))
+
+
+def _table_target(value) -> dict:
+    """Normalise a target to {"name", "db_table"}; db_table None keeps the parsed one."""
+    if isinstance(value, str):
+        return {"name": value, "db_table": value}
+    return {"name": value.get("name") or value["db_table"], "db_table": value.get("db_table")}
+
+
+def _refuse_qualified_db_table(where: str, value) -> None:
+    """A target's ``db_table`` is a bare table name. The Table TML takes its
+    database and schema from ``--database``/``--schema``, so a dotted
+    ``SCHEMA.TABLE`` would lose its schema there while the Model's ``fqn`` kept
+    it: two different tables, with no error. Refused, naming the entry."""
+    db = _table_target(value).get("db_table")
+    if db and "." in db:
+        raise ValueError(f"{where}: db_table {db!r} is schema-qualified; give the table "
+                         "name alone (database and schema come from --database/--schema)")
+    # The Table TML's db_table goes through tables._parsed_db_table, which
+    # rewrites anything outside [0-9A-Za-z_] and strips a leading or trailing `_`
+    # (`Order Details` -> `Order_Details`,
+    # a non-Latin name -> `col`): two stated tables could land on one physical
+    # table with no error. Refuse a db_table that would not be written as given.
+    from ts_cli.tableau.tables import _parsed_db_table
+    written = _parsed_db_table({"db_table": db}) if db else None
+    if db and written != db:
+        raise ValueError(f"{where}: db_table {db!r} would be written as {written!r} (the "
+                         "Table TML keeps only [0-9A-Za-z_], without a leading or trailing "
+                         "'_'); if the warehouse table has that name, give it; a table whose "
+                         "real name does not fit cannot be mapped yet (BL-667 #24)")
+
+
+def resolve_table_name_maps(raw: dict, datasource_names: list[str]) -> dict[str, dict]:
+    """Validate a ``--table-name-map`` document; returns ``{datasource or "": map}``.
+
+    Each top-level key is either a TWB table name with a target (the flat form,
+    applied to every datasource), or a datasource name whose value is its own
+    ``{TWB table: target}`` map, which overrides the flat entries for that
+    datasource. Two datasources that both parse to ``sqlproxy`` need the second
+    form to land on different tables. A target is a name (the ThoughtSpot table
+    name and the physical ``db_table``), or ``{"name": ..., "db_table": ...}``
+    to set them separately; either key may be left out. The ``db_table`` (a
+    string target's value) is a bare table name the Table TML carries as given:
+    a dotted one, or one ``tables._dbname`` would rewrite, is refused.
+
+    Raises ``ValueError`` naming the problem: a document that is not an object,
+    a malformed target, a schema-qualified ``db_table``, or a nested map under a
+    key that names no datasource.
+    """
+    if not isinstance(raw, dict):
+        raise ValueError("expected a JSON object")
+    names = set(datasource_names)
+    maps: dict[str, dict] = {"": {}}
+    for key, value in raw.items():
+        if key in names and isinstance(value, dict) and not _is_table_target(value):
+            bad = [k for k, v in value.items() if not _is_table_target(v)]
+            if bad:
+                raise ValueError(f"datasource {key!r}: bad target for {', '.join(map(repr, bad))}")
+            for k, v in value.items():
+                _refuse_qualified_db_table(f"datasource {key!r} table {k!r}", v)
+            maps[key] = dict(value)
+        elif _is_table_target(value):
+            _refuse_qualified_db_table(repr(key), value)
+            maps[""][key] = value
+        elif isinstance(value, dict):
+            raise ValueError(
+                f"{key!r} is not a datasource in this workbook "
+                f"(available: {', '.join(sorted(names))})"
+            )
+        else:
+            raise ValueError(f"{key!r}: a target is a table name or "
+                             '{"name": ..., "db_table": ...}')
+    return maps
+
+
+def read_table_name_maps(path: str, datasource_names: list[str]) -> dict[str, dict]:
+    """Read a ``--table-name-map`` file through resolve_table_name_maps;
+    ``ValueError`` names the file (missing, not JSON, or malformed)."""
+    import json
+    from pathlib import Path
+    if not Path(path).exists():
+        raise ValueError(f"Table name map file not found: {path}")
+    try:
+        return resolve_table_name_maps(json.loads(Path(path).read_text()), datasource_names)
+    except ValueError as exc:  # includes json.JSONDecodeError
+        raise ValueError(f"--table-name-map {path}: {exc}") from exc
+
+
+def table_name_map_for(maps: dict[str, dict], datasource_name: str) -> dict | None:
+    """One datasource's map: the flat entries, overridden by its own; None with no map."""
+    if not maps:
+        return None
+    return {**maps.get("", {}), **maps.get(datasource_name, {})}
+
+
+def table_file_slug(name: str) -> str:
+    """The stem of the ``<slug>.table.tml`` file build-model writes a Table to;
+    its ASCII part is the obj_id's (``tables.name_slug``)."""
+    from ts_cli.tableau.tables import name_slug
+    return name_slug(name.lower(), "_") or "table"
+
+
+def _table_claim(table: dict, name_map: dict) -> tuple[str, str, bool]:
+    """``(ThoughtSpot name, db_table as the Table TML gets it, mapped?)`` for one table."""
+    from ts_cli.tableau.tables import _parsed_db_table
+    target = _table_target(name_map[table["name"]]) if table["name"] in name_map else None
+    name = target["name"] if target else table["name"]
+    db = (target or {}).get("db_table") or table.get("db_table") or table["name"]
+    return name, _parsed_db_table({"db_table": db}) or db, target is not None
+
+
+def table_name_map_conflicts(datasources: list[dict], maps: dict[str, dict]) -> list[str]:
+    """Map targets that would put two physical tables under one ThoughtSpot Table.
+
+    build-model writes one Table per table name (one ``<slug>.table.tml``, one
+    ``obj_id``, columns merged across datasources) and a Model binds to its tables
+    by name, so two names that slug alike, or one name over two ``db_table``s,
+    become one Table and one datasource's Model reads the other's physical
+    table, with no error. Before display names, a mapped name always was its
+    ``db_table``. Only groups holding a mapped table are checked: unmapped tables
+    that share a name are the existing cross-datasource column merge. A table is
+    compared by the ``db_table`` the Table TML gets (``tables._parsed_db_table``:
+    the last segment, case kept), so ``ORDERS`` and ``ANALYTICS.PUBLIC.ORDERS`` are
+    one table and ``orders`` and ``ORDERS`` are two: some warehouses tell them apart.
+    Returns one message per conflicting file; empty when there is none.
+    """
+    claims: dict[str, list[tuple]] = {}
+    for ds in datasources:
+        name_map = table_name_map_for(maps, ds.get("name", "")) or {}
+        for t in ds.get("tables", []):
+            name, db, mapped = _table_claim(t, name_map)
+            claims.setdefault(table_file_slug(name), []).append(
+                (name, db, ds.get("name", ""), t["name"], mapped))
+    problems = []
+    for slug, group in claims.items():
+        if any(c[4] for c in group) and len({(c[0], c[1]) for c in group}) > 1:
+            who = "; ".join(f"datasource {c[2]!r} table {c[3]!r} -> {c[0]!r} over {c[1]!r}"
+                            for c in group)
+            problems.append(f"--table-name-map would write two physical tables to one "
+                            f"ThoughtSpot table ({slug}.table.tml): {who}. Use one name "
+                            "per physical table, and spell a table the same way (case "
+                            "included) wherever it appears.")
+    return problems
+
+
 def apply_table_name_map(
     ds: dict,
     scoped_columns: dict[str, str],
-    name_map: dict[str, str],
+    name_map: dict,
 ) -> tuple[dict, dict[str, str]]:
     """Remap TWB physical table names to actual ThoughtSpot table TML names.
 
@@ -110,9 +264,10 @@ def apply_table_name_map(
     the real physical table name.
 
     Renames, everywhere a TWB table name feeds the generated model TML:
-      - ``ds["tables"][].name`` and ``.db_table`` (both become the mapped
-        name — see ``build_model_tml``'s ``model.tables[].fqn`` construction,
-        which reads ``t.get("db_table", t["name"])``)
+      - ``ds["tables"][].name`` (the target's ``name``) and ``.db_table`` (its
+        ``db_table``; a name-only target keeps the parsed one) — see
+        ``build_model_tml``'s ``model.tables[].fqn`` construction, which reads
+        ``t.get("db_table", t["name"])``
       - ``ds["joins"][].left_table`` / ``.right_table``
       - ``ds["columns"][].table``, when present (defensive — the TWB parser
         does not currently populate this key, but ``build_model_tml`` honors
@@ -128,18 +283,24 @@ def apply_table_name_map(
     if not name_map:
         return ds, scoped_columns
 
+    # A target is a name (sets both `name` and `db_table`) or
+    # {"name": <ThoughtSpot table name>, "db_table": <physical table>}; see
+    # resolve_table_name_maps. Joins, columns and scopes take the `name`.
+    targets = {k: _table_target(v) for k, v in name_map.items()}
+
     def _remap(table_name: str) -> str:
-        return name_map.get(table_name, table_name)
+        target = targets.get(table_name)
+        return target["name"] if target else table_name
 
     new_tables = []
     for t in ds.get("tables", []):
-        mapped = name_map.get(t["name"])
-        if mapped is None:
+        target = targets.get(t["name"])
+        if target is None:
             new_tables.append(t)
             continue
         nt = dict(t)
-        nt["name"] = mapped
-        nt["db_table"] = mapped
+        nt["name"] = target["name"]
+        nt["db_table"] = target["db_table"] or t.get("db_table") or t["name"]
         new_tables.append(nt)
 
     new_joins = []
@@ -151,9 +312,9 @@ def apply_table_name_map(
 
     new_columns = []
     for c in ds.get("columns", []):
-        if c.get("table") in name_map:
+        if c.get("table") in targets:
             nc = dict(c)
-            nc["table"] = name_map[c["table"]]
+            nc["table"] = _remap(c["table"])
             new_columns.append(nc)
         else:
             new_columns.append(c)
@@ -168,18 +329,126 @@ def apply_table_name_map(
     return new_ds, new_scoped
 
 
-def strip_csq_suffixes(formulas: list[dict]) -> int:
+def parse_warehouse_columns(data) -> dict:
+    """Normalise a ``--warehouse-columns`` JSON document to ``{table: {cols}}``.
+
+    Accepted shapes:
+      - a list of column names (or of ``{"name": ...}`` objects): applies to
+        whichever single table the datasource binds to; returned under key ``""``
+      - ``{"columns": [...]}``: a table-metadata response (Unity Catalog
+        ``tables/get`` returns this shape); same as a bare list
+      - ``{"<table name>": [...], ...}``: per table, keyed by the ThoughtSpot
+        table name AFTER ``--table-name-map`` is applied, or by its ``db_table``
+        (which differs under a ``{"name", "db_table"}`` target)
+
+    Raises ``ValueError`` on anything else, so a malformed file fails loudly
+    instead of silently disabling the binding.
+    """
+    def _names(items) -> set[str]:
+        if not isinstance(items, list):
+            raise ValueError("expected a list of column names")
+        out: set[str] = set()
+        for it in items:
+            if isinstance(it, str):
+                out.add(it)
+            elif isinstance(it, dict) and isinstance(it.get("name"), str):
+                out.add(it["name"])
+            else:
+                raise ValueError(f"column entry must be a name or {{'name': ...}}: {it!r}")
+        return out
+
+    if isinstance(data, list):
+        return {"": _names(data)}
+    if isinstance(data, dict):
+        if "columns" in data and isinstance(data["columns"], list):
+            return {"": _names(data["columns"])}
+        return {str(k): _names(v) for k, v in data.items()}
+    raise ValueError("expected a JSON list or object")
+
+
+def warehouse_columns_for(wh_map: dict, *table_names: str) -> set[str]:
+    """The warehouse column set for one table: the entry under the first of its
+    names that has one (ThoughtSpot name, then ``db_table``), else the unkeyed one."""
+    if not wh_map:
+        return set()
+    for name in table_names:
+        if name and wh_map.get(name):
+            return wh_map[name]
+    return wh_map.get("") or set()
+
+
+def load_warehouse_columns(path: str) -> dict:
+    """Read and parse a ``--warehouse-columns`` file; ``ValueError`` names the file."""
+    import json
+    from pathlib import Path
+    p = Path(path)
+    if not p.exists():
+        raise ValueError(f"Warehouse columns file not found: {path}")
+    try:
+        return parse_warehouse_columns(json.loads(p.read_text()))
+    except ValueError as exc:  # includes json.JSONDecodeError
+        raise ValueError(f"--warehouse-columns {path}: {exc}") from exc
+
+
+def resolve_bound_suffixed(
+    ds: dict, warehouse_columns: dict, existing_tml: dict | None,
+) -> tuple[set[str], str | None]:
+    """The ``(Custom SQL Query N)`` columns to keep distinct, plus a progress line.
+
+    Merge mode reads them off the live model (``live_suffixed_columns``).
+    GENERATE mode binds them from ``--warehouse-columns`` on a single-table
+    datasource (``reconcile.bound_suffixed_columns``); anything else keeps none.
+    """
+    if existing_tml is not None:
+        return live_suffixed_columns(existing_tml), None
+    if not warehouse_columns or len(ds.get("tables", [])) != 1:
+        return set(), None
+    from ts_cli.tableau.reconcile import bound_suffixed_columns
+    from ts_cli.tableau.tables import _parsed_db_table
+    t = ds["tables"][0]
+    tbl = t["name"]
+    # A display-name target ({"name", "db_table"}) leaves the db_table as the only
+    # name the warehouse knows; a parsed dotted db_table also matches by its last part.
+    names = (tbl, t.get("db_table"), _parsed_db_table(t))
+    bound = bound_suffixed_columns(ds["columns"], warehouse_columns_for(warehouse_columns, *names))
+    return bound, (f"  Warehouse columns: {len(bound)} suffixed column(s) kept "
+                   f"as distinct columns of {tbl}")
+
+
+def strip_csq_suffixes(formulas: list[dict], keep: set[str] | None = None) -> int:
     """Strip `` (Custom SQL QueryN)`` suffixes from bracketed refs, in place.
 
-    Returns the number of formulas whose expression changed.
+    A ref whose full suffixed column name (upper-cased) is in ``keep`` is a real
+    column of the target model and is left alone. Returns the number of formulas
+    whose expression changed.
     """
+    keep_upper = {k.upper() for k in (keep or ())}
+
+    def _sub(m: re.Match) -> str:
+        whole = m.group(0)[1:-1]
+        col = whole.rsplit("::", 1)[-1]
+        if col.upper() in keep_upper:
+            return m.group(0)
+        return f"[{m.group(1)}]"
+
     changed = 0
     for f in formulas:
-        new_expr = _CSQ_IN_REF.sub(r"[\1]", f["expr"])
+        new_expr = _CSQ_IN_REF.sub(_sub, f["expr"])
         if new_expr != f["expr"]:
             f["expr"] = new_expr
             changed += 1
     return changed
+
+
+def live_suffixed_columns(existing_tml: dict) -> set[str]:
+    """Upper-cased ``(Custom SQL Query N)`` column names the live model really has.
+
+    Merge mode's counterpart of ``reconcile.bound_suffixed_columns``: a model
+    built with ``--warehouse-columns`` carries those columns, so pre-import
+    validation must not report refs to them as unresolved aliases.
+    """
+    cols = collect_existing_model_context(existing_tml)["existing_cols"]
+    return {c.upper() for c in cols if _CSQ_IN_REF.search(f"[{c}]")}
 
 
 def collect_existing_model_context(existing_tml: dict) -> dict:
@@ -204,17 +473,34 @@ def collect_existing_model_context(existing_tml: dict) -> dict:
     }
 
 
+def merge_csq_keep(ctx: dict, column_name_map: dict[str, str] | None = None) -> set[str]:
+    """Upper-cased ``(Custom SQL Query N)`` names merge mode neither strips nor remaps.
+
+    The live model's own columns are real. A ``--column-name-map`` value names a
+    target column, so a suffix it introduces is never stripped onto its base and
+    then mapped again: the ref stays unresolved and the merge drops the formula
+    (loud), instead of binding it to a sibling column with no warning.
+    """
+    keep = {c.upper() for c in ctx.get("existing_cols", ())}
+    return keep | {v.upper() for v in (column_name_map or {}).values()}
+
+
 def prepare_formulas_for_merge(
     cleaned_formulas: list[dict],
     ctx: dict,
+    csq_keep: set[str] | None = None,
 ) -> tuple[list[dict], int]:
     """CSQ-strip, bare-ref fix, ``formula_`` prefix, and double-agg fix.
 
     Mutates ``cleaned_formulas`` expressions in place (matching the original
     inline behavior), then builds the ``{expr, id, name}`` dicts the merge
-    consumes. Returns ``(formula_dicts, bare_fixed_count)``.
+    consumes. Returns ``(formula_dicts, bare_fixed_count)``. ``csq_keep``
+    defaults to the live model's columns (see ``merge_csq_keep``).
     """
-    strip_csq_suffixes(cleaned_formulas)
+    # A suffixed column the live model really has (kept by --warehouse-columns
+    # at GENERATE time) must keep its suffix, or the ref silently rebinds to
+    # the unsuffixed sibling column.
+    strip_csq_suffixes(cleaned_formulas, ctx.get("existing_cols") if csq_keep is None else csq_keep)
 
     new_formula_names = {f["name"] for f in cleaned_formulas}
     all_formula_names = ctx["formula_names"] | new_formula_names
@@ -412,16 +698,21 @@ def build_generated_tables_map(
 
 
 def join_warning_entries(ds: dict) -> list[dict]:
-    """`validation_warnings` entries for the joins `_extract_joins` skipped.
+    """`validation_warnings` entries for the datasource's joins.
 
+    `kind: "join"`: joins and relationships the parser skipped (`join_warnings`).
+    `kind: "join_review"`: joins it made on the bare columns of a key cast with
+    `INT()`/`STR()` (`join_reviews`), which can match different rows than the source
+    and need approval before import (invariant R1). A key in any other wrapper
+    makes no join and is a `kind: "join"` entry.
     Carries `kind` because the rest of that list is per-FORMULA —
     `validate_pre_import` returns `{name: <formula name>, warnings}` — while
-    this is per-datasource: same shape, different meaning. The migration report
-    selects on the marker rather than matching warning text, which changes.
+    these are per-datasource: same shape, different meaning. The skill and the
+    report select on the marker rather than matching warning text, which changes.
     """
-    if not ds.get("join_warnings"):
-        return []
-    return [{"kind": "join", "name": ds["name"], "warnings": ds["join_warnings"]}]
+    return [{"kind": kind, "name": ds["name"], "warnings": ds[key]}
+            for kind, key in (("join", "join_warnings"), ("join_review", "join_reviews"))
+            if ds.get(key)]
 
 
 def build_blend_plan(blend_graph: dict, datasources: list[dict]) -> dict:
