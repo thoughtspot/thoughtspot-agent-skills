@@ -1105,7 +1105,7 @@ formulas are added independently in Phase 2 via `build-model --existing-guid` **
 
 `--table-name-map` (only when names differ): `{"twb_table": "ts_table"}`; key it by
 datasource when two published datasources parse to `sqlproxy`; target `{"name",
-"db_table"}` for a display name (v0.230.0+; shapes: ts-cli README).
+"db_table"}` for a display name (v0.230.0+; ts-cli README).
 Real `(Custom SQL Query N)` columns on a flattened table: `--warehouse-columns` (Step 5b).
 
 **Published/sqlproxy datasources bound to an existing table/view — reconcile columns.**
@@ -1450,7 +1450,7 @@ ts tableau verify \
   --dir /tmp/ts_tableau_mig/output/{workbook_name}
 ```
 
-Add Step 5b's `--table-name-map`, if any (v0.230.0+).
+Add Step 5b's `--table-name-map`, if any.
 
 This aggregates every full Model TML's per-model report (`models[]` + `summary`) into one
 JSON on stdout, non-zero exit if ANY model has an ERROR, plus a human summary on stderr. How
@@ -2514,6 +2514,6 @@ ThoughtSpot lowercases both sides of every string comparison (`=`, `!=`, `in { }
 
 | Version | Date | Summary |
 |---|---|---|
-| 1.49.0 | 2026-12-03 | `--table-name-map` keyed by datasource, with a display name; `verify` takes it too; wrapped relationship keys no longer invent joins (ts-cli v0.230.0). |
+| 1.49.0 | 2026-12-03 | Per-datasource `--table-name-map` with display names; a dotted or rewritten `db_table` is refused; `verify` takes the map; only `INT()`/`STR()` relationship keys join, for review. A non-ASCII table's `obj_id` changes on re-run (ts-cli v0.230.0). |
 
-**Older entries (v1.0.0–v1.48.0):** see [references/changelog-archive.md](references/changelog-archive.md) for the full history; the procedure above already reflects their rules.
+**Older entries:** [references/changelog-archive.md](references/changelog-archive.md); the procedure above already reflects them.
