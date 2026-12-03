@@ -334,3 +334,167 @@ def test_cli_exits_2_when_conflict_markers_rule_hits_git_unavailable(tmp_path, m
     monkeypatch.setattr(sys, "argv", ["check_backlog_integrity.py", "--root", str(tmp_path)])
 
     assert cbi.main() == 2
+
+
+# ---------------------------------------------------------------------------
+# Warning W1 (BL-471 first slice): overdue and non-date targets on OPEN items.
+#
+# Same Rule 2 trap as above: every placeholder id below is built by _bl(), never
+# written as a contiguous literal, so this file cites nothing undefined.
+# ---------------------------------------------------------------------------
+
+import datetime
+
+TODAY = datetime.date(2026, 12, 4)
+
+
+def _bl(n: int) -> str:
+    return "BL" + "-" + f"{900 + n}"
+
+
+def _w1_backlog() -> str:
+    a, b, c, d, e, f, g, h, i, j = (_bl(n) for n in range(1, 11))
+    return f"""# Backlog
+
+## Priority index
+
+### Tier 2 — Schedule soon
+
+| Item | Summary | Target |
+|---|---|---|
+| {a} | overdue by its section | 2026-12-31 |
+| {b} | future target | 2027-01-31 |
+| ~~{c}~~ | ~~struck through only: section says OPEN, target cell is a date~~ | 2026-11-15 |
+| {d} | event-style target | next Tableau pass |
+| {g} | index-only row, past date | 2026-11-30 (re-dated, audit 6.6) |
+| {h} | title carries an upper-case keyword | 2026-11-01 |
+
+### Tier 4 — Deferred
+
+| Item | Summary | Trigger |
+|---|---|---|
+| {i} | deferred, event trigger | demand-driven |
+
+---
+
+## {a} — section re-dated earlier than the index `Tier 2`
+
+**Status:** OPEN.
+
+**Target:** 2026-11-30.
+
+## {b} — future `Tier 2`
+
+**Filed:** 2026-11-01. **Target:** 2027-01-31.
+
+## {c} — struck in the index `Tier 2`
+
+**Status:** OPEN.
+
+**Target:** 2026-10-01.
+
+## {d} — event-style `Tier 2`
+
+**Target:** next Tableau pass, after the 2026-10-29 audit fixes.
+
+## {e} — closed in its section only `Tier 3` -- **RESOLVED 2026-11-02**
+
+**Target:** 2026-10-15.
+
+## {f} — closed by its Status line `Tier 3`
+
+**Status:** DONE (2026-11-03, PR #1).
+
+**Target:** 2026-10-15.
+
+## {h} — a row compared to a whole-table FIXED LOD `Tier 2`
+
+**Status:** OPEN.
+
+## {j} — partly done is still open `Tier 3` — PARTLY DONE
+
+**Status:** PARTIAL — (a) DONE.
+
+**Target:** ~~2026-08-31~~ moved to the next validator pass.
+"""
+
+
+def test_w1_overdue_iso_target_reported_with_days():
+    overdue, _ = cbi.target_report(_w1_backlog(), TODAY)
+    by_id = {bl_id: (due, days) for bl_id, due, days in overdue}
+
+    # Section target (2026-11-30) beats the index's 2026-12-31.
+    assert by_id[_bl(1)] == ("2026-11-30", 4)
+    # No section: the index row's leading date is the target.
+    assert by_id[_bl(7)] == ("2026-11-30", 4)
+    # An upper-case keyword in a TITLE is not a status: the item stays open.
+    assert by_id[_bl(8)] == ("2026-11-01", 33)
+    # Most overdue first.
+    assert overdue[0][0] == _bl(8)
+
+
+def test_w1_future_target_not_reported():
+    overdue, missing = cbi.target_report(_w1_backlog(), TODAY)
+    assert _bl(2) not in {r[0] for r in overdue}
+    assert _bl(2) not in missing
+    # The target day itself is not yet overdue.
+    overdue_on_day, _ = cbi.target_report(_w1_backlog(), datetime.date(2027, 1, 31))
+    assert _bl(2) not in {r[0] for r in overdue_on_day}
+
+
+def test_w1_struck_index_row_is_not_open():
+    overdue, missing = cbi.target_report(_w1_backlog(), TODAY)
+    assert _bl(3) not in {r[0] for r in overdue}
+    assert _bl(3) not in missing
+
+
+def test_w1_section_marked_done_or_resolved_is_not_open():
+    overdue, missing = cbi.target_report(_w1_backlog(), TODAY)
+    ids = {r[0] for r in overdue} | set(missing)
+    assert _bl(5) not in ids  # heading: -- **RESOLVED 2026-11-02**
+    assert _bl(6) not in ids  # **Status:** DONE (...)
+
+
+def test_w1_event_style_and_struck_dates_reported_as_missing():
+    _, missing = cbi.target_report(_w1_backlog(), TODAY)
+    # A date later in the value is not a deadline.
+    assert _bl(4) in missing
+    # PARTIAL stays open; a struck-through date is not a live target.
+    assert _bl(10) in missing
+
+
+def test_w1_tier4_deferred_trigger_not_reported_as_missing():
+    _, missing = cbi.target_report(_w1_backlog(), TODAY)
+    assert _bl(9) not in missing
+
+
+def test_w1_cli_warns_but_exits_0(tmp_path):
+    _init_repo(tmp_path)
+    _write(tmp_path, "docs/backlog.md", _w1_backlog())
+    _commit_all(tmp_path)
+
+    result = subprocess.run(
+        [sys.executable, str(VALIDATE / "check_backlog_integrity.py"),
+         "--root", str(tmp_path), "--today", "2026-12-04"],
+        capture_output=True, text=True,
+    )
+
+    assert result.returncode == 0, result.stdout + result.stderr
+    assert "3 OPEN backlog item(s) past their target as of 2026-12-04" in result.stdout
+    assert f"{_bl(1)}  target 2026-11-30  (4 days overdue)" in result.stdout
+    assert "2 OPEN backlog item(s) with no ISO-date target" in result.stdout
+    assert "Backlog integrity clean" in result.stdout
+
+
+def test_w1_cli_rejects_a_malformed_today(tmp_path):
+    _init_repo(tmp_path)
+    _write(tmp_path, "docs/backlog.md", CLEAN_BACKLOG)
+    _commit_all(tmp_path)
+
+    result = subprocess.run(
+        [sys.executable, str(VALIDATE / "check_backlog_integrity.py"),
+         "--root", str(tmp_path), "--today", "04/12/2026"],
+        capture_output=True, text=True,
+    )
+
+    assert result.returncode == 2
