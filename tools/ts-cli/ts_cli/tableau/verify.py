@@ -539,17 +539,24 @@ def _datasource_as_built(parsed, model_name: str, name_maps: Optional[dict]) -> 
     idempotent:
 
     - colliding SQL View names are disambiguated (the parse JSON on disk is not);
+    - a calc that shares a parameter's name is renamed (BL-668);
     - ``--table-name-map`` renames tables (``name_maps`` as
-      ``resolve_table_name_maps`` returns it);
-    - a calc that shares a parameter's name is renamed (BL-668).
+      ``resolve_table_name_maps`` returns it).
+
+    The calc rename runs on the parse's own datasource, before the map's copy:
+    run on the copy, it changed the shared calc dicts but not the parse's
+    ``orphan_calcs``, so the next model checked against the same datasource read
+    a renamed orphan as a dropped formula. build-model maps first; the two commute
+    (the map touches tables, joins and ``columns[].table``; the rename touches
+    calc captions, ``calc_map`` and ``orphan_calcs``).
     """
     if isinstance(parsed, dict) and parsed.get("datasources"):
         disambiguate_sql_view_names(parsed["datasources"])
     ds = _pick_datasource(parsed or {}, model_name)
+    rename_param_clashing_calcs(ds, (parsed or {}).get("parameters") or [])
     if name_maps:
         from ts_cli.tableau.build_model import apply_table_name_map, table_name_map_for
         ds, _ = apply_table_name_map(ds, {}, table_name_map_for(name_maps, ds.get("name", "")))
-    rename_param_clashing_calcs(ds, (parsed or {}).get("parameters") or [])
     return ds
 
 

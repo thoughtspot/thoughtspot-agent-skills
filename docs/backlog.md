@@ -20379,9 +20379,13 @@ From the maintainer fixes on #780 (2026-12-03), found and not fixed there:
     was accepted before #780 and emitted a Model `fqn` whose schema the Table TML dropped.
     It is refused now; a user re-running an old map file sees the error. Note it in the
     SKILL.md Step 5b sentence when the skill has context-cost room.
-19. **`verify` replays the renames on the parse in place.** `rename_param_clashing_calcs`
-    mutates the parse's calc dicts through `apply_table_name_map`'s shallow copy. Harmless
-    while every pass is idempotent; copy the calcs if a non-idempotent pass is ever added.
+19. ~~**`verify` replays the renames on the parse in place.**~~ **Fixed in #780
+    (maintainer commit).** It was not harmless: the rename ran on `apply_table_name_map`'s
+    shallow copy, changing the parse's calc captions but not its `orphan_calcs`, so in one
+    `verify --dir` run a second model on the same datasource read a renamed orphan
+    (`QTY Selection`) as a dropped formula, a false ERROR. The rename now runs on the
+    parse's datasource before the map (the two commute). It still mutates the loaded parse;
+    copy it if a non-idempotent pass is ever added.
 
 **Done when.** Each item is fixed with a test, or declined here with the reason.
 

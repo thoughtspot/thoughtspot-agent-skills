@@ -144,3 +144,26 @@ def test_merge_flow_receives_the_followed_reference(tmp_path, monkeypatch):
     assert res.exit_code == 0, res.stdout + res.stderr
     assert "QTY Selection" in seen["formulas"]["QTY Doubled"]
     assert seen["formulas"]["Param Plus"].rstrip().endswith("[QTY]")
+
+
+def test_verify_dir_two_models_on_one_datasource_map_and_orphan_rename():
+    # Two models resolving to one datasource, with a --table-name-map and a renamed
+    # orphan calc. With the map applied first, the rename ran on the map's shallow
+    # copy: the parse's caption changed, its orphan list did not, and the second
+    # model read `QTY Selection` as a translatable formula missing from the Model.
+    from ts_cli.tableau.build_model import resolve_table_name_maps
+    from ts_cli.tableau.verify import verify_conversion_dir
+    parsed = {"parameters": [{"name": "[Parameter 1]", "caption": "QTY"}],
+              "datasources": [{
+                  "name": "Orders", "joins": [],
+                  "tables": [{"name": "sqlproxy", "db_table": "sqlproxy"}],
+                  "columns": [{"name": "AMOUNT", "caption": "Amount", "table": "sqlproxy"}],
+                  "calculated_fields": [{"name": "Calculation_1", "caption": "QTY", "formula":
+                                         "SUM([Returns::Amount]) * [Parameters].[Parameter 1]"}],
+                  "calc_map": {"Calculation_1": "QTY"}, "orphan_calcs": ["QTY"]}]}
+    model = {"model": {"name": "Orders", "model_tables": [{"name": "ORDERS_T"}],
+                       "columns": [{"name": "Amount", "column_id": "ORDERS_T::AMOUNT"}],
+                       "formulas": []}}
+    maps = resolve_table_name_maps({"sqlproxy": "ORDERS_T"}, ["Orders"])
+    report = verify_conversion_dir(parsed, [("a", model), ("b", model)], name_maps=maps)
+    assert report["ok"] is True, json.dumps(report["models"])
