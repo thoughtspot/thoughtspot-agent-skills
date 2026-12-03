@@ -311,7 +311,7 @@ are roughly ordered by value÷effort.
 | BL-468 | ~~`repo-publisher` still runs the dormant stage sync~~ (DONE 2026-11-08: step removed, CoCo runtime retired); re-check its model pin | 2026-11-30 |
 | BL-469 | `ts dbt create/update` token resolver lacks the derived env-var and Keychain-name fallbacks | 2026-11-30 |
 | BL-470 | Keyring fallbacks swallow backend errors as "no credential" | 2026-11-30 |
-| BL-471 | `check_backlog_integrity`: ISO-date targets, index/section status agreement, deleted-id gate; audit-row routing gate | 2026-11-30 |
+| BL-471 | `check_backlog_integrity`: overdue/no-date target warning DONE (2026-12-04); remaining: index/section status agreement, deleted-id gate, audit-row routing gate | 2026-12-31 |
 | BL-472 | Seven `ts snowflake` subcommands have no CliRunner tests | 2026-11-30 |
 | BL-473 | Angle 17 delta starts at the last commit touching the previous report, not the one adding it | 2026-11-30 |
 | BL-474 | Model-vs-Worksheet predicate written four ways; two skills contradict | 2026-11-30 |
@@ -16093,7 +16093,9 @@ recommended formula; both are noise questions for roadmap PR 2.3.
 
 **Do.** In `check_backlog_integrity.py`: require an ISO-date target on OPEN items and warn when one has passed; warn when an index row is open but its section says RESOLVED/DONE; with `--base`, fail when an id owning a section at the merge base is missing at HEAD from both `docs/backlog.md` and `docs/backlog-archive.md`. Add a check that every action row of a committed `docs/audit/*-full.md` is routed — a BL id, PR or accepted-gap note — **in its `docs/audit/<date>-routing.md` companion** (never by editing the report: BL-473), within a set number of days. Land after BL-473. Known-bad fixtures for each.
 
-**Target:** 2026-11-30.
+**Status:** PARTIAL. **Landed 2026-12-04 (branch `feat/backlog-overdue-targets`):** warning W1 in `check_backlog_integrity.py` lists OPEN items whose ISO-date target has passed (id, target, days overdue) and OPEN items with no ISO-date target (Tier 4 Deferred excepted). It is advisory, not the "require" above: it never changes the exit code, because many items carry event-style targets by design and a failing gate would block every PR. `--today` fixes the reference date; the module docstring records how OPEN and the target are resolved when the index and the section disagree. **Remaining, not started:** the index/section status-agreement warning, the `--base` deleted-id gate, and the audit-row routing gate (still after BL-473).
+
+**Target:** 2026-12-31 (re-dated from 2026-11-30: overdue-target warning landed 2026-12-04; remaining parts not started).
 
 ## BL-472 — seven `ts snowflake` subcommands have no CliRunner tests `Tier 2`
 
