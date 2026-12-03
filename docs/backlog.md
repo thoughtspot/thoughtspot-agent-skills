@@ -20387,6 +20387,22 @@ From the maintainer fixes on #780 (2026-12-03), found and not fixed there:
     parse's datasource before the map (the two commute). It still mutates the loaded parse;
     copy it if a non-idempotent pass is ever added.
 
+From the independent review of the maintainer fixes (head 372b5c7a, no Blocker):
+
+20. **`--warehouse-columns` last-segment fallback applies without a map.** The lookup by
+    `db_table` (raw, then last segment) runs for every single-table datasource, so a file
+    key that is *another* table's ThoughtSpot name, equal to this table's physical name,
+    is read as this table's column list. Look up by `db_table` only when a map target
+    set it, or warn when the entry came from the fallback.
+21. **The `join_review` text names the pre-map table.** The message is built at parse
+    time from the TWB operands (`[ID (Q1)]`), so after `--table-name-map` Step 7 shows a
+    table name the Model does not have. Carry the mapped name, or say which Model table.
+22. **Two casts in one message.** `INT([a]) = STR([b])` reads "joined on the bare
+    columns without INT, STR()". Name each side's wrapper.
+23. **`verify`'s conflict check is untested.** `ts tableau verify --table-name-map` runs
+    `_load_table_name_map`, which also refuses a map that puts two physical tables under
+    one name; no test drives that refusal through `verify`.
+
 **Done when.** Each item is fixed with a test, or declined here with the reason.
 
 ## BL-666 — Tableau `--warehouse-columns`: review leftovers from the CSQ suffixed-column PR `Tier 3`
