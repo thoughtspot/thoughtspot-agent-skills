@@ -88,8 +88,8 @@ Resolution:
 | `strlen(s)` | `LENGTH(s)` | |
 | `strpos(s, sub)` | `LOCATE(sub, s)` | Argument order reversed. **Case semantics differ (BL-333):** ThoughtSpot's native form is case-insensitive — it lowercases both sides at compile time (live-verified 2026-10-06, se-thoughtspot; [formula reference](../../schemas/thoughtspot-formula-patterns.md#string-comparison-is-case-insensitive)) — while Databricks' default `UTF8_BINARY` collation is case-sensitive. Exact only on data of consistent case; the translator is unchanged. |
 | `substr(s, start, len)` | `SUBSTRING(s, start + 1, len)` | **Not a rename (BL-340):** TS `substr` is zero-based (compiles to `SUBSTRING(s, (start + 1), len)`), Databricks `pos` is 1-based ([substring](https://docs.databricks.com/aws/en/sql/language-manual/functions/substring)). The code emitter (`mv_emit_sql.py`) has no `substr` entry and refuses it rather than mis-emitting. Reverse direction: see the Databricks → ThoughtSpot table |
-| `sql_string_op("LOWER({0})", s)` | `LOWER(s)` | Auto-translated pass-through (ts-cli v0.50.0) |
-| `sql_string_op("UPPER({0})", s)` | `UPPER(s)` | Auto-translated pass-through (ts-cli v0.50.0) |
+| `sql_string_op("LOWER({0})", s)` | `LOWER(s)` | Pass-through. Databricks → ThoughtSpot written since ts-cli v0.50.0; ThoughtSpot → Databricks binds `{0}` since ts-cli 0.230.1 (before that `build-mv` refused the template form — audit 2026-12-03, 9.1). See [SQL Pass-Through Functions](#sql-pass-through-functions) |
+| `sql_string_op("UPPER({0})", s)` | `UPPER(s)` | As `LOWER` above |
 | `sql_string_op("TRIM({0})", s)` | `TRIM(s)` | **No native `trim` in ThoughtSpot** — pass-through (live-verified 2026-07-29, se-thoughtspot — BL-170) |
 | `sql_string_op("LTRIM({0})", s)` | `LTRIM(s)` | **No native `ltrim`** — pass-through (live-verified 2026-07-29, se-thoughtspot — BL-170) |
 | `sql_string_op("RTRIM({0})", s)` | `RTRIM(s)` | **No native `rtrim`** — pass-through (live-verified 2026-07-29, se-thoughtspot — BL-170) |
@@ -261,18 +261,31 @@ branch is `null` (or `0` for SUM) → extract the condition into `FILTER (WHERE 
 
 Pass-through policy: scalar reliable, aggregate flag for review — see PT1 in ../../schemas/ts-model-conversion-invariants.md
 
+A pass-through is `op ( "<template>" , arg0 , arg1 , … )`: the template is warehouse SQL,
+and ThoughtSpot replaces each `{n}` with argument `n`. The names are the ones
+[thoughtspot-formula-patterns.md](../../schemas/thoughtspot-formula-patterns.md#sql-pass-through-functions)
+documents — there is no `sql_number_op`, `sql_str_op` or `sql_datetime_op`.
+
 | ThoughtSpot | Databricks SQL | Notes |
 |---|---|---|
-| `sql_int_op(expr)` | `expr` | Unwrap — emit the inner SQL directly |
-| `sql_bool_op(expr)` | `expr` | Unwrap — emit the inner SQL directly |
-| `sql_str_op(expr)` | `expr` | Unwrap — emit the inner SQL directly |
-| `sql_number_op(expr)` | `expr` | Unwrap — emit the inner SQL directly |
-| `sql_date_op(expr)` | `expr` | Unwrap — emit the inner SQL directly |
-| `sql_datetime_op(expr)` | `expr` | Unwrap — emit the inner SQL directly |
+| `sql_string_op("UPPER({0})", [T::s])` | `UPPER(source.s)` | Each `{n}` is replaced by argument `n` translated as any other expression: a column becomes its Metric View path, a string literal is written as Databricks reads it (`"it's"` → `'it\'s'`), and an argument that is not self-delimiting is bracketed (`[a] + [b]` → `(source.a + source.b)`) |
+| `sql_int_op`, `sql_double_op`, `sql_bool_op`, `sql_date_op`, `sql_date_time_op` | same | Same rule; the op name only sets ThoughtSpot's return type |
+| `sql_double_op("PI()")`, `sql_int_op('x + y')` | `PI()`, `x + y` | No bound arguments: the template is emitted as written |
+| `sql_*_aggregate_op(...)` | — | **Refused** by `ts databricks build-mv` (PT1: an aggregate pass-through interacts with ThoughtSpot's query-time grouping); the measure lands in `skipped[]` |
 
-The inner expression is already valid SQL. Strip the wrapper function and emit
-the contents. If the SQL uses Snowflake-specific syntax, translate it to
-Databricks SQL equivalents.
+The template is emitted as written apart from its placeholders, so it must already be
+Databricks SQL; a template written for Snowflake needs translating by hand. The emitted
+SQL is bracketed wherever it sits beside an operator.
+
+`ts databricks build-mv` refuses, rather than guesses, a template with a brace inside a
+quoted SQL literal or identifier (whether ThoughtSpot substitutes a placeholder there is
+unverified, and the from-direction never writes one), a brace that is not a `{n}`
+placeholder, a placeholder with no argument, and an argument no placeholder uses.
+Implemented in `ts_cli/sql_passthrough.py` (`bind_passthrough_template`), shared names in
+`SCALAR_PASSTHROUGH_OPS` / `AGGREGATE_PASSTHROUGH_OPS`, pinned by a test to the patterns
+table (ts-cli 0.230.1, audit 2026-12-03 finding 9.1). Before that, `build-mv` accepted
+only one string-literal argument and three names ThoughtSpot does not have, so a Model from
+`ts-convert-from-databricks-mv` carrying a pass-through could not be converted back.
 
 ### JSON path access — use `get_json_object`, NOT bracket notation
 
