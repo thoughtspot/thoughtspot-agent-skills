@@ -2514,6 +2514,6 @@ ThoughtSpot lowercases both sides of every string comparison (`=`, `!=`, `in { }
 
 | Version | Date | Summary |
 |---|---|---|
-| 1.49.0 | 2026-12-03 | Per-datasource `--table-name-map` with display names; a dotted or rewritten `db_table` is refused; `verify` takes the map; only `INT()`/`STR()` relationship keys join, for review. A non-ASCII table's `obj_id` changes on re-run (ts-cli v0.230.0). |
+| 1.49.0 | 2026-12-03 | Per-datasource `--table-name-map` with display names; a dotted or rewritten `db_table` is refused; `verify` takes the map; a wrapped key joins only via `INT()`/`STR()`, for review. A non-ASCII table's `obj_id` changes on re-run (ts-cli v0.230.0). |
 
 **Older entries:** [references/changelog-archive.md](references/changelog-archive.md); the procedure above already reflects them.

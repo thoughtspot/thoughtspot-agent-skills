@@ -2484,7 +2484,8 @@ formula scopes take the `name`; `fqn` and the Table's `db_table` take the `db_ta
 target with only `name` keeps the parsed `db_table`. A `db_table` (or a string target) is
 the bare table name: a dotted `SCHEMA.TABLE` is refused, since the Table takes its schema
 from `--schema`, and so is one the Table TML would rewrite (characters outside
-`[0-9A-Za-z_]`: `Order Details` would become `Order_Details`, a non-Latin name `col`),
+`[0-9A-Za-z_]`, or a leading or trailing `_`: `Order Details` would become
+`Order_Details`, `_airbyte_raw_orders` `airbyte_raw_orders`, a non-Latin name `col`),
 since two stated tables could then land on one. build-model writes one Table per
 name, so a map that would put two physical tables under one name (or two names that
 make the same `<slug>.table.tml`) is refused before anything is written, checked over

@@ -20402,6 +20402,17 @@ From the independent review of the maintainer fixes (head 372b5c7a, no Blocker):
 23. **`verify`'s conflict check is untested.** `ts tableau verify --table-name-map` runs
     `_load_table_name_map`, which also refuses a map that puts two physical tables under
     one name; no test drives that refusal through `verify`.
+24. **A warehouse table whose real name the Table TML rewrites cannot be mapped.** `_dbname`
+    (`tables.py:48`) collapses characters outside `[0-9A-Za-z_]` and strips a leading or
+    trailing `_`, and #780 refuses a mapped `db_table` it would change. So a legal warehouse
+    name such as `_airbyte_raw_orders`, `ORDERS_` or `Order Details` fails loudly with no way
+    to map it (on `main` it was silently written as another table). Do: keep a stated
+    `db_table` as given (quoting it where the warehouse needs it), then lift the refusal.
+25. **A column captioned like a parameter is not renamed.** `[QUANTITY]` captioned `QTY` beside
+    a parameter `QTY` gives a Model column `QTY`, a parameter `QTY` and the formula
+    `sum([Order Lines::QUANTITY]) * [QTY]`; lint and verify are clean. Same on `main`.
+    BL-668 covers formula/parameter and formula/column clashes, not column/parameter. Probe
+    what ThoughtSpot does at import, then rename or refuse.
 
 **Done when.** Each item is fixed with a test, or declined here with the reason.
 

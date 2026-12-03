@@ -124,15 +124,17 @@ def _refuse_qualified_db_table(where: str, value) -> None:
         raise ValueError(f"{where}: db_table {db!r} is schema-qualified; give the table "
                          "name alone (database and schema come from --database/--schema)")
     # The Table TML's db_table goes through tables._parsed_db_table, which
-    # rewrites anything outside [0-9A-Za-z_] (`Order Details` -> `Order_Details`,
+    # rewrites anything outside [0-9A-Za-z_] and strips a leading or trailing `_`
+    # (`Order Details` -> `Order_Details`,
     # a non-Latin name -> `col`): two stated tables could land on one physical
     # table with no error. Refuse a db_table that would not be written as given.
     from ts_cli.tableau.tables import _parsed_db_table
     written = _parsed_db_table({"db_table": db}) if db else None
     if db and written != db:
-        raise ValueError(f"{where}: db_table {db!r} would be written as {written!r}; give "
-                         "the warehouse table name as the Table TML can carry it "
-                         "([0-9A-Za-z_]), or a {\"name\", \"db_table\"} target")
+        raise ValueError(f"{where}: db_table {db!r} would be written as {written!r} (the "
+                         "Table TML keeps only [0-9A-Za-z_], without a leading or trailing "
+                         "'_'); if the warehouse table has that name, give it; a table whose "
+                         "real name does not fit cannot be mapped yet (BL-667 #24)")
 
 
 def resolve_table_name_maps(raw: dict, datasource_names: list[str]) -> dict[str, dict]:
