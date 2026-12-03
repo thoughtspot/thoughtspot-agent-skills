@@ -591,7 +591,7 @@ are roughly ordered by value÷effort.
 | BL-662 | MV/SV cast and naming leftovers from PR #771: `to_date` over other date-valued inputs, the Snowflake siblings, a date literal compared with text, `.title()` on digits | 2027-01-31 |
 | BL-663 | R1 and YAML-entry leftovers from PR #772: hand-written formulas for refused constructs, citation drift, Tableau ✅ on an approved change, `read_text()` without an encoding | 2027-01-31 |
 | BL-664 | Follow-ups from PR #773 (`ts databricks verify`): no numeric check in from-snowflake-sv, a falsy AgentQL value read as NULL, partly quoted MV names, three AgentQL quoting helpers | 2027-01-31 |
-| BL-666 | Tableau `--warehouse-columns` review leftovers: multi-table merge binds a suffixed ref to the wrong table, silent no-ops, warehouse spelling, one suffix rule in three regexes, ratchet offset, `verify` after `--table-name-map` | 2027-01-31 |
+| BL-666 | Tableau `--warehouse-columns` review leftovers: multi-table merge binds a suffixed ref to the wrong table, silent no-ops, warehouse spelling, one suffix rule in three regexes, ratchet offset (`verify` after `--table-name-map` fixed in #780) | 2027-01-31 |
 
 ---
 
@@ -20365,6 +20365,20 @@ From the third review (head 72f22b56), shipped without a further round by the us
     the physical table" does not hold for names with spaces or non-Latin characters. The
     README's "refused before anything is written" reads as absolute.
 
+From the maintainer fixes on #780 (2026-12-03), found and not fixed there:
+
+17. **`--warehouse-columns` keyed by the TWB table name.** The entry is found by the
+    ThoughtSpot name after the map or by its `db_table`; a file keyed by the TWB relation
+    name (`sqlproxy`, or a pre-map name) still matches nothing. Loud (`0 suffixed column(s)
+    kept`), not silent; either accept that key or say so in the `--help` text.
+18. **Flat-map dotted targets are now refused.** A string target such as `"SALES.ORDERS"`
+    was accepted before #780 and emitted a Model `fqn` whose schema the Table TML dropped.
+    It is refused now; a user re-running an old map file sees the error. Note it in the
+    SKILL.md Step 5b sentence when the skill has context-cost room.
+19. **`verify` replays the renames on the parse in place.** `rename_param_clashing_calcs`
+    mutates the parse's calc dicts through `apply_table_name_map`'s shallow copy. Harmless
+    while every pass is idempotent; copy the calcs if a non-idempotent pass is ever added.
+
 **Done when.** Each item is fixed with a test, or declined here with the reason.
 
 ## BL-666 — Tableau `--warehouse-columns`: review leftovers from the CSQ suffixed-column PR `Tier 3`
@@ -20412,10 +20426,10 @@ re-review (head `f4ef5f74`), items 16-19 from the review of the maintainer fix (
 7. **Loader robustness.** `read_text()` with no encoding (cp1252 on Windows below Python 3.15); a
    directory or unreadable path escapes `except ValueError` as a traceback. The sibling loaders share
    the pattern.
-8. **`ts tableau verify` after `--table-name-map`.** Reports "Physical table(s) dropped from the model:
-   sqlproxy" whenever the map renames `sqlproxy` (`tableau/verify.py`), so Step 6's fidelity gate fails
-   on correct output for the Step 5b procedure. Pre-existing; teach `verify.py` the rename (BL-314
-   class) with a test that a genuine drop still fails.
+8. ~~**`ts tableau verify` after `--table-name-map`.**~~ **Fixed in #780.** `ts tableau verify
+   --table-name-map` replays the map (`verify._datasource_as_built`, beside the BL-668 rename), so a
+   mapped `sqlproxy` reads as renamed; `test_verify_with_a_map_still_fires_on_a_genuine_drop` keeps
+   the gate firing when the Model lacks the mapped name. Step 6 must be given the same map.
 9. **I3 advisory.** A generated formula MEASURE carries no `index_type: DONT_INDEX` (auditor WARN;
    not new in this PR).
 
