@@ -10,6 +10,11 @@ from typing import Callable
 
 from ts_cli.databricks.mv_emit_expr import UntranslatableError
 from ts_cli.formula_common import ts_increment_to_sql_digits
+from ts_cli.sql_passthrough import (
+    AGGREGATE_PASSTHROUGH_OPS,
+    SCALAR_PASSTHROUGH_OPS,
+    bind_passthrough_template,
+)
 
 # TS aggregate fn -> Databricks aggregate fn
 AGG_MAP = {
@@ -24,9 +29,9 @@ SCALAR_FN_MAP = {
     "upper": "UPPER", "lower": "LOWER", "abs": "ABS",
     "length": "LENGTH", "trim": "TRIM", "strlen": "LENGTH",
 }
-# TS sql_*_op pass-through wrappers -> unwrap, emit inner as raw SQL string literal arg
-PASSTHROUGH_FN = {"sql_int_op", "sql_bool_op", "sql_str_op", "sql_string_op",
-                  "sql_number_op", "sql_date_op", "sql_datetime_op"}
+# TS row-level sql_*_op pass-throughs -> the template's SQL with each {n} bound to
+# argument n's SQL. The names are thoughtspot-formula-patterns.md's (a test parses it).
+PASSTHROUGH_FN = SCALAR_PASSTHROUGH_OPS
 # TS conditional-aggregate fns -> (dbx agg, is_distinct)
 COND_AGG = {
     "sum_if": ("SUM", False), "count_if": ("COUNT", False),
@@ -65,7 +70,7 @@ def emit_sql(node: dict, resolver: Callable[[dict], str]) -> str:
 
 
 # calls whose emitted SQL is NOT itself a self-delimiting call: a pass-through
-# unwraps to arbitrary raw SQL (`sql_number_op ( 'x + y' )` -> `x + y`), and these
+# unwraps to arbitrary raw SQL (`sql_double_op ( 'x + y' )` -> `x + y`), and these
 # render as predicates (`x IS NULL`, `x IN (...)`, `x BETWEEN a AND b`)
 _UNDELIMITED_CALLS = PASSTHROUGH_FN | {"isnull", "in", "between"}
 _OPAQUE_PREC = 0  # always bracketed as an operand
@@ -184,7 +189,7 @@ def _emit_call(node: dict, resolver) -> str:
     if fn in COND_AGG:
         return _emit_cond_agg(fn, args, resolver)
     if fn in PASSTHROUGH_FN:
-        return _emit_passthrough(fn, args)
+        return _emit_passthrough(fn, args, resolver)
     if fn in SCALAR_FN_MAP:
         inner = ", ".join(emit_sql(a, resolver) for a in args)
         return f"{SCALAR_FN_MAP[fn]}({inner})"
@@ -206,14 +211,25 @@ def _emit_cond_agg(fn: str, args: list, resolver) -> str:
     return f"{agg}({body}) FILTER (WHERE {emit_sql(cond, resolver)})"
 
 
-def _emit_passthrough(fn: str, args: list) -> str:
-    if len(args) != 1:
+def _emit_passthrough(fn: str, args: list, resolver) -> str:
+    """``fn ( "<template>" , a0 , a1 , … )`` -> the template with ``{n}`` bound to
+    ``an``'s SQL (bracketed when not self-delimiting). With no bound arguments the
+    template is emitted as written. Binding rules: ``sql_passthrough.bind_passthrough_template``."""
+    raw = args[0] if args else {}
+    if raw.get("node") != "lit" or raw.get("kind") != "string":
         raise UntranslatableError(
-            f"{fn} pass-through expects exactly one argument, got {len(args)}")
-    raw = args[0]
-    if raw.get("node") != "lit" or raw["kind"] != "string":
-        raise UntranslatableError(f"{fn} pass-through expects a string literal")
-    return _ast_string_text(raw["value"])  # unwrap the SQL string
+            f"{fn} pass-through expects a string-literal SQL template as its first argument")
+    template = _ast_string_text(raw["value"])
+    bound = [_wrap(a, resolver) for a in args[1:]]
+    return bind_passthrough_template(fn, template, bound)
+
+
+def _refuse_aggregate_passthrough(fn: str):
+    def handler(args: list, resolver) -> str:
+        raise UntranslatableError(
+            f"{fn}: aggregate pass-through is not translated by build-mv (PT1 flags "
+            "these for review) — write the measure's Databricks SQL by hand")
+    return handler
 
 
 def _emit_safe_divide(args: list, resolver) -> str:
@@ -310,6 +326,7 @@ _SIMPLE_FN: dict = {
     "in": _emit_in,
     "between": _emit_between,
     "round": _emit_round,
+    **{fn: _refuse_aggregate_passthrough(fn) for fn in AGGREGATE_PASSTHROUGH_OPS},
 }
 
 
