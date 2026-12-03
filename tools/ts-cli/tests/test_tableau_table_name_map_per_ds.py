@@ -584,3 +584,18 @@ def test_build_model_makes_no_join_from_a_date_cast_key(tmp_path):
     assert built["joins"] == []
     kinds = {w.get("kind") for w in built["result"].get("validation_warnings", [])}
     assert "join" in kinds and "join_review" not in kinds
+
+
+def test_verify_dir_passes_the_table_name_map_to_every_model(tmp_path):
+    parsed = tmp_path / "parsed.json"
+    parsed.write_text(json.dumps(_parsed_one()))
+    out = tmp_path / "out"
+    out.mkdir()
+    (out / "m.model.tml").write_text(yaml.safe_dump(_model("Orders A")))
+    tmap = tmp_path / "map.json"
+    tmap.write_text(json.dumps({DS_A: {"sqlproxy": {"name": "Orders A", "db_table": "ORDERS_A"}}}))
+    args = ["tableau", "verify", "--parse", str(parsed), "--dir", str(out)]
+    assert CliRunner().invoke(app, args).exit_code == 1   # without the map: dropped
+    res = CliRunner().invoke(app, args + ["--table-name-map", str(tmap)])
+    assert res.exit_code == 0, res.stdout + res.stderr
+    assert "dropped" not in res.stdout
