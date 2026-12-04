@@ -440,3 +440,102 @@ measures:
 """
     _, skipped = _run_mv(mv)
     assert {"status_code", "open_orders", "n_status"} <= set(skipped)
+
+
+# --- BL-676: a literal counted or summed under a condition on a partitioned LOD ---------
+# The LOD is the only column such an aggregate reads, so nothing ties it to the source
+# rows: on the module's premise Databricks counts rows and ThoughtSpot counts groups.
+_LIT_MV = """
+version: 1.1
+source: cat.sch.orders
+dimensions:
+  - name: region
+    expr: source.region
+  - name: region_total
+    expr: SUM(source.amount) OVER (PARTITION BY region)
+  - name: grand_max
+    expr: MAX(source.amount) OVER ()
+  - name: rt2
+    expr: region_total * 2
+  - name: region_u
+    expr: UPPER(source.region)
+  - name: amt2
+    expr: source.amount * 2
+measures:
+  - name: c1
+    expr: COUNT(1) FILTER (WHERE region_total > 100)
+  - name: cstar
+    expr: COUNT(*) FILTER (WHERE region_total > 100)
+  - name: sum_case
+    expr: SUM(CASE WHEN region_total > 100 THEN 1 ELSE 0 END)
+  - name: count_case
+    expr: COUNT(CASE WHEN region_total > 100 THEN 1 END)
+  - name: avg_case
+    expr: AVG(CASE WHEN region_total > 100 THEN 1 ELSE 0 END)
+  - name: sum5
+    expr: SUM(5) FILTER (WHERE region_total > 100)
+  - name: sum_iff
+    expr: SUM(IF(region_total > 100, 1, 0))
+  - name: c1_derived
+    expr: COUNT(1) FILTER (WHERE rt2 > 100)
+  - name: c1_whole_table
+    expr: COUNT(1) FILTER (WHERE region_total > grand_max)
+  - name: c1_partition_key
+    expr: COUNT(1) FILTER (WHERE region_total > 100 AND region = 'A')
+  - name: c1_partition_key_dim
+    expr: COUNT(1) FILTER (WHERE region_total > 100 AND region_u = 'A')
+  - name: sum_case_partition_key
+    expr: SUM(CASE WHEN region_total > 100 THEN CASE WHEN region = 'A' THEN 1 ELSE 2 END ELSE 0 END)
+  - name: c1_scalar_only
+    expr: COUNT(1) FILTER (WHERE region_total > (SELECT MAX(amount) FROM cat.sch.orders))
+  - name: c1_row_column
+    expr: COUNT(1) FILTER (WHERE region_total > 100 AND source.amount > 0)
+  - name: c1_row_dim
+    expr: COUNT(1) FILTER (WHERE region_total > 100 AND amt2 > 0)
+  - name: sum_value
+    expr: SUM(source.amount) FILTER (WHERE region_total > 100)
+  - name: sum_case_value
+    expr: SUM(CASE WHEN region_total > 100 THEN source.amount ELSE 0 END)
+  - name: max1
+    expr: MAX(1) FILTER (WHERE region_total > 100)
+  - name: max_case
+    expr: MAX(CASE WHEN region_total > 100 THEN 1 ELSE 0 END)
+  - name: distinct_case
+    expr: COUNT(DISTINCT CASE WHEN region_total > 100 THEN 1 END)
+  - name: max_lod_value
+    expr: MAX(region_total) FILTER (WHERE source.amount > 0)
+"""
+
+_LIT_REFUSED = ("c1", "cstar", "sum_case", "count_case", "avg_case", "sum5", "sum_iff",
+                "c1_derived", "c1_whole_table", "c1_partition_key",
+                "c1_partition_key_dim", "sum_case_partition_key", "c1_scalar_only")
+
+
+def test_a_literal_aggregated_under_an_lod_condition_is_skipped():
+    done, skipped = _run_mv(_LIT_MV)
+    for name in _LIT_REFUSED:
+        assert name not in done, (name, done.get(name, {}).get("ts_expr"))
+        assert "partitioned LOD" in skipped[name], name
+        assert "BL-676" in skipped[name], name
+
+
+def test_an_lod_condition_with_a_row_level_input_still_translates():
+    done, _ = _run_mv(_LIT_MV)
+    assert done["c1_row_column"]["ts_expr"] == (
+        "count_if ( [formula_Region Total] > 100 and [ORDERS::amount] > 0 , 1 )")
+    assert done["c1_row_dim"]["ts_expr"] == (
+        "count_if ( [formula_Region Total] > 100 and [formula_Amt2] > 0 , 1 )")
+    assert done["sum_value"]["ts_expr"] == (
+        "sum_if ( [formula_Region Total] > 100 , [ORDERS::amount] )")
+    assert done["sum_case_value"]["ts_expr"].startswith(
+        "sum ( if ( [formula_Region Total] > 100 ) then [ORDERS::amount]")
+
+
+def test_grain_agnostic_aggregates_under_an_lod_condition_translate():
+    # MIN, MAX and COUNT(DISTINCT) give the same answer over rows or over groups
+    done, _ = _run_mv(_LIT_MV)
+    assert done["max1"]["ts_expr"] == "max_if ( [formula_Region Total] > 100 , 1 )"
+    assert done["max_case"]["ts_expr"].startswith("max ( if ( [formula_Region Total]")
+    assert done["distinct_case"]["ts_expr"].startswith("unique count (")
+    assert done["max_lod_value"]["ts_expr"] == (
+        "max_if ( [ORDERS::amount] > 0 , [formula_Region Total] )")
