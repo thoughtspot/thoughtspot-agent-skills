@@ -21,6 +21,8 @@ _COLUMN_PROPERTIES = (
 ITEM_PROPERTIES: dict[str, tuple[str, ...]] = {
     "column": _COLUMN_PROPERTIES,
     "formula": _COLUMN_PROPERTIES + ("expr",),
+    # A second or later column surfacing one formula: column paths, no expr.
+    "formula_column": _COLUMN_PROPERTIES,
     "join": ("on", "type", "cardinality"),
     "model": ("description", "properties.spotter_config", "properties.join_progressive"),
     "instructions": ("text",),
@@ -41,6 +43,7 @@ SUPPLIES: dict[str, dict[str, frozenset[str]]] = {
     "databricks": {
         "column": _DATABRICKS_COLUMN,
         "formula": _DATABRICKS_COLUMN | {"expr"},
+        "formula_column": frozenset(),
         "join": frozenset({"on", "type", "cardinality"}),
         "model": frozenset({"description"}),
         "instructions": frozenset(),

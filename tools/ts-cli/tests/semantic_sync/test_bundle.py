@@ -229,3 +229,124 @@ def test_set_path_creates_parents_and_prunes_emptied_ones():
     assert raw == {"name": "x"}
     set_path(raw, "properties.synonyms", MISSING)  # absent: no error, nothing created
     assert raw == {"name": "x"}
+
+
+# --- fix round 1: formulas surfaced more than once, split_formula reversal, order ---
+
+def _surfaced_by(n: int) -> dict:
+    """The default Model with 'Order Count' surfaced by n columns."""
+    doc = model_doc()
+    first = doc["model"]["columns"][3]
+    for i in range(2, n + 1):
+        extra = copy.deepcopy(first)
+        extra["name"] = f"Order Count {i}"
+        extra["description"] = f"copy {i}"
+        extra["properties"]["is_hidden"] = True
+        doc["model"]["columns"].append(extra)
+    return doc
+
+
+@pytest.mark.parametrize("n", [2, 3])
+def test_formula_surfaced_by_several_columns(n):
+    b = _export_bundle(_surfaced_by(n))
+    formula = b.items["formula:formula_Order Count"]
+    assert formula.name == "Order Count"
+    assert formula.props["description"] == "Distinct orders"   # the first column's
+    assert formula.props["properties.is_hidden"] is MISSING
+    extras = [it for it in b.items.values() if it.kind == "formula_column"]
+    assert [it.key for it in extras] == [
+        f"formula_column:formula_Order Count:Order Count {i}" for i in range(2, n + 1)]
+    for i, it in enumerate(extras, start=2):
+        assert it.name == f"Order Count {i}"
+        assert set(it.props) == set(ITEM_PROPERTIES["formula_column"])
+        assert it.props["description"] == f"copy {i}"
+        assert it.props["properties.is_hidden"] is True
+    _, column = split_formula(formula.raw)
+    assert column == b.model["model"]["columns"][3]
+
+
+def test_split_formula_unsurfaced_writes_back_every_prop():
+    doc = model_doc(columns=[])
+    doc["model"]["formulas"][0]["properties"] = {"column_type": "MEASURE"}
+    raw = _export_bundle(doc).items["formula:formula_Order Count"].raw
+    set_path(raw, "name", "Orders")
+    set_path(raw, "description", "Edited")
+    set_path(raw, "properties.column_type", "ATTRIBUTE")
+    set_path(raw, "properties.synonyms", ["orders"])
+    set_path(raw, "expr", "count ( [ORDERS::ORDER_ID] )")
+    formula, column = split_formula(raw)
+    assert column is None
+    assert formula == {"id": "formula_Order Count", "name": "Orders",
+                       "expr": "count ( [ORDERS::ORDER_ID] )", "description": "Edited",
+                       "properties": {"column_type": "ATTRIBUTE", "synonyms": ["orders"]}}
+
+
+def test_split_formula_unsurfaced_cleared_prop_is_removed():
+    doc = model_doc(columns=[])
+    doc["model"]["formulas"][0]["properties"] = {"column_type": "MEASURE"}
+    raw = _export_bundle(doc).items["formula:formula_Order Count"].raw
+    set_path(raw, "properties.column_type", MISSING)
+    formula, _ = split_formula(raw)
+    assert "properties" not in formula
+
+
+def test_split_formula_keeps_formula_column_type_in_step():
+    doc = model_doc()
+    doc["model"]["formulas"][0]["properties"] = {"column_type": "MEASURE"}
+    raw = _export_bundle(doc).items["formula:formula_Order Count"].raw
+    set_path(raw, "properties.column_type", "ATTRIBUTE")
+    formula, column = split_formula(raw)
+    assert formula["properties"] == {"column_type": "ATTRIBUTE"}
+    assert column["properties"]["column_type"] == "ATTRIBUTE"
+
+
+def test_split_formula_does_not_add_column_type_the_entry_lacked():
+    raw = _export_bundle().items["formula:formula_Order Count"].raw
+    set_path(raw, "properties.column_type", "ATTRIBUTE")
+    formula, _ = split_formula(raw)
+    assert "properties" not in formula
+
+
+def test_split_formula_name_follows_column_only_when_they_matched():
+    raw = _export_bundle().items["formula:formula_Order Count"].raw  # names match
+    set_path(raw, "name", "Orders")
+    formula, column = split_formula(raw)
+    assert formula["name"] == "Orders" and column["name"] == "Orders"
+
+    doc = model_doc()
+    doc["model"]["formulas"][0]["name"] = "order_count_internal"     # names differ
+    raw = _export_bundle(doc).items["formula:formula_Order Count"].raw
+    set_path(raw, "name", "Orders")
+    formula, column = split_formula(raw)
+    assert formula["name"] == "order_count_internal"
+    assert column["name"] == "Orders"
+
+
+def test_items_follow_columns_order():
+    cols = [
+        {"name": "A", "column_id": "ORDERS::A"},
+        {"name": "F1", "formula_id": "formula_F1"},
+        {"name": "B", "column_id": "ORDERS::B"},
+        {"name": "F2", "formula_id": "formula_F2"},
+    ]
+    formulas = [  # deliberately not in columns order, plus one no column surfaces
+        {"id": "formula_F2", "name": "F2", "expr": "2"},
+        {"id": "formula_F0", "name": "F0", "expr": "0"},
+        {"id": "formula_F1", "name": "F1", "expr": "1"},
+    ]
+    b = _export_bundle(model_doc(columns=cols, formulas=formulas))
+    assert list(b.items) == [
+        "column:ORDERS::A", "formula:formula_F1", "column:ORDERS::B", "formula:formula_F2",
+        "formula:formula_F0", "join:ORDERS->CUSTOMERS", "model", "instructions"]
+
+
+def test_formula_column_sits_at_its_column_position():
+    doc = _surfaced_by(2)
+    cols = doc["model"]["columns"]
+    cols.append(cols.pop(2))  # CUSTOMERS::NAME moved after both surfacing columns
+    keys = [k for k in _export_bundle(doc).items
+            if not k.startswith(("join:", "model", "instructions"))]
+    assert keys == ["column:ORDERS::ORDER_ID", "column:ORDERS::AMOUNT",
+                    "formula:formula_Order Count",
+                    "formula_column:formula_Order Count:Order Count 2",
+                    "column:CUSTOMERS::NAME"]

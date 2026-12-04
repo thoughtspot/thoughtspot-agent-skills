@@ -2,19 +2,27 @@
 Model's mergeable parts indexed as items by a stable key (design: "Matching"). Pure
 functions, stdlib only.
 
-Keys: `column:{column_id}`, `formula:{id}`, `join:{source}->{with}`, `model`,
-`instructions`. A display name is never part of a key, so a renamed column keeps its key.
+Keys: `column:{column_id}`, `formula:{id}`, `formula_column:{id}:{column name}`,
+`join:{source}->{with}`, `model`, `instructions`. A display name is never part of a
+column or formula key, so a renamed column keeps its key.
 
 `Item.props` holds the raw value at every path in `ITEM_PROPERTIES[kind]`, `MISSING` when
 the key is absent. Nothing is normalised here; that is the merge's job.
 
+Column and formula items come in `columns[]` order: each formula at its first surfacing
+column, and formulas no column surfaces after the last column. Joins, then `model`, then
+`instructions` follow. A rebuild from the items in order reproduces `columns[]`.
+
 `Item.raw` is a deep copy: editing it never changes `Bundle.model`. Its shape per kind:
 
 - column: the `columns[]` entry.
-- formula: the surfacing `columns[]` entry (so `name`, `description` and `properties.*`
-  are the column's), plus `expr` from the `formulas[]` entry and that whole entry under
-  `FORMULA_ENTRY`. `split_formula` turns it back into the two entries. A formula no
-  column surfaces reads `name` and `properties` from its `formulas[]` entry.
+- formula: the first surfacing `columns[]` entry (so `name`, `description` and
+  `properties.*` are the column's), plus `expr` from the `formulas[]` entry, that whole
+  entry under `FORMULA_ENTRY` and a read-time flag under `NAME_FOLLOWS`.
+  `split_formula` turns it back into the two entries. A formula no column surfaces reads
+  `name`, `description` and `properties` from its `formulas[]` entry.
+- formula_column: a second or later `columns[]` entry surfacing the same formula. Its
+  props are the column paths; the formula's own props sit on the formula item.
 - join: the `joins[]` entry. Its source table is in the key only.
 - model: the `model` mapping without `columns`, `formulas` and `model_tables`.
 - instructions: `{"text": [...]}`, or `{}` when there are none.
@@ -27,8 +35,12 @@ from dataclasses import dataclass
 from ts_cli.semantic_sync.missing import MISSING
 from ts_cli.semantic_sync.supplies import ITEM_PROPERTIES
 
-# Where a formula item's raw keeps its whole `formulas[]` entry, for split_formula.
+# Private keys on a formula item's raw, for split_formula: the whole `formulas[]` entry,
+# and whether that entry's name equalled its surfacing column's name when read.
 FORMULA_ENTRY = "_formula_entry"
+NAME_FOLLOWS = "_formula_name_follows_column"
+_PRIVATE_KEYS = (FORMULA_ENTRY, NAME_FOLLOWS)
+_UNSURFACED_KEYS = ("name", "description", "properties")
 
 _MODEL_ITEM_EXCLUDES = ("columns", "formulas", "model_tables")
 
@@ -93,15 +105,26 @@ def _delete_path(node: dict, parts: list[str]) -> None:
 
 
 def split_formula(raw: dict) -> tuple[dict, dict | None]:
-    """A formula item's raw back to its `formulas[]` entry and its surfacing `columns[]`
-    entry (None when no column surfaces it). The formula takes the item's `expr`, and its
-    `name` follows the item's name, as a surfaced formula is named after its column."""
+    """A formula item's raw back to its `formulas[]` entry and its first surfacing
+    `columns[]` entry (None when no column surfaces it), reversing the read:
+
+    - no column: every prop the item read from the formula entry is written back to it;
+    - with a column: the entry takes `expr`; its `name` follows the item's only if it
+      equalled the column's name when read; its own `properties.column_type`, when it
+      carries one, is kept in step with the item's.
+    """
     formula = copy.deepcopy(raw[FORMULA_ENTRY])
-    for path in ("name", "expr"):
-        set_path(formula, path, get_path(raw, path))
+    set_path(formula, "expr", get_path(raw, "expr"))
     if "formula_id" not in raw:
+        for path in ITEM_PROPERTIES["formula"]:
+            set_path(formula, path, copy.deepcopy(get_path(raw, path)))
         return formula, None
-    column = {k: copy.deepcopy(v) for k, v in raw.items() if k not in ("expr", FORMULA_ENTRY)}
+    if raw.get(NAME_FOLLOWS):
+        set_path(formula, "name", get_path(raw, "name"))
+    if get_path(formula, "properties.column_type") is not MISSING:
+        set_path(formula, "properties.column_type", get_path(raw, "properties.column_type"))
+    column = {k: copy.deepcopy(v) for k, v in raw.items()
+              if k != "expr" and k not in _PRIVATE_KEYS}
     return formula, column
 
 
@@ -172,34 +195,42 @@ def _formulas_by_id(model: dict) -> dict[str, dict]:
 def _formula_item(fid: str, formula: dict, column: dict | None) -> Item:
     if column is not None:
         raw = copy.deepcopy(column)
+        raw[NAME_FOLLOWS] = formula.get("name") == column.get("name")
     else:
-        raw = {k: copy.deepcopy(formula[k]) for k in ("name", "properties") if k in formula}
+        raw = {k: copy.deepcopy(formula[k]) for k in _UNSURFACED_KEYS if k in formula}
     if "expr" in formula:
         raw["expr"] = formula["expr"]
     raw[FORMULA_ENTRY] = copy.deepcopy(formula)
     return _item("formula", f"formula:{fid}", str(raw.get("name", fid)), raw)
 
 
+def _surfacing_item(col: dict, formulas: dict[str, dict], seen: set) -> Item:
+    """The item for one formula-backed column: the formula item at its first surfacing
+    column, a formula_column item at each later one."""
+    fid = col["formula_id"]
+    if fid not in formulas:
+        raise ValueError(f"column {col.get('name')!r} names formula {fid!r}, "
+                         "which the Model does not have")
+    if fid not in seen:
+        seen.add(fid)
+        return _formula_item(fid, formulas[fid], col)
+    name = str(col.get("name", ""))
+    return _item("formula_column", f"formula_column:{fid}:{name}", name, copy.deepcopy(col))
+
+
 def _column_and_formula_items(model: dict) -> list[Item]:
     formulas = _formulas_by_id(model)
-    surfacing: dict[str, dict] = {}
+    seen: set = set()
     items = []
     for col in model.get("columns") or []:
         if "column_id" in col:
             items.append(_item("column", f"column:{col['column_id']}", str(col.get("name", "")),
                                copy.deepcopy(col)))
         elif "formula_id" in col:
-            fid = col["formula_id"]
-            if fid in surfacing:
-                raise ValueError(f"formula {fid!r} is surfaced by two columns: "
-                                 f"{surfacing[fid].get('name')!r} and {col.get('name')!r}")
-            surfacing[fid] = col
+            items.append(_surfacing_item(col, formulas, seen))
         else:
             raise ValueError(f"column {col.get('name')!r} has neither column_id nor formula_id")
-    dangling = sorted(set(surfacing) - set(formulas))
-    if dangling:
-        raise ValueError("columns name formulas the Model does not have: " + ", ".join(dangling))
-    items.extend(_formula_item(fid, f, surfacing.get(fid)) for fid, f in formulas.items())
+    items.extend(_formula_item(fid, f, None) for fid, f in formulas.items() if fid not in seen)
     return items
 
 
