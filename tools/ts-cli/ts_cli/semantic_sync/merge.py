@@ -14,7 +14,8 @@ last sync, its formula ids already those ThoughtSpot holds, so base items match 
    unless its formula leaves the Model.
 3. **Properties** resolve through `resolve.py`, `properties.column_type` first, so the
    rest are judged on the merged column's type; synonyms have their own resolver, and the
-   Model's `filters` list resolves as one value compared on its canonical form (`same`).
+   Model's `filters` list resolves as one value compared on its canonical form (`same`),
+   with the filter settings only ThoughtSpot has handled by `filters.py`.
    The merged entry starts as ThoughtSpot's and a property is written only when the
    result differs from ThoughtSpot's under `same`, so anything unchanged stays as
    exported. Expressions compare with string literals kept verbatim (`expr.py`). Mode a
@@ -22,11 +23,13 @@ last sync, its formula ids already those ThoughtSpot holds, so base items match 
    supply it. A column-only property is never written to a formula no column surfaces; it
    gets a row instead.
 4. **Needs a decision:** removals, items only in ThoughtSpot when there is no base,
-   "deleted in ThoughtSpot" rows, formula `expr` rows (R1), overwritten ThoughtSpot values
-   and pending mode-a clears. Overrides apply after.
+   "deleted in ThoughtSpot" rows, formula `expr` rows (R1), every change to the Model's
+   `filters` whatever its origin (rule B), overwritten ThoughtSpot values and pending
+   mode-a clears. Overrides apply after.
 5. **Rebuild** (`rebuild.py`) from current; mode a drops a table nothing uses, reported
-   as a `table:{key}` row. A shared display name or a filter naming no column raises
-   MergeError; a `[formula_x]` reference to no formula is a report error.
+   as a `table:{key}` row. A shared display name (naming the rows an override can use)
+   or a filter naming no column raises MergeError; a `[formula_x]` reference to no
+   formula is a report error.
 """
 from __future__ import annotations
 
@@ -35,13 +38,14 @@ from dataclasses import dataclass, field
 
 from .bundle import FORMULA_ENTRY_PATHS, Bundle, Item, build_bundle, get_path, set_path, table_key
 from .expr import normalise_formula_expr
+from .filters import carry_settings, same_settings, settle_filters
 from .formula_ids import match_formulas, rewrite_formula_ids
-from .missing import MISSING, same
+from .missing import FILTERS, MISSING, same
 from .rebuild import (
     MergeError,
-    check_collisions,
     check_filter_columns,
     dangling_refs,
+    find_collision,
     merged_bundle,
     tables_of,
 )
@@ -183,16 +187,31 @@ def _resolve(ctx: _Ctx, path: str, supplied: bool, base, current, proposed,
                     proposed=proposed, has_base=ctx.has_base, column_type=column_type)
 
 
+def _changes(path: str, value, current, column_type) -> bool:
+    """Whether the merged value differs from ThoughtSpot's. For `filters` the settings
+    only ThoughtSpot holds count too, though the comparison leaves them out."""
+    if not same(path, value, current, column_type=column_type):
+        return True
+    return path == FILTERS and not same_settings(value, current)
+
+
 def _resolve_path(ctx: _Ctx, entry: _Entry, path: str, column_type) -> None:
     base = entry.base.props[path] if entry.base is not None else MISSING
     current, proposed = entry.current.props[path], entry.proposed.props[path]
     supplied = path in ctx.supplies[entry.kind]
     res = _resolve(ctx, path, supplied, base, current, proposed, column_type)
-    changes = not same(path, res.value, current, column_type=column_type)
+    pending = False  # mode a keeps ThoughtSpot's filter settings until confirm_clear
+    if path == FILTERS and supplied:
+        res, pending = settle_filters(res, mode=ctx.mode, confirm_clear=ctx.confirm_clear,
+                                      has_base=ctx.has_base, base=base, current=current)
+    changes = _changes(path, res.value, current, column_type)
+    # a pending clear has origin source (filters.py), so it always gets its row
     if not changes and (not supplied or res.origin == "unchanged"):
         return
+    # R1: every expr row; rule B: every filters row that changes the merged list
+    needs = path == "expr" or (path == FILTERS and (changes or pending))
     row = Row(entry.key, entry.name, path, base, current, proposed, current, res.origin,
-              res.why, needs_decision=path == "expr")  # R1: every expr row
+              res.why, needs_decision=needs)
     ctx.rows.append(row)
     if changes:
         _write(ctx, entry, row, res, supplied)
@@ -223,9 +242,21 @@ def _override_target(override) -> tuple[str, str, str]:
         raise MergeError(f"override for {key!r} {path!r}: take must be 'current' or "
                          f"'proposed', not {take!r}")
     if str(key).startswith(TABLE_PREFIX):
-        raise MergeError(f"override for {key!r}: a table row follows from the column and "
-                         "join rows that use the table; override those rows instead")
+        raise MergeError(f"override for {key!r}: a table row cannot be overridden. Mode a "
+                         "drops a table nothing in the merged Model uses: to keep one, "
+                         "override the column or join row that removed its last use; a "
+                         "table already unused in ThoughtSpot has no such row, so merge in "
+                         "mode b or c to keep it")
     return key, path, take
+
+
+def _override_value(ctx: _Ctx, entry: _Entry, path: str, take: str):
+    side = entry.current if take == "current" else entry.proposed
+    value = copy.deepcopy(get_path(side.raw, path))
+    if path == FILTERS and take == "proposed" and ctx.mode != "a":
+        # ruling A: modes b and c keep the filter settings only ThoughtSpot has
+        value = carry_settings(value, entry.current.props[path])[0]
+    return value
 
 
 def _apply_overrides(ctx: _Ctx, entries: dict, overrides: list[dict] | None) -> None:
@@ -236,12 +267,12 @@ def _apply_overrides(ctx: _Ctx, entries: dict, overrides: list[dict] | None) -> 
         if row is None:
             raise MergeError(f"override for {key!r} {path!r} names no row of the report")
         entry = entries[key]
-        side = entry.current if take == "current" else entry.proposed
         if path == ITEM:
+            side = entry.current if take == "current" else entry.proposed
             entry.raw = None if side is None else copy.deepcopy(side.raw)
             row.result = _presence(entry.raw)
         else:  # a property row exists only for an item on both sides
-            value = copy.deepcopy(get_path(side.raw, path))
+            value = _override_value(ctx, entry, path, take)
             set_path(entry.raw, path, value)
             row.result = value
         row.why = f"{row.why}; override: took the {take} value"
@@ -265,8 +296,10 @@ def _drop_orphan_formula_columns(ctx: _Ctx, entries: dict) -> None:
 
 def _table_rows(ctx: _Ctx, dropped: list[dict], proposed: Bundle,
                 base: Bundle | None) -> list[str]:
-    """A row per table the rebuild dropped, and their keys for the removals. Not a decision
-    of its own: it follows from the column and join rows, which an override can reverse."""
+    """A row per table the rebuild dropped, and their keys for the removals. Neither a
+    decision of its own nor overridable. When a column or join row removed the table's
+    last use, an override on that row keeps the table; a table already unused in
+    ThoughtSpot has no such row, and mode a always drops it."""
     in_base = {table_key(t) for t in tables_of(base)}
     in_proposed = {table_key(t) for t in tables_of(proposed)}
     keys = []
@@ -281,6 +314,30 @@ def _table_rows(ctx: _Ctx, dropped: list[dict], proposed: Bundle,
             current=PRESENT, proposed=PRESENT if tkey in in_proposed else ABSENT,
             result=ABSENT, origin=origin, why=_TABLE_WHY, needs_decision=False))
     return keys
+
+
+# --- display-name collisions (M4) ----------------------------------------------------------
+
+def _collision_remedy(rows: list[Row], keys: tuple[str, str]) -> str:
+    """The rows of the report an override can use to part two colliding columns."""
+    named = [r for r in rows if r.item_key in keys and r.property in (ITEM, "name")]
+    items = [f"the item row for {r.item_key} with take "
+             f"{'current' if r.current == ABSENT else 'proposed'!r}"
+             for r in named if r.property == ITEM]
+    if items:
+        return f"override {' or '.join(items)} to leave it out"
+    if named:
+        return "override " + " or ".join(f"the name row for {r.item_key}" for r in named)
+    return ("the report has no item or name row for either; rename one of them in the "
+            "source or in ThoughtSpot")
+
+
+def _check_collisions(ctx: _Ctx, merged: Bundle) -> None:
+    hit = find_collision(merged)
+    if hit is not None:
+        name, first, second = hit
+        raise MergeError(f"two columns share the display name {name!r}: {first} and "
+                         f"{second}; {_collision_remedy(ctx.rows, (first, second))}")
 
 
 # --- entry point ---------------------------------------------------------------------------
@@ -311,7 +368,7 @@ def merge_bundles(*, proposed: Bundle, current: Bundle, base: Bundle | None, mod
     _apply_overrides(ctx, entries, overrides)
     _drop_orphan_formula_columns(ctx, entries)
     merged, dropped = merged_bundle(entries, current, proposed, base, mode)
-    check_collisions(merged)
+    _check_collisions(ctx, merged)
     check_filter_columns(merged)
     removals = [key for key in current.items if entries[key].raw is None]
     removals += _table_rows(ctx, dropped, proposed, base)

@@ -181,4 +181,3 @@ def resolve_synonyms(path, *, mode, supplied: bool, base, current, proposed,
     _check_mode(mode)
     s = _state(path, column_type, base, current, proposed, has_base)
     return _finish(mode, supplied, s, *_synonyms(mode, supplied, s))
-

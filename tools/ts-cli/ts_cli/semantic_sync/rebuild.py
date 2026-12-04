@@ -161,8 +161,10 @@ def _is_column(item: Item) -> bool:
         item.kind == "formula" and "formula_id" in item.raw)
 
 
-def check_collisions(bundle: Bundle) -> None:
-    """Raise when two columns of the merged Model share a display name."""
+def find_collision(bundle: Bundle) -> tuple[str, str, str] | None:
+    """The first display name two columns of the merged Model share, as (name, the first
+    column's item key, the second's), or None. The merge raises on it, naming the rows
+    an override can use."""
     seen: dict[str, str] = {}
     for item in bundle.items.values():
         name = item.props.get("name") if _is_column(item) else MISSING
@@ -170,10 +172,9 @@ def check_collisions(bundle: Bundle) -> None:
             continue
         folded = str(name).strip().casefold()  # ThoughtSpot names are case-insensitive
         if folded in seen:
-            raise MergeError(
-                f"two columns share the display name {name!r}: {seen[folded]} and "
-                f"{item.key}; override the name row that renamed one of them")
+            return str(name), seen[folded], item.key
         seen[folded] = item.key
+    return None
 
 
 def check_filter_columns(bundle: Bundle) -> None:

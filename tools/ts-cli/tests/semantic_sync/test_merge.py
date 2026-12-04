@@ -672,16 +672,17 @@ def _with_filter(doc, column_name="MV Filter", values=("true",)):
     return doc
 
 
-def test_filter_added_by_the_source_is_merged_in_b():
+def test_filter_added_by_the_source_is_merged_in_b_and_needs_decision():
     # review probe1 P1: the Metric View gained a filter since the last sync. ThoughtSpot
-    # had none, so nothing of ThoughtSpot's is replaced: a change, not a decision
+    # had none, so nothing of ThoughtSpot's is replaced, but a new filter changes every
+    # number the Model returns: rule B makes every filters change a decision
     proposed_doc = _with_filter(model_doc(
         guid=None, description="Synthetic sales model MV Filter applied automatically."))
     merged, report, _ = merge_bundles(proposed=_source(proposed_doc), current=_current(),
                                       base=_source(), mode="b", source=SOURCE)
     assert merged.model["model"]["filters"] == MV_FILTER
     row = _row(report, "model", "filters")
-    assert row.origin == "source" and row.result == MV_FILTER and not row.needs_decision
+    assert row.origin == "source" and row.result == MV_FILTER and row.needs_decision
     assert row.current is MISSING
     assert {(r.item_key, r.property) for r in report.rows} == {
         ("formula:formula_MV Filter", "item"), ("model", "description"), ("model", "filters")}
@@ -764,14 +765,14 @@ def test_filter_column_renamed_by_the_source_is_followed_in_c():
         {"column": ["Open Orders"], "oper": "in", "values": ["true"]}]
     assert formula_by_id(merged, "formula_MV Filter")["name"] == "Open Orders"
     row = _row(report, "model", "filters")
-    assert row.origin == "source" and not row.needs_decision
+    assert row.origin == "source" and row.needs_decision  # rule B
 
 
 @pytest.mark.parametrize("mode,with_base,ts_edited,kept", [
     ("b", True, False, False),   # ThoughtSpot still holds the last-synced list: cleared
     ("b", True, True, True),     # ThoughtSpot changed it: kept
     ("b", False, False, True),   # no base: no opinion, kept
-    ("a", True, True, False),    # mode a clears it, flagged as replacing an edit
+    ("a", True, True, False),    # mode a clears it
 ], ids=["b-base-last-synced", "b-base-ts-edited", "b-no-base", "a-base-ts-edited"])
 def test_source_with_no_filters(mode, with_base, ts_edited, kept):
     current_doc = _with_filter(model_doc(), values=("true", "unknown") if ts_edited else
@@ -790,7 +791,7 @@ def test_source_with_no_filters(mode, with_base, ts_edited, kept):
         assert row.result == current_doc["model"]["filters"] and not row.needs_decision
     else:
         assert "filters" not in merged.model["model"]
-        assert row.result is MISSING and row.needs_decision is (mode == "a")
+        assert row.result is MISSING and row.needs_decision  # rule B: a cleared list too
 
 
 # --- fix round 1: string literals (C2) --------------------------------------------------
@@ -923,7 +924,7 @@ def test_mode_a_keeps_a_table_a_formula_reads():
 
 def test_an_override_on_a_table_row_is_refused_with_its_remedy():
     overrides = [{"item_key": "table:CUSTOMERS", "property": "item", "take": "current"}]
-    with pytest.raises(MergeError, match="column and join rows"):
+    with pytest.raises(MergeError, match="cannot be overridden.*mode b or c"):
         merge_bundles(proposed=_source(_without_customers(model_doc(guid=None))),
                       current=_current(), base=_source(), mode="a", source=SOURCE,
                       overrides=overrides)
@@ -972,3 +973,95 @@ def test_mode_a_keeps_the_target_of_a_join_whose_condition_does_not_name_it():
     assert [t["name"] for t in tables] == ["ORDERS", "CUSTOMERS"]
     assert tables[0]["joins"] == joins
     assert report.removals == ["column:CUSTOMERS::NAME"]
+
+
+# --- fix round 2: every filters change is a decision (rule B) ---------------------------
+
+@pytest.mark.parametrize("mode", MODES)
+def test_a_filter_deleted_in_ts_and_readded_needs_decision(mode):
+    # probe4 B: ThoughtSpot deleted the last-synced filter, the source still has it. The
+    # mode table re-adds it (origin thoughtspot), so it is a decision in every mode
+    current_doc = _with_filter(model_doc())
+    del current_doc["model"]["filters"]
+    merged, report, _ = merge_bundles(proposed=_source(_with_filter(model_doc(guid=None))),
+                                      current=_current(current_doc),
+                                      base=_source(_with_filter(model_doc(guid=None))),
+                                      mode=mode, source=SOURCE)
+    assert merged.model["model"]["filters"] == MV_FILTER
+    row = _row(report, "model", "filters")
+    assert row.origin == "thoughtspot" and row.result == MV_FILTER and row.needs_decision
+
+
+@pytest.mark.parametrize("mode,changes", [("b", True), ("c", False)])
+def test_a_filter_added_in_ts_is_a_decision_only_where_the_merge_drops_it(mode, changes):
+    # probe4 B2: ThoughtSpot added a second filter; the source's list is the last-synced one
+    region = {"column": ["Customer Name"], "oper": "not_in", "values": ["Test"]}
+    current_doc = _with_filter(model_doc())
+    current_doc["model"]["filters"].append(region)
+    merged, report, _ = merge_bundles(proposed=_source(_with_filter(model_doc(guid=None))),
+                                      current=_current(current_doc),
+                                      base=_source(_with_filter(model_doc(guid=None))),
+                                      mode=mode, source=SOURCE)
+    row = _row(report, "model", "filters")
+    assert row.origin == "thoughtspot" and row.needs_decision is changes
+    expected = MV_FILTER if changes else MV_FILTER + [region]
+    assert merged.model["model"]["filters"] == expected
+
+
+# --- fix round 2: a collision names the rows that exist (M4) ----------------------------
+
+def _collision(proposed_doc, current_doc, **kw):
+    with pytest.raises(MergeError) as err:
+        merge_bundles(proposed=_source(proposed_doc), current=_current(current_doc),
+                      source=SOURCE, **{"base": _source(), "mode": "b", **kw})
+    return str(err.value)
+
+
+def test_a_collision_with_a_new_source_column_names_its_item_row():
+    # probe2 P9: a new source column takes the name of a formula added in ThoughtSpot,
+    # which has no row (with a base, mode b keeps it silently)
+    region = {"id": "formula_Region", "name": "Region", "expr": "'x'"}
+    current_doc = _with_formula(model_doc(), region,
+                                {"name": "Region", "formula_id": "formula_Region",
+                                 "properties": {"column_type": "ATTRIBUTE"}})
+    proposed_doc = model_doc(guid=None)
+    proposed_doc["model"]["columns"].append({"name": "Region", "column_id": "CUSTOMERS::REGION",
+                                             "properties": {"column_type": "ATTRIBUTE"}})
+    message = _collision(proposed_doc, current_doc)
+    assert "column:CUSTOMERS::REGION" in message and "formula:formula_Region" in message
+    assert "override the item row for column:CUSTOMERS::REGION with take 'current'" in message
+    assert "name row" not in message
+
+
+def test_a_collision_after_a_source_rename_names_the_name_row():
+    revenue = {"id": "formula_Revenue", "name": "Revenue", "expr": "sum ( [ORDERS::AMOUNT] )"}
+    message = _collision(_edit(model_doc(guid=None), "Amount", "name", "revenue"),
+                         _with_formula(model_doc(), revenue,
+                                       {"name": "Revenue", "formula_id": "formula_Revenue"}))
+    assert f"override the name row for {AMOUNT}" in message
+    assert "item row" not in message
+
+
+def test_a_collision_between_two_item_rows_names_both():
+    # review: with a base but no base_identity, a source-side formula id change that keeps
+    # the display name leaves the old formula (kept in b) beside the new one
+    old = {"id": "formula_Old Margin", "name": "Margin %", "expr": "sum ( [ORDERS::AMOUNT] )"}
+    new = dict(old, id="formula_Margin %")
+    base_doc = _with_formula(model_doc(guid=None), old, dict(MARGIN_COLUMN,
+                                                             formula_id=old["id"]))
+    message = _collision(_with_formula(model_doc(guid=None), new, MARGIN_COLUMN),
+                         _with_formula(model_doc(), old, dict(MARGIN_COLUMN,
+                                                              formula_id=old["id"])),
+                         base=_source(base_doc))
+    assert "the item row for formula:formula_Old Margin with take 'proposed'" in message
+    assert "the item row for formula:formula_Margin % with take 'current'" in message
+
+
+def test_a_collision_no_row_covers_says_so():
+    # an export that already holds two columns of one name (ThoughtSpot refuses this, so
+    # it is only the message's last branch)
+    current_doc = _with_formula(model_doc(), {"id": "formula_Amount2", "name": "AMOUNT",
+                                              "expr": "sum ( [ORDERS::AMOUNT] )"},
+                                {"name": "AMOUNT", "formula_id": "formula_Amount2"})
+    message = _collision(model_doc(guid=None), current_doc)
+    assert "no item or name row" in message

@@ -3,9 +3,9 @@
 One row per property the merge changed or found changed, and one row per item added,
 removed, kept against the source or not re-added; each row carries base, current,
 proposed, result and why. A row needing a decision (a removal, a formula expression
-change, a ThoughtSpot value the mode overwrites) leads the report; the user can override
-any row before import. A row about a whole item has the property `ITEM`, and its values
-are `PRESENT` or `ABSENT`.
+change, a change to the Model's filters, a ThoughtSpot value the mode overwrites) leads
+the report; the user can override any row before import. A row about a whole item has
+the property `ITEM`, and its values are `PRESENT` or `ABSENT`.
 """
 from __future__ import annotations
 
@@ -44,7 +44,8 @@ class Report:
     mode: str
     has_base: bool
     rows: list[Row] = field(default_factory=list)
-    removals: list[str] = field(default_factory=list)  # current item keys not merged
+    # current item keys not merged, and `table:{key}` for each table mode a dropped
+    removals: list[str] = field(default_factory=list)
     errors: list[str] = field(default_factory=list)  # what the import would reject
 
     def needs_decision(self) -> list[Row]:

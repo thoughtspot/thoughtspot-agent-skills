@@ -82,20 +82,26 @@ def _as_list(v) -> list:
     return v if isinstance(v, list) else [v]
 
 
-def _filter_entry_key(entry) -> str:
+def filter_columns(entry) -> tuple:
+    """A filter entry's column names, stripped, case kept, in order."""
+    return tuple(_clean_list(_as_list(entry.get("column")))) if isinstance(entry, dict) else ()
+
+
+def filter_entry_key(entry) -> str:
+    """One filter entry's canonical form (see `_filters_key`)."""
     if not isinstance(entry, dict):
         return repr(entry)
-    columns = tuple(_clean_list(_as_list(entry.get("column"))))
     oper = str(entry.get("oper") or "").strip().casefold()
     values = tuple(sorted(_clean_list(_as_list(entry.get("values"))), key=repr))
-    return repr((columns, oper, values))
+    return repr((filter_columns(entry), oper, values))
 
 
 def _filters_key(filters: list) -> list[str]:
     """A `filters` list's canonical form: per entry its column names (stripped, case kept,
     in order), its operator (case ignored) and its values (stripped, sorted); the entries
-    sorted, as each filter applies whatever its place. Other keys of an entry are left out."""
-    return sorted(_filter_entry_key(entry) for entry in filters)
+    sorted, as each filter applies whatever its place. Other keys of an entry are left out,
+    the ThoughtSpot-only `apply_on_tables` and `is_single_value` among them (filters.py)."""
+    return sorted(filter_entry_key(entry) for entry in filters)
 
 
 def same(path: str, a, b, *, column_type: str | None = None) -> bool:
