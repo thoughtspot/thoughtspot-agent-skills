@@ -240,8 +240,8 @@ are roughly ordered by value÷effort.
 | BL-328 | ts-object-set-manager connection scope (connection → tables → Models) — **parked** | parked |
 | BL-329 | Audit H angle runs Set discovery through `fetch_consumers`, which exports every Liveboard that uses a Set — Liveboard detail H5 never reads; slow on large estates. Add a lightweight consumers mode | next ts-audit pass |
 | BL-330 | `ts migrate apply --sets-scan FILE` trusts any post-BL-325 scan for any Model — nothing checks the scan covered the mapped Model or the source Org; a scan of another Org (or `scanned.models: 0`) lets `apply` pass an uninspected Model | next ts-migrate pass |
-| BL-332 | Upstream Ossie converter (apache/ossie-converters, `thoughtspot/`) maps `ROUND(x, d)` to `round ( x , d )` (copies the digit count; `d = 0` → NULL) — unreachable today, live once multi-arg matching lands; hold lifted, one upstream PR with BL-335 and BL-367 | 2027-01-31 |
-| BL-335 | `sql_number_aggregate_op` does not exist (parser rejects it; `sql_double_aggregate_op` is the numeric aggregate) — repo docs fixed; the upstream converter (apache/ossie-converters) still emits it, one upstream PR with BL-332 and BL-367 | 2027-01-31 |
+| BL-332 | Upstream Ossie converter (apache/ossie-converters, `thoughtspot/`) maps `ROUND(x, d)` to `round ( x , d )` (copies the digit count; `d = 0` → NULL) — unreachable today, live once multi-arg matching lands; hold lifted, one upstream PR with BL-335, BL-367 and BL-371 | 2027-01-31 |
+| BL-335 | `sql_number_aggregate_op` does not exist (parser rejects it; `sql_double_aggregate_op` is the numeric aggregate) — repo docs fixed; the upstream converter (apache/ossie-converters) still emits it, one upstream PR with BL-332, BL-367 and BL-371 | 2027-01-31 |
 | ~~BL-338~~ | ~~`ts-object-formula-translate` routes the `google_sheets` dialect to the Excel function map (`formula_translate/detect.py:25`), so Sheets formulas skip the Sheets delta map (REGEXEXTRACT groups, SPLIT defaults, CODE, IFERROR default, QUERY)~~ | DONE (2026-10-06 — ts-cli v0.157.1, skill 1.1.0) |
 | ~~BL-343~~ | ~~`TO_CHAR`/`TO_VARCHAR(x, format)` drop the format and emit one-argument `to_string`, rejected on import~~ | DONE (2026-10-06 — ts-cli v0.160.0) |
 | ~~BL-345~~ | ~~from-Databricks `DATEDIFF(MONTH, s, e)` → `diff_months`: Databricks counts **complete** months, `diff_months` boundaries (Jan 31 → Feb 1: 0 vs 1). Documented as a gap, reported TRANSLATED~~ | DONE (2026-10-06 — ts-cli v0.160.0) |
@@ -253,11 +253,11 @@ are roughly ordered by value÷effort.
 | ~~BL-360~~ | ~~Databricks / Snowflake `a DIV b` — `DIV` read as a column (`[TABLE::DIV]`) and reported TRANSLATED; rejected at import (fidelity M2)~~ | DONE (2026-10-07 — ts-cli v0.163.0) |
 | ~~BL-361~~ | ~~`FLOOR(x, d)` / `CEIL(x, d)` keep the scale argument on ThoughtSpot's one-argument `floor`/`ceil`; TRANSLATED, rejected at import (fidelity M2; Snowflake too)~~ | DONE (2026-10-07 — ts-cli v0.163.0) |
 | ~~BL-366~~ | ~~to-direction `safe_divide` is inexact on NULL — Databricks `COALESCE(a / NULLIF(b, 0), 0)` is 0 on a NULL operand, Snowflake `DIV0(NULL, 0)` is NULL (the inverse of BL-357)~~ | DONE (2026-10-07 — ts-cli v0.167.0) |
-| BL-367 | The upstream ThoughtSpot converter (apache/ossie-converters, `thoughtspot/…/expressions/catalog.py`) still converts trigonometry by `180 / π` as if ThoughtSpot were in degrees — the BL-364 bug, upstream; one upstream PR with BL-332 and BL-335 | 2027-01-31 |
+| BL-367 | The upstream ThoughtSpot converter (apache/ossie-converters, `thoughtspot/…/expressions/catalog.py`) still converts trigonometry by `180 / π` as if ThoughtSpot were in degrees — the BL-364 bug, upstream; one upstream PR with BL-332, BL-335 and BL-371 | 2027-01-31 |
 | ~~BL-368~~ | ~~Qlik converter path (`qlik.functions.translate`, no adapter): a double-quoted field name `Sum("Sales Amount")` is emitted as `sum("Sales Amount")` — now a ThoughtSpot string literal, not a column~~ | DONE (2026-10-07 — ts-cli v0.169.0) |
 | ~~BL-369~~ | ~~Power BI: a quoted table name with an apostrophe, `'Bob''s Sales'[x]`, is mangled to `'Bob'[T::X]`~~ | DONE (2026-10-07 — ts-cli v0.169.0) |
 | ~~BL-370~~ | ~~`COT(0)` (Tableau, Snowflake, Databricks) is `1 / tan ( 0 )` = NULL in ThoughtSpot, where the source errors or returns infinity — an undocumented divergence~~ | DONE (2026-10-07 — documented + non-downgrading trap, ts-cli v0.169.0) |
-| BL-371 | Upstream apache/ossie `reverse.py:273` renders `safe_divide` as `COALESCE(a / NULLIF(b, 0), 0)`, 0 on a NULL operand — the upstream copy of BL-366. upstream path now `apache/ossie-converters` `thoughtspot/` | 2027-01-31 |
+| BL-371 | Upstream apache/ossie `reverse.py:273` renders `safe_divide` as `COALESCE(a / NULLIF(b, 0), 0)`, 0 on a NULL operand — the upstream copy of BL-366; now in apache/ossie-converters `thoughtspot/`, one upstream PR with BL-332, BL-335 and BL-367 | 2027-01-31 |
 | ~~BL-372~~ | ~~Excel / Sheets translator returns `COT` as NEEDS_REVIEW while the Excel map row says direct~~ | RESOLVED (2026-10-07 — reciprocal trig translated + translator-declines gate, ts-cli v0.172.0) |
 | ~~BL-373~~ | ~~Exact non-Monday week truncation: where the source week start is known, emit `add_days ( start_of_week ( add_days ( d , k ) ) , -k )` instead of downgrading (BL-334 item 2 follow-up; needs a live probe)~~ | RESOLVED (2026-10-07) |
 | ~~BL-374~~ | ~~From-direction recognition of `CASE WHEN b = 0 THEN 0 ELSE a / NULLIF(b, 0) END` back to `safe_divide ( a , b )`, so TS → SQL → TS round trips keep the idiom (the value is already exact)~~ | DONE (2026-10-07 — ts-cli v0.173.0) |
@@ -363,6 +363,7 @@ are roughly ordered by value÷effort.
 | BL-541 | Liveboard filters scoped to a tab or group (26.10 EA) are undocumented and stripped on import to a cluster without the feature; round-trips may lose them | 2026-12-15 |
 | BL-543 | Snowflake Semantic View LOD metrics (Preview): from-snowflake-sv fails on them; to-direction rows still say Untranslatable; from-rules line 548 contradicts the schema | 2026-12-15 |
 | BL-546 | `ts tml import` GUID back-fill matches by name across every LOGICAL_TABLE subtype and connection | 2026-12-15 |
+| BL-034 | `ts metadata report` cannot resolve 2-to-4-part names and drops unresolved sources silently in `--format md` | 2027-01-15 |
 | BL-547 | from-tableau blend-merged Model template declares a list parameter `VARCHAR` (I10's own wrong example) | 2026-12-15 |
 | BL-548 | from-looker Model template hides every dimension primary key (I11) | 2026-12-15 |
 | ~~BL-550~~ | ~~`ts load databricks` reads a CSV source for its schema only, inserts synthetic rows, and reports `loaded … (N rows)` as if it had loaded the file~~ | DONE (2026-11-08) |
@@ -414,7 +415,6 @@ are roughly ordered by value÷effort.
 | BL-188 | Generate the persona/routing docs from `SKILL.md` frontmatter | opportunistic |
 | BL-167 | Record (or change) the to-direction's never-hard-error-on-loss posture | opportunistic |
 | BL-169 | Vendor-neutral TPC-DS fixture corpus (Phase-3-coupled) | Phase-3 test PR |
-| BL-034 | ts-cli defects left from the 2026-06 polish list: `import_tml` GUID back-fill names, `report` multi-part names | 2027-01-31 |
 | BL-128 | Skill-size audit: extract detail from heavy converter skills | opportunistic |
 | ~~BL-066~~ | ~~Codify formula promotion as `ts model promote-formula`~~ | DONE (2026-07-13) |
 | ~~BL-080~~ | ~~`ts metadata permissions` + answer-promote pre-flight~~ | DONE (2026-08-27) |
@@ -601,7 +601,7 @@ are roughly ordered by value÷effort.
 | BL-312 | audit 6.2 — `ts_cli/powerbi/parsing.py` is 300 statements, **266 missed (11%)**; its test file is 1.8 KB and exercises two private helpers added reactively in a PR review. Every front-door parse path is untested, in the module a whole converter depends on | next change to `powerbi/parsing.py`, characterisation tests first |
 | BL-334 | ~~`DAYOFWEEK` → `day_number_of_week` rename wrong in `sv_sql.py` + `mv_sql.py`~~ (item 1 FIXED, ts-cli 0.156.2 — also Tableau and Qlik weekday numbering); ~~week translations assume the Model calendar's Monday start~~ (item 2 FLAGGED, ts-cli 0.170.0); `start_of_week` compiles to `WEEK_START`-dependent SQL | admin access to set `WEEK_START` on the connection user, for item 3's probe |
 | BL-363 | the M2 Databricks oracle runs case SQL as a service principal that owns the `agent_skills` catalog — confine it to a scratch-schema-only principal before any third-party SQL corpus runs on Databricks | before any third-party Databricks SQL corpus runs |
-| BL-391 | `--range` on a shallow clone scans nothing and passes | any CI or hook path that runs `--range` on a shallow checkout |
+| BL-391 | `--range` on a shallow clone scans nothing and passes | next change to the `--range` code (`pr_ready.py`, `scripts/check-pr.sh`) |
 | BL-415 | pre-commit does not read `tools/validate/checks.py` (a parity test pins it instead), and the quality-gates generator still regex-parses the hook: model the staged-file triggers in the list, read it from pre-commit, drop the parsing (spec §5 C1 follow-up) | spec C4, or the next drift the parity test cannot express |
 | BL-417 | `pr-ready.sh --post` re-runs the checks and posts a fresh block whose Review reads "Not run", replacing the reviewed block on disk; post the existing block when HEAD and the tree are unchanged | posting reviewed evidence becomes the normal workflow |
 | BL-420 | No changed-lines size warning: `check_pr_size.py` warns only at 150 added files or 2 MB of non-code assets, where spec C7 assumed about 1,500 changed lines | oversized PRs recur in review |
@@ -1784,12 +1784,12 @@ unpinned tooling (`pip install pytest pyyaml`).
 
 ---
 
-## BL-034 — tools/ & ts-cli quality polish `Tier 3`
+## BL-034 — tools/ & ts-cli quality polish: `ts metadata report` drops unresolved sources `Tier 2`
 
 **Source:** full audit sweep 2026-06-17 (angles 4, 5, 14), findings across tools-quality / ts-cli-gaps / performance.
-**Status:** OPEN, re-scoped 2026-12-04. The model-coach parts (the inline corpus scan and the one-GUID-per-call feedback export) moved to BL-086. The Databricks `RUNNING` poll and the `report` deep-probe error swallowing are fixed. Still live, checked against the code on 2026-12-04:
-1. **`ts tml import` GUID back-fill can attach another object's GUID, unflagged.** `commands/tml.py:629` takes the first `^\s*name:` line as the object's name, but `dump_tml_yaml` (`tml_common.py:58-64`) sorts keys, so `columns:` comes first and that line is a column's name. When an import response carries no GUID, the back-fill searches for the column's name and writes the first exact match's GUID. Take the name from the parsed document's root `table`/`model` key, and add a test. (BL-546 scopes the same loop by kind and connection; it does not cover the name.)
-2. **`ts metadata report` cannot resolve the multi-part names it documents.** `report/resolver.py:164` keeps a hit only when `metadata_name` equals the whole input, so `DB.SCHEMA.TABLE` and `DB.SCHEMA.TABLE.COLUMN` never match, though `tools/ts-cli/README.md:371` and the command's `--help` use them. Fails loudly.
+**Status:** OPEN, re-scoped 2026-12-04. The model-coach parts (the inline corpus scan and the one-GUID-per-call feedback export) moved to BL-086, and the `ts tml import` GUID back-fill name defect moved to BL-546, which fixes the same loop. The Databricks `RUNNING` poll and the `report` deep-probe error swallowing are fixed. Still live, checked against the code on 2026-12-04:
+1. *(Moved to BL-546.)*
+2. **`ts metadata report` drops sources it cannot resolve, silently in markdown.** `report/resolver.py:164` keeps a hit only when `metadata_name` equals the whole input, so the 2-part `{table}.{COLUMN}`, 3-part `DB.SCHEMA.TABLE` and 4-part `DB.SCHEMA.TABLE.COLUMN` forms never resolve, though `tools/ts-cli/README.md:371` and the command's `--help` use them. With one source the command exits 2. With several, `report/__init__.py:812` records each failure as an `error` entry and `commands/metadata.py:543` renders only the entries without one: `--format md` drops them and exits 0, so a report where nothing resolved is empty; JSON exits 0 with `error` entries; text prints an `ERROR:` line per source. `ts-dependency-manager/SKILL.md:642-646` documents the 2-part form and passes several columns at once, then plans a delete or repoint from the report. Fix the resolver, and make an unresolved source fail the run (or at least appear in every format).
 3. Small: the `report` walker re-queries Answer and Liveboard dependents (`report/walker.py:82`, `:99-102`); model-coach's changelog row 2.2.0 names `ts tml export --type FEEDBACK`, which the CLI refuses; the stale `.gitignore` entries are unchecked.
 
 ### Problem
@@ -1841,7 +1841,7 @@ fan-out, per-future stderr classification by substring match on "FORBIDDEN" / "U
 and progress printing every 25 completions. Every one of those has a wrong-but-plausible
 variant and none of them is a judgment call.
 
-**Target:** 2027-01-31, item 1 first. *(Re-dated 2026-12-04: a merge into BL-086 proposed in the backlog triage was withdrawn after review, because items 1 and 2 are live and no other item tracks them.)*
+**Target:** 2027-01-15, item 2 first. *(Re-dated 2026-12-04 and raised to Tier 2: a merge into BL-086 proposed in the backlog triage was withdrawn after review, because item 2 is live, can leave an impact report silently empty, and no other item tracked it.)* The Problem and Approach text below describes the original 2026-06 scope; the Status above supersedes it.
 
 ---
 
@@ -12840,7 +12840,7 @@ non-literal → `(inc * ROUND(x / NULLIF(inc, 0)))`, `round(x, 0)` refused. Regr
 ## BL-332 — upstream Ossie converter (apache/ossie-converters): `ROUND` copies the digit count instead of emitting an increment `Tier 2`
 
 **Filed:** 2026-10-06. **Source:** BL-331 review. **Status:** OPEN — confirmed; the fix is a PR to
-apache/ossie-converters that has not been raised. The legal-review hold on publication was lifted on 2026-12-04; raise it together with BL-335 and BL-367 as one PR.
+apache/ossie-converters that has not been raised. The legal-review hold on publication was lifted on 2026-12-04; raise it together with BL-335, BL-367 and BL-371 as one PR.
 
 **Where the code is now.** The converter moved from apache/ossie `converters/thoughtspot/` to apache/ossie-converters `thoughtspot/` in the 2026-10-21 repo split (ossie#523). The finding below was read before the split, so its paths and line numbers are apache/ossie's. Re-checked 2026-12-04 against apache/ossie-converters `origin/main` `e6928e4` (2026-12-02): the mapping is at `thoughtspot/src/ossie_thoughtspot/expressions/catalog.py:696-698`, still `round ( {0} , {1} )`; the generated `thoughtspot/docs/expression-mapping.md:139` matches it; and `_match_ansi_call` (`ossie_to_thoughtspot.py:1394`) still matches one-argument aggregates alone, so the defect is still unreachable.
 
@@ -12870,7 +12870,7 @@ construct's *class*. `ROUND` is `direct` on both sides, so the emitted form can 
    report-only with an allowlist. A cheaper first gate: fail only when this repo transforms an
    argument and upstream copies it verbatim.
 
-**Target:** 2027-01-31, as one apache/ossie-converters PR with BL-335 and BL-367. *(Re-dated 2026-12-04: the 2026-11-30 target lapsed while publication was on hold; the legal-review hold on upstream publication is lifted; ship BL-332, BL-335 and BL-367 as one PR to apache/ossie-converters.)*
+**Target:** 2027-01-31, as one apache/ossie-converters PR with BL-335, BL-367 and BL-371. *(Re-dated 2026-12-04: the 2026-11-30 target lapsed while publication was on hold; the legal-review hold on upstream publication is lifted; ship BL-332, BL-335, BL-367 and BL-371 as one PR to apache/ossie-converters.)*
 
 ---
 
@@ -13096,7 +13096,7 @@ with `WEEK_START = 7` and a Model with a non-Monday calendar.
 - `check_formula_catalog.py`'s pattern list now matches the family.
 - The Ossie map has a dated revision note. Its classifications are unchanged.
 
-**Still open (the upstream half, to ship with BL-332 and BL-367):** the ThoughtSpot converter, now in apache/ossie-converters under `thoughtspot/` since the 2026-10-21 repo split, emits `sql_number_aggregate_op` in (35 hits at `origin/main` `e6928e4`, 2026-12-02):
+**Still open (the upstream half, to ship with BL-332, BL-367 and BL-371):** the ThoughtSpot converter, now in apache/ossie-converters under `thoughtspot/` since the 2026-10-21 repo split, emits `sql_number_aggregate_op` in (35 hits at `origin/main` `e6928e4`, 2026-12-02):
 - `thoughtspot/src/ossie_thoughtspot/expressions/catalog.py`, `_types.py` and `reverse.py`
 - `thoughtspot/src/ossie_thoughtspot/tml_to_ossie.py`
 - the generated reference pages `thoughtspot/docs/expression-mapping.md` and `reverse-inventory.md`
@@ -13104,7 +13104,7 @@ with `WEEK_START = 7` and a Model with a non-Monday calendar.
 
 Every aggregate pass-through it produces therefore fails at ThoughtSpot import. Fix it alongside BL-332.
 
-**Target:** 2027-01-31, the same as BL-332: one apache/ossie-converters PR. *(Re-dated 2026-12-04: the 2026-11-30 target lapsed while publication was on hold; the legal-review hold on upstream publication is lifted; ship BL-332, BL-335 and BL-367 as one PR to apache/ossie-converters.)*
+**Target:** 2027-01-31, the same as BL-332: one apache/ossie-converters PR. *(Re-dated 2026-12-04: the 2026-11-30 target lapsed while publication was on hold; the legal-review hold on upstream publication is lifted; ship BL-332, BL-335, BL-367 and BL-371 as one PR to apache/ossie-converters.)*
 
 ---
 
@@ -14071,10 +14071,10 @@ now disagree on forms, not on classes, so `check_ossie_mapping_sync.py` (class-l
 
 **Where the code is now.** The read above predates the 2026-10-21 repo split (ossie#523): the converter now lives in apache/ossie-converters under `thoughtspot/`. Re-checked 2026-12-04 at `origin/main` `e6928e4` (2026-12-02): unchanged, at `thoughtspot/src/ossie_thoughtspot/expressions/catalog.py:758-811`.
 
-**Fix.** Upstream PR to apache/ossie-converters, together with BL-332 and BL-335: identity forms, `sql_double_op ( "PI()" )`, bracketed `DEGREES` / `RADIANS`, and the
+**Fix.** Upstream PR to apache/ossie-converters, together with BL-332, BL-335 and BL-371: identity forms, `sql_double_op ( "PI()" )`, bracketed `DEGREES` / `RADIANS`, and the
 reverse rows (`SIN(RADIANS(x))` → `SIN(x)`); re-run `tools/ossie-roundtrip`. Never vendor the converter here.
 
-**Target:** 2027-01-31, the same as BL-332: one apache/ossie-converters PR. *(Re-dated 2026-12-04: the 2026-11-15 target lapsed while publication was on hold; the legal-review hold on upstream publication is lifted; ship BL-332, BL-335 and BL-367 as one PR to apache/ossie-converters.)*
+**Target:** 2027-01-31, the same as BL-332: one apache/ossie-converters PR. *(Re-dated 2026-12-04: the 2026-11-15 target lapsed while publication was on hold; the legal-review hold on upstream publication is lifted; ship BL-332, BL-335, BL-367 and BL-371 as one PR to apache/ossie-converters.)*
 
 ## BL-368 — Qlik converter: a double-quoted field name becomes a ThoughtSpot string literal `Tier 2`
 
@@ -14650,7 +14650,7 @@ boundary, though, simply lists fewer commits and passes.
 **The work.** Detect a shallow repository (`git rev-parse --is-shallow-repository`) and fail closed
 with a message to fetch full history, unless an explicit `--allow-shallow` is passed.
 
-**Target:** a shallow local `--range` run (`pr_ready.py`, `scripts/check-pr.sh`) is reported passing wrongly, or a CI or hook path starts running `--range` on a shallow checkout. *(Moved to Tier 4 on 2026-12-04: no shallow detection yet, but CI checks out with `fetch-depth: 0`, so a local shallow run is the one exposed.)*
+**Target:** the next change to the `--range` code (`pr_ready.py`, `scripts/check-pr.sh`); add shallow detection then. A truncated range passes silently, so no report will trigger it. *(Moved to Tier 4 on 2026-12-04: no shallow detection yet, but CI checks out with `fetch-depth: 0`, so a local shallow run is the one exposed.)*
 
 ## BL-392 — `.gitattributes -diff` hides added-then-removed lines from `--range` `Tier 3`
 
@@ -17361,6 +17361,8 @@ Power BI's, labelled Mapped, with no note. Not verified live.
 **What.** When ThoughtSpot returns no GUID, `ts tml import` searches `type: LOGICAL_TABLE` by the TML's `name:` with no subtype and no connection filter, and takes the first exact match in server order (`tools/ts-cli/ts_cli/commands/tml.py`, the back-fill loop after `tml_import_failures`). The reviewer's mocked run showed a same-named Model winning over the imported Table. Since #716, `thoughtspot-table-tml.md` documents the risk and the scoped confirm step; the code is unchanged.
 
 **Do.** Scope the back-fill by the imported TML's kind (Table → `ONE_TO_ONE_LOGICAL` plus its `connection.name`; Model → `WORKSHEET`), reusing `tables._find_guid_by_name`'s filter. If more than one candidate remains, leave the GUID empty and warn on stderr rather than guess. Add unit tests for a same-named Model and a same-named Table on another connection.
+
+**Absorbed from BL-034 (2026-12-04).** The name the loop searches for is itself wrong for most generated TML: `commands/tml.py:629` takes the first `^\s*name:` line, but `dump_tml_yaml` (`tml_common.py:58-64`) sorts keys, so that line is a column's name for a `table` or `model`, a formula's for a `worksheet`, and the connection's for a `sql_view` (`connection` sorts before `name`). Take the name from the parsed document's one root key, whatever its kind, and test it on `dump_tml_yaml` output, not hand-written TML whose first `name:` happens to be the object's.
 
 **Target:** 2026-12-15.
 
@@ -21025,8 +21027,8 @@ and test both examples above.
 
 **What.**
 
-1. **Index tier and heading tier disagree for 49 items,** for example BL-265 (Tier 2 table, `Tier 3` heading). Settle each, then add the check to W1 or to BL-185's index-consistency validator.
-2. **BL-434's doc fix now waits behind BL-417's Tier 4 trigger,** though it needs none of BL-417. `.github/pull_request_template.md:28-29` and `.claude/skills/pr-ready/SKILL.md` say only a `--post` run replaces the evidence block; `scripts/pr-ready.sh` overwrites it before parsing arguments, so `--help` or a typo also discards a reviewed block. Correct the two docs.
+1. **Index tier and heading tier disagree on 49 rows, 25 of them open items,** for example BL-265 (Tier 2 table, `Tier 3` heading). Settle each, then add the check to W1 or to BL-185's index-consistency validator.
+2. **BL-434's doc fix now waits behind BL-417's Tier 4 trigger,** though it needs none of BL-417. `.github/pull_request_template.md:28-29` and `.claude/skills/pr-ready/SKILL.md` say only a `--post` run replaces the evidence block; `scripts/pr-ready.sh` overwrites it before parsing arguments, so `--help` or a typo also discards a reviewed block. Correct the two docs. (BL-417 also records this step, from merging BL-434; close both together.)
 3. **`docs/ossie/ts-ossie-function-mapping.md:5` and `docs/ossie/ts-ossie-construct-mapping.md:5`** still say publication is "held pending legal review". The hold was lifted on 2026-12-04; update both with the upstream PR for BL-332, BL-335, BL-367 and BL-371.
 
 **Do.** Item 2 is a ten-minute docs PR; item 3 rides with the upstream PR.
