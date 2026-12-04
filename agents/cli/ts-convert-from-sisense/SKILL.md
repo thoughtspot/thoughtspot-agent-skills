@@ -111,7 +111,9 @@ ts sisense build-liveboard --input <bundle.json> --model-name "<Model name>" --o
   [--join-type LEFT_OUTER] [--lower-db-table] [--overrides overrides.json]
 ```
 Widgets become Answers on the tabbed Liveboard: the Sisense widget type picks the chart
-(`chart/column`→COLUMN, `indicator`→KPI, `pivot`→PIVOT_TABLE, …); JAQL panels map to roles
+(`chart/column`→COLUMN, `indicator`→KPI, `pivot`→PIVOT_TABLE, a BloX card that plots nothing→a
+text banner, skipped like rich text or a note tile with `--target-model`, unless it has a script,
+which can rewrite its text and keeps it NEEDS REVIEW, …); JAQL panels map to roles
 (Categories→x, Break-by→color, Values→y); a date `level` becomes a matching date bucket
 (`months`→MONTHLY) so it sorts chronologically; a per-attribute top-N is baked into the
 widget answer. The dashboard filter bar becomes cross-viz Liveboard filter chips (member→`in`,

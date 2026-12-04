@@ -229,5 +229,7 @@ the original Sisense expression preserved.
 | Measure-range dashboard filter (filter on a formula/measure not exposed as a column) | Dropped | dropped when the column is not on the model |
 | Cyclic date parts (day-of-week, month-of-year as a `level`) | Dropped | no clean date-bucket equivalent |
 | `richtexteditor` / text widget | Dropped | not a data visual — no Answer emitted (the `--target-model` path emits a note tile) |
+| BloX card that plots nothing (every panel empty), with no script | Dropped | a text banner, read like `richtexteditor`: no Answer emitted (the `--target-model` path emits its TextBlock text as a note tile) |
+| BloX card that plots nothing, with a script | Flagged | NEEDS REVIEW: a script can rewrite the card's text (often with the dashboard's filter values) and the converter does not run it, so no note tile is emitted on its own; rebuild the text by hand. A BloX card that plots data stays Flagged as an unmapped widget type |
 | Live Sisense REST fetch | Not implemented | offline bundle only (open-item #3) |
 | Locked dashboard filter (`locked: true`) | Dropped | becomes an ordinary editable chip; ThoughtSpot has no locked-chip equivalent in TML that this converter emits |
