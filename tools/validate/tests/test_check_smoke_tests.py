@@ -84,10 +84,10 @@ def test_non_credential_entry_without_bl_reference_fails():
     source = _source(
         '    "ts-convert-from-looker",   # community contribution PR #201 — no ref\n'
     )
-    failures, info, warnings = _check(source, _good_backlog())
+    failures, info, lapses = _check(source, _good_backlog())
 
     assert not info
-    assert not warnings
+    assert not lapses
     assert len(failures) == 1
     assert "ts-convert-from-looker" in failures[0]
     assert "FAIL" in failures[0]
@@ -100,10 +100,10 @@ def test_profile_prefix_entry_without_bl_reference_passes_credential_exemption()
     source = _source(
         '    "ts-profile-bigquery",   # interactive credential setup\n'
     )
-    failures, info, warnings = _check(source, "")
+    failures, info, lapses = _check(source, "")
 
     assert not failures
-    assert not warnings
+    assert not lapses
     assert len(info) == 1
     assert "PASS" in info[0]
     assert "credential-setup exemption" in info[0]
@@ -112,10 +112,10 @@ def test_profile_prefix_entry_without_bl_reference_passes_credential_exemption()
 # --- BL-451: the cited item is resolved ------------------------------------------------
 
 def test_open_dated_item_naming_the_skill_passes():
-    failures, info, warnings = _check(_entry(), _good_backlog())
+    failures, info, lapses = _check(_entry(), _good_backlog())
 
     assert not failures, failures
-    assert not warnings
+    assert not lapses
     assert len(info) == 1
     assert SKILL in info[0]
     # The PASS line reports what was resolved, which a regex-only check cannot know.
@@ -177,6 +177,9 @@ def test_cited_item_whose_section_says_closed_but_index_row_is_open_fails():
     assert "section says closed while its index row is open" in failures[0]
 
 
+NOT_SMOKE_ITEM = f"is not a smoke-test item for {SKILL!r}"
+
+
 def test_cited_item_that_does_not_name_the_skill_fails():
     # The Power BI case: BL-076 was cited before it said anything about Power BI.
     backlog = _backlog(
@@ -187,7 +190,7 @@ def test_cited_item_that_does_not_name_the_skill_fails():
 
     assert not info
     assert len(failures) == 1
-    assert f"does not name {SKILL!r}" in failures[0]
+    assert NOT_SMOKE_ITEM in failures[0]
 
 
 def test_a_longer_skill_name_does_not_name_the_skill():
@@ -198,7 +201,63 @@ def test_a_longer_skill_name_does_not_name_the_skill():
     failures, _, _ = _check(_entry(), backlog)
 
     assert len(failures) == 1
-    assert f"does not name {SKILL!r}" in failures[0]
+    assert NOT_SMOKE_ITEM in failures[0]
+
+
+def _unrelated_section(bl: str, title: str) -> str:
+    """An OPEN, dated item about something else whose BODY discusses the skill at length
+    (the BL-460 shape: a Tableau formula item citing ts-convert-from-tableau)."""
+    return (
+        f"## {bl} — {title} `Tier 2`\n\n"
+        f"**Status:** OPEN.\n\n"
+        f"`{SKILL}` passes unknown functions through; its smoke test would not catch "
+        f"this either.\n\n"
+        f"**Target:** 2027-01-31.\n\n---\n\n"
+    )
+
+
+def test_open_dated_item_mentioning_the_skill_only_in_its_body_fails():
+    # BL-451's class: an unrelated OPEN item carried the exemption because its section
+    # mentioned the skill (and even the word "smoke") somewhere in the body.
+    backlog = _backlog(
+        index_rows=f"| {BL_A} | Unknown-function pass-through in formulas | 2027-01-31 |\n",
+        sections=_unrelated_section(BL_A, "Unknown-function pass-through in formulas"),
+    )
+    failures, info, _ = _check(_entry(), backlog)
+
+    assert not info
+    assert len(failures) == 1
+    assert NOT_SMOKE_ITEM in failures[0]
+
+
+def test_item_naming_the_skill_in_its_heading_but_not_about_smoke_fails():
+    backlog = _backlog(
+        index_rows=f"| {BL_A} | {SKILL}: wrong join type on a role-playing date | 2027-01-31 |\n",
+        sections=_section(title=f"`{SKILL}` emits the wrong join type on a role-playing date"),
+    )
+    failures, info, _ = _check(_entry(), backlog)
+
+    assert not info
+    assert len(failures) == 1
+    assert NOT_SMOKE_ITEM in failures[0]
+
+
+def test_neighbouring_id_of_the_right_item_fails():
+    # The BL-118 / BL-119 near miss: the cited id is one off the smoke-test item, and the
+    # neighbour is OPEN, dated and mentions the skill in its body.
+    backlog = _backlog(
+        index_rows=(f"| {BL_A} | Smoke test for {SKILL} | 2027-01-31 |\n"
+                    f"| {BL_B} | Unknown-function pass-through in formulas | 2027-01-31 |\n"),
+        sections=_section() + _unrelated_section(BL_B, "Unknown-function pass-through"),
+    )
+    failures, info, _ = _check(_entry(bl=BL_B), backlog)
+    assert not info
+    assert len(failures) == 1
+    assert BL_B in failures[0] and NOT_SMOKE_ITEM in failures[0]
+
+    # ...and the right id passes against the same backlog.
+    failures, info, _ = _check(_entry(bl=BL_A), backlog)
+    assert not failures, failures
 
 
 def test_skill_named_only_in_the_index_row_passes():
@@ -238,24 +297,56 @@ def test_every_cited_item_must_resolve():
 
 def test_lapsed_target_warns_and_does_not_fail():
     backlog = _good_backlog(target="2026-11-15.")
-    failures, info, warnings = _check(_entry(), backlog)
+    failures, info, lapses = _check(_entry(), backlog)
 
     assert not failures, failures
     assert len(info) == 1
-    assert len(warnings) == 1
-    assert BL_A in warnings[0]
-    assert "2026-11-15 has passed" in warnings[0]
-    assert "advisory" in warnings[0]
+    assert lapses == [check_smoke_tests.Lapse(SKILL, 2, BL_A, datetime.date(2026, 11, 15))]
+    lines = check_smoke_tests.lapse_warning_lines(lapses, TODAY)
+    warn = [ln for ln in lines if ln.startswith("WARN  ")]
+    assert len(warn) == 1
+    assert BL_A in warn[0]
+    assert "2026-11-15 has passed" in warn[0]
+    assert "advisory" in warn[0]
 
 
-def test_lapsed_target_reads_the_latest_deadline():
-    # Two deadlines, one passed and one not: the item is still in date.
+def test_overdue_agrees_with_w1():
+    # One rule for overdue: the earliest deadline that has passed, as W1 reads it. The
+    # reviewer's input is overdue for W1 on 2026-12-04, so it must be for this gate too.
     backlog = _good_backlog(target="assess by 2026-11-15; ship by 2027-01-31.")
-    failures, info, warnings = _check(_entry(), backlog)
+    failures, info, lapses = _check(_entry(), backlog)
+    w1 = check_smoke_tests.cbi.target_report(backlog, TODAY).overdue
 
     assert not failures, failures
-    assert not warnings
-    assert "target 2027-01-31" in info[0]
+    assert w1 == [(BL_A, "2026-11-15", 19)]
+    assert [(lp.bl_id, lp.due.isoformat(), (TODAY - lp.due).days) for lp in lapses] == w1
+    assert "target 2026-11-15, 2027-01-31" in info[0]
+
+
+def test_lapse_lines_are_visible_on_a_pass_and_ascii():
+    lapses = [check_smoke_tests.Lapse(SKILL, 7, BL_A, datetime.date(2026, 11, 15))]
+    lines = check_smoke_tests.lapse_warning_lines(lapses, TODAY)
+
+    # pre-commit's run_check shows only `^NOTE ` lines for a passing check.
+    assert lines[0].startswith("NOTE  smoke-test exemptions: 1 ALLOWLIST exemption(s)")
+    assert f"{SKILL} -> {BL_A} (target 2026-11-15)" in lines[0]
+    assert not any(ln.startswith("::warning") for ln in lines)
+    assert all(ln.isascii() for ln in lines)
+
+
+def test_lapse_lines_carry_an_annotation_under_github_actions():
+    lapses = [check_smoke_tests.Lapse(SKILL, 7, BL_A, datetime.date(2026, 11, 15))]
+    lines = check_smoke_tests.lapse_warning_lines(lapses, TODAY, github_actions=True)
+
+    annotations = [ln for ln in lines if ln.startswith("::warning title=")]
+    assert len(annotations) == 1
+    assert "Smoke-test exemptions (advisory)::" in annotations[0]
+    assert BL_A in annotations[0]
+    assert all(ln.isascii() for ln in lines)
+
+
+def test_no_lapse_prints_nothing():
+    assert check_smoke_tests.lapse_warning_lines([], TODAY, github_actions=True) == []
 
 
 def test_mixed_block_reports_only_the_bad_entry():
@@ -322,10 +413,23 @@ def test_main_exits_zero_for_the_real_repo(capsys):
 
 def test_main_still_exits_zero_when_every_real_target_has_lapsed(capsys, monkeypatch):
     """A date lapsing must never turn CI red by itself: move today past every real
-    target and main() prints WARN lines but keeps exit code 0."""
+    target and main() prints the NOTE line and WARN lines but keeps exit code 0."""
     monkeypatch.setattr(check_smoke_tests, "_today", lambda: datetime.date(2099, 1, 1))
+    monkeypatch.delenv("GITHUB_ACTIONS", raising=False)
     exit_code = _run_main()
 
-    out = capsys.readouterr().out
+    out = capsys.readouterr().out.splitlines()
     assert exit_code == 0
-    assert "WARN  ALLOWLIST entry" in out
+    assert any(ln.startswith("NOTE  smoke-test exemptions: ") for ln in out)
+    assert any(ln.startswith("WARN  ALLOWLIST entry") for ln in out)
+    assert not any(ln.startswith("::warning") for ln in out)
+
+
+def test_main_annotates_lapses_under_github_actions(capsys, monkeypatch):
+    monkeypatch.setattr(check_smoke_tests, "_today", lambda: datetime.date(2099, 1, 1))
+    monkeypatch.setenv("GITHUB_ACTIONS", "true")
+    exit_code = _run_main()
+
+    out = capsys.readouterr().out.splitlines()
+    assert exit_code == 0
+    assert any(ln.startswith("::warning title=Smoke-test exemptions (advisory)::") for ln in out)

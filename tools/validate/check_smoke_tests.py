@@ -10,21 +10,26 @@ The skill name is normalised: hyphens → underscores. A few skills use an abbre
 smoke filename — those are listed explicitly in NAME_ALIASES below.
 
 Skills on the allowlist (interactive / setup / out-of-scope for live testing)
-are skipped:
-  - ts-profile-thoughtspot, ts-profile-snowflake — credential setup; no API
-    mutations to verify automatically without test credentials
-  - every other entry is a deferral and cites the OPEN backlog item that will end it
+are skipped. Two kinds of entry:
+  - every `ts-profile-*` entry — credential setup; no API mutations to verify
+    automatically without test credentials. A permanent exemption.
+  - every other entry — a deferral, which cites the OPEN backlog item that will end it
     (see "ALLOWLIST citations" below). Remove the entry when the smoke test lands.
 
-ALLOWLIST citations (audit 6.3, BL-451): each BL-NNN a non-credential entry cites is
-resolved against docs/backlog.md, read with check_backlog_integrity.item_status (the
-same reading as its W1 warning). FAIL when the item has no `## BL-NNN` section, is
-closed (struck index row, a closure phrase in its index Target cell, or, with no index
-row, its section), says closed in its section while its index row is open, mentions
-the skill's exact directory name in neither its section nor its index row, or has no
-ISO-date target. WARN, advisory and never a failure, when the latest of its target
-dates has passed: a date lapsing must not turn CI red by itself. The target date lives
-only in the backlog; the ALLOWLIST comment carries the citation and the reason.
+ALLOWLIST citations (audit 6.3, BL-451): each BL-NNN a deferral cites is resolved
+against docs/backlog.md, read with check_backlog_integrity.item_status (W1's reading,
+so the two validators agree on OPEN/closed, the deadlines and overdue). FAIL when the
+item has no `## BL-NNN` section; is closed (struck index row, a closure phrase in its
+index Target cell, or, with no index row, its section); says closed in its section
+while its index row is open; is not a smoke-test item for the skill, i.e. neither its
+`## BL-NNN` heading nor its index row both names the skill's exact directory name and
+says "smoke" (the section body does not count: an OPEN item about something else
+mentions the skill often enough); or has no ISO-date target. WARN, advisory and never
+a failure, when the item is overdue by W1's rule (its earliest deadline has passed): a
+date lapsing must not turn CI red by itself. The warning prints a `NOTE  ` line, which
+pre-commit shows on a pass, and a `::warning` annotation under GitHub Actions, as W1
+does. The target date lives only in the backlog; the ALLOWLIST comment carries the
+citation and the reason.
 
 Reverse direction: every tools/smoke-tests/smoke_*.py file must resolve back to either
 an existing skill directory (by the naming convention above) or a NAME_ALIASES target.
@@ -43,10 +48,12 @@ from __future__ import annotations
 import argparse
 import ast
 import datetime
+import os
 import re
 import subprocess
 import sys
 from pathlib import Path
+from typing import NamedTuple
 
 from _git import _GitOut, git_paths, tracked_relpaths
 
@@ -62,9 +69,12 @@ _CLI_SKILL_PREFIXES = tuple(f"{p}/" for p in ALL_RUNTIME_PATHS)
 # Add a comment for each entry explaining why; remove when the exemption no longer applies.
 #
 # Two-bucket rule (audit 6.3): a non-credential-setup exemption is a deferral, not a
-# permanent pass — it MUST cite an OPEN, dated backlog item (`BL-NNN`) that names the
-# skill, in its trailing comment. Do not copy the item's target date into the comment:
-# the backlog is the only copy, and inline dates went stale (BL-451).
+# permanent pass — it MUST cite an OPEN, dated smoke-test backlog item (`BL-NNN`) whose
+# heading or index row names the skill and says "smoke", in its trailing comment. Do not
+# copy the item's target date into the comment: the backlog is the only copy, and inline
+# dates went stale (BL-451). To close a cited item, strike its index row (`~~BL-NNN~~`):
+# that is the closure this check reads reliably. A closure worded outside W1's
+# vocabulary ("Done", "WONTFIX", "SUPERSEDED by BL-N" in an unstruck row) reads OPEN.
 # Credential-setup skills (`ts-profile-*`) are exempt from that citation requirement — they
 # have no API mutation flow to test, so there is nothing to defer to a backlog item.
 # `check_allowlist_bl_references()` below enforces this by parsing this file's own source
@@ -161,6 +171,9 @@ def _today() -> datetime.date:
     return datetime.date.today()
 
 
+_SMOKE_RE = re.compile(r"smoke", re.I)
+
+
 def _names_skill(text: str, skill_name: str) -> bool:
     """True when `text` mentions the exact skill directory name, not as part of a longer
     hyphenated name (`ts-convert-from-tableau` is not named by
@@ -168,11 +181,17 @@ def _names_skill(text: str, skill_name: str) -> bool:
     return re.search(r"(?<![\w-])" + re.escape(skill_name) + r"(?![\w-])", text) is not None
 
 
+def _is_smoke_item_for(text: str, skill_name: str) -> bool:
+    """One line (a `## BL-NNN` heading or an index row) that names the skill AND says
+    "smoke": the item is about this skill's smoke test, not merely about the skill."""
+    return _names_skill(text, skill_name) and _SMOKE_RE.search(text) is not None
+
+
 def _citation_problems(bl_id: str, skill_name: str, sections: dict[str, str],
                        index: dict[str, dict]) -> tuple[list[str], list[datetime.date]]:
     """Why a cited BL item cannot carry this exemption (empty when it can), and its
-    deadlines. OPEN / closed and the deadlines come from check_backlog_integrity's W1
-    reading (item_status), so the two validators cannot disagree about an item."""
+    deadlines. OPEN/closed and the deadlines come from check_backlog_integrity's W1
+    reading (item_status), so the two validators cannot disagree about either."""
     if bl_id not in sections:
         return [f"{bl_id} has no `## {bl_id}` section in {cbi.BACKLOG_REL} "
                 f"(archived, renumbered or never filed)"], []
@@ -184,28 +203,39 @@ def _citation_problems(bl_id: str, skill_name: str, sections: dict[str, str],
     elif status.state == "disagree":
         problems.append(f"{bl_id}'s section says closed while its index row is open; "
                         f"settle that in {cbi.BACKLOG_REL} first")
+    heading = sections[bl_id].split("\n", 1)[0]
     row_line = index.get(bl_id, {}).get("line", "")
-    if not (_names_skill(sections[bl_id], skill_name) or _names_skill(row_line, skill_name)):
-        problems.append(f"{bl_id} does not name {skill_name!r} in its section or index row, "
-                        f"so it is not the item that ends this exemption")
+    if not (_is_smoke_item_for(heading, skill_name) or _is_smoke_item_for(row_line, skill_name)):
+        problems.append(f"{bl_id} is not a smoke-test item for {skill_name!r}: neither its "
+                        f"heading nor its index row names the skill and says 'smoke', so it "
+                        f"is not the item that ends this exemption")
     if not status.deadlines:
         problems.append(f"{bl_id} has no ISO-date target (an event-style target is never "
                         f"checked)")
     return problems, status.deadlines
 
 
+class Lapse(NamedTuple):
+    skill: str
+    line_no: int
+    bl_id: str
+    due: datetime.date      # W1's overdue deadline: the earliest one that has passed
+
+
 def check_allowlist_bl_references(
     source_text: str, backlog_text: str, today: datetime.date | None = None,
-) -> tuple[list[str], list[str], list[str]]:
-    """Return (failures, info, warnings) for the ALLOWLIST citation rule (audit 6.3,
+) -> tuple[list[str], list[str], list[Lapse]]:
+    """Return (failures, info, lapses) for the ALLOWLIST citation rule (audit 6.3,
     BL-451).
 
     Two-bucket rule: every non-credential-setup ALLOWLIST entry is a deferral, not a
     permanent pass, so it must cite a backlog item (`BL-\\d+`) in its trailing comment,
     and every item it cites must, in `backlog_text` (docs/backlog.md): have a
-    `## BL-NNN` section, be OPEN, name the skill, and carry an ISO-date target. Any
-    miss is a failure. A target whose latest date is before `today` is a warning only
-    (advisory, never a failure: a date lapsing must not turn CI red by itself).
+    `## BL-NNN` section, be OPEN, be a smoke-test item for the skill (heading or index
+    row names it and says "smoke"), and carry an ISO-date target. Any miss is a
+    failure. An item that is overdue by W1's rule is returned in `lapses`, a warning
+    only (advisory, never a failure: a date lapsing must not turn CI red by itself);
+    lapse_warning_lines() formats them.
     Credential-setup entries are exempt — classified by the `ts-profile-` prefix (not a
     hardcoded name list), so a future `ts-profile-bigquery` is covered without editing
     this check.
@@ -215,7 +245,7 @@ def check_allowlist_bl_references(
     index = cbi.index_rows(backlog_text)
     failures: list[str] = []
     info: list[str] = []
-    warnings: list[str] = []
+    lapses: list[Lapse] = []
 
     for skill_name, line_no, comment in _find_allowlist_entries(source_text):
         if skill_name.startswith("ts-profile-"):
@@ -245,19 +275,38 @@ def check_allowlist_bl_references(
                     f"(BL-451)."
                 )
                 continue
-            latest = max(deadlines)
-            passed.append(f"{bl_id} OPEN, target {latest.isoformat()}")
-            if latest < today:
-                warnings.append(
-                    f"WARN  ALLOWLIST entry {skill_name!r} (line {line_no}) cites {bl_id}, "
-                    f"whose target {latest.isoformat()} has passed (as of "
-                    f"{today.isoformat()}; advisory, not a failure). Land the smoke test "
-                    f"or re-date {bl_id} in {cbi.BACKLOG_REL}."
-                )
+            targets = ", ".join(sorted({d.isoformat() for d in deadlines}))
+            passed.append(f"{bl_id} OPEN, target {targets}")
+            due = cbi.overdue_deadline(deadlines, today)
+            if due is not None:
+                lapses.append(Lapse(skill_name, line_no, bl_id, due))
         if len(passed) == len(cited):
             info.append(f"  PASS  {skill_name}  (line {line_no})  →  cites {', '.join(passed)}")
 
-    return failures, info, warnings
+    return failures, info, lapses
+
+
+def lapse_warning_lines(lapses: list[Lapse], today: datetime.date,
+                        github_actions: bool = False) -> list[str]:
+    """The lapsed-target warning, ASCII only, visible on every runner the way W1's is:
+    check_backlog_integrity.advisory_summary_lines gives the `NOTE  ` line pre-commit
+    shows on a pass and, under GitHub Actions, the `::warning` annotation; one `WARN`
+    line per lapse follows for a direct run."""
+    if not lapses:
+        return []
+    entries = ", ".join(f"{lp.skill} -> {lp.bl_id} (target {lp.due.isoformat()})"
+                        for lp in lapses)
+    summary = (f"{len(lapses)} ALLOWLIST exemption(s) cite a backlog item past its "
+               f"target: {entries} (as of {today.isoformat()}; advisory, BL-451)")
+    out = cbi.advisory_summary_lines(
+        "smoke-test exemptions", summary, "Smoke-test exemptions (advisory)",
+        "Land the smoke test or re-date the item in docs/backlog.md.", github_actions)
+    out.extend(
+        f"WARN  ALLOWLIST entry {lp.skill!r} (line {lp.line_no}) cites {lp.bl_id}, whose "
+        f"target {lp.due.isoformat()} has passed (as of {today.isoformat()}; advisory, "
+        f"not a failure). Land the smoke test or re-date {lp.bl_id} in {cbi.BACKLOG_REL}."
+        for lp in lapses)
+    return out
 
 
 def _get_tracked_paths(repo_root: Path) -> set[str]:
@@ -485,16 +534,19 @@ def main() -> int:
     self_source = Path(__file__).resolve().read_text(encoding="utf-8")
     backlog_path = repo_root / cbi.BACKLOG_REL
     backlog_text = backlog_path.read_text(encoding="utf-8") if backlog_path.is_file() else ""
-    bl_failures, bl_info, bl_warnings = check_allowlist_bl_references(self_source, backlog_text)
+    today = _today()
+    bl_failures, bl_info, lapses = check_allowlist_bl_references(
+        self_source, backlog_text, today)
     failures = failures + bl_failures
     info = info + bl_info
 
     for msg in info:
         print(msg)
-    if bl_warnings:
+    warn_lines = lapse_warning_lines(
+        lapses, today, github_actions=bool(os.environ.get("GITHUB_ACTIONS")))
+    if warn_lines:
         print()
-        for w in bl_warnings:
-            print(w)
+        print("\n".join(warn_lines))
 
     if failures:
         print()
