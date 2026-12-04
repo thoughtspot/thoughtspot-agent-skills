@@ -1,0 +1,151 @@
+"""Resolve one property from base (B), current (C) and proposed (P) under a master mode
+(design: "Master modes" and "What counts as "no value""). Pure functions, stdlib only.
+
+Modes: "a" source master, replace; "b" source master, keep ThoughtSpot extras;
+"c" ThoughtSpot master, augment. B, C and P are normalised first (so a defaulted path's
+absent key reads as its default), and every comparison goes through `same`.
+
+`supplied` says whether the source can express the property at all; a missing P with
+`supplied=True` is "no value", which is "no opinion" in modes b and c unless a base shows
+the source cleared a value ThoughtSpot still holds.
+"""
+from __future__ import annotations
+
+from dataclasses import dataclass
+
+from .missing import MISSING, is_missing, normalise, same
+
+MODES = ("a", "b", "c")
+
+
+@dataclass(frozen=True)
+class Resolution:
+    """`value` is normalised (MISSING when the result is no value). `origin` is one of
+    "unchanged" (C and P agree), "source", "thoughtspot", "both" or "unknown origin"
+    (no base, so who changed what cannot be told). `overwrote_thoughtspot` marks a
+    ThoughtSpot value the result replaces that was, or may have been, edited there."""
+
+    value: object
+    origin: str
+    overwrote_thoughtspot: bool
+    why: str
+
+
+@dataclass(frozen=True)
+class _State:
+    path: str
+    column_type: str | None
+    base: object
+    current: object
+    proposed: object
+    has_base: bool
+
+    def same(self, x, y) -> bool:
+        return same(self.path, x, y, column_type=self.column_type)
+
+
+def _state(path, column_type, base, current, proposed, has_base) -> _State:
+    base, current, proposed = (normalise(path, v, column_type=column_type)
+                               for v in (base, current, proposed))
+    return _State(path, column_type, base, current, proposed, has_base)
+
+
+def _check_mode(mode: str) -> None:
+    if mode not in MODES:
+        raise ValueError(f"unknown master mode {mode!r}; expected one of {MODES}")
+
+
+def _origin(s: _State) -> str:
+    if s.same(s.current, s.proposed):
+        return "unchanged"
+    if not s.has_base:
+        return "unknown origin"
+    if s.same(s.base, s.current):
+        return "source"
+    if s.same(s.base, s.proposed):
+        return "thoughtspot"
+    return "both"
+
+
+def _overwrote(s: _State, value) -> bool:
+    if is_missing(s.current) or s.same(value, s.current):
+        return False
+    return not s.has_base or not s.same(s.current, s.base)
+
+
+def _not_supplied(mode: str, s: _State):
+    if mode == "a":
+        return MISSING, "a: the source does not supply this property, so it is cleared"
+    return s.current, "the source does not supply this property; ThoughtSpot's value kept"
+
+
+def _proposed_present(mode: str, s: _State):
+    if mode in ("a", "b"):
+        return s.proposed, f"{mode}: the source has a value"
+    if s.has_base and s.same(s.current, s.base):
+        return s.proposed, "c: ThoughtSpot still holds the last-synced value"
+    if not is_missing(s.current):
+        return s.current, "c: ThoughtSpot has a value"
+    return s.proposed, "c: ThoughtSpot has no value; the source's is used"
+
+
+def _proposed_missing(mode: str, s: _State):
+    if s.has_base and not is_missing(s.base) and s.same(s.current, s.base):
+        return MISSING, "the source cleared the last-synced value and ThoughtSpot kept it"
+    if mode == "a":
+        return MISSING, "a: the source has no value, so it is cleared"
+    return s.current, f"{mode}: the source has no value (no opinion); ThoughtSpot's kept"
+
+
+def _scalar(mode: str, supplied: bool, s: _State):
+    if not supplied:
+        return _not_supplied(mode, s)
+    if not is_missing(s.proposed):
+        return _proposed_present(mode, s)
+    return _proposed_missing(mode, s)
+
+
+def _finish(s: _State, value, why: str) -> Resolution:
+    value = normalise(s.path, value, column_type=s.column_type)
+    return Resolution(value, _origin(s), _overwrote(s, value), why)
+
+
+def resolve_property(path, *, mode, supplied: bool, base, current, proposed,
+                     has_base: bool, column_type=None) -> Resolution:
+    """Resolve a single-valued property per the mode tables."""
+    _check_mode(mode)
+    s = _state(path, column_type, base, current, proposed, has_base)
+    return _finish(s, *_scalar(mode, supplied, s))
+
+
+def _items(v) -> list:
+    return [] if is_missing(v) else list(v)
+
+
+def _union(s: _State):
+    """(C | P) - (B - P) with a base, C | P without; current's order, then new items."""
+    proposed = _items(s.proposed)
+    removed = set(_items(s.base)) - set(proposed) if s.has_base else set()
+    merged = dict.fromkeys(_items(s.current) + proposed)
+    kept = [x for x in merged if x not in removed]
+    if s.has_base:
+        return kept, "union of ThoughtSpot and source, less synonyms the source removed"
+    return kept, "union of ThoughtSpot and source synonyms"
+
+
+def _synonyms(mode: str, supplied: bool, s: _State):
+    if not supplied:
+        return _not_supplied(mode, s)
+    if mode == "a":
+        return s.proposed, "a: the source's synonyms replace ThoughtSpot's"
+    return _union(s)
+
+
+def resolve_synonyms(path, *, mode, supplied: bool, base, current, proposed,
+                     has_base: bool, column_type=None) -> Resolution:
+    """Resolve a synonym list: mode a takes the source's list; b and c take the union,
+    and with a base drop a synonym the source removed (it was in the base, so it was not
+    added in ThoughtSpot). The value is a list, or MISSING when nothing is left."""
+    _check_mode(mode)
+    s = _state(path, column_type, base, current, proposed, has_base)
+    return _finish(s, *_synonyms(mode, supplied, s))
