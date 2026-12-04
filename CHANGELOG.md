@@ -6,7 +6,7 @@ Skill-level changes are tracked in each skill's own `## Changelog` section.
 ---
 
 ## 2026-12-04
-- fix: `ts databricks build-mv` translates a ThoughtSpot `sql_*_op` pass-through in its `{n}` template form (`sql_string_op ( "UPPER({0})" , [T::region] )`), binding each placeholder to its argument's SQL, and accepts only the six row-level names thoughtspot-formula-patterns.md documents: `sql_double_op` and `sql_date_time_op` were refused, and `sql_str_op`, `sql_number_op` and `sql_datetime_op`, which ThoughtSpot does not have, were accepted. A Model from `ts-convert-from-databricks-mv` carrying a pass-through could not be converted back (audit 2026-12-03, finding 9.1). `ts-convert-to-databricks-mv` 1.4.9
+- fix: `ts databricks build-mv` translates a ThoughtSpot `sql_*_op` pass-through in its `{n}` template form (`sql_string_op ( "UPPER({0})" , [T::region] )`), binding each placeholder to its argument's SQL, and accepts only the six row-level names thoughtspot-formula-patterns.md documents: `sql_double_op` and `sql_date_time_op` were refused, and `sql_str_op`, `sql_number_op` and `sql_datetime_op`, none of them in the documented catalogue (only `sql_number_op` has been rejected live, BL-335), were accepted. Every emitted pass-through column gets a `warnings[]` entry, since the template SQL is copied verbatim and is exact only when the source Model's connection is Databricks. A Model from `ts-convert-from-databricks-mv` carrying a pass-through could not be converted back (audit 2026-12-03, finding 9.1). `ts-convert-to-databricks-mv` 1.4.9
 - chore: bump ts-cli to v0.230.1
 
 ## 2026-12-03
