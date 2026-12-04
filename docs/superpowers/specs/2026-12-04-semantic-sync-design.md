@@ -78,7 +78,7 @@ source ──► converter (parse + translate, unchanged) ──► proposed bun
                                                                          ├─► merge engine ──► merged bundle + change report ──► review ──► import
 ThoughtSpot ──► export ──► current bundle ───────────────────────────────┤
 last-sync store ──► base bundle (if any) ────────────────────────────────┘
-                                         after import: merged bundle ──► last-sync store
+                                         after import: proposed bundle ──► last-sync store
 ```
 
 A **bundle** is the Model TML, its Table TMLs, and its Spotter instructions (which are set through the API, not TML).
@@ -230,8 +230,10 @@ Modes a and c are explicit choices.
 
 ## Last-sync store
 
-After a successful import, the merged bundle is saved as the next base, with the formula identity map.
-For the proof of concept it is a local file: `~/.claude/semantic-sync/{profile}/{org}/{model_guid}.json`, holding the bundle, the formula identity map, the source identity and a timestamp.
+After a successful import, the proposed bundle is saved as the next base, with the formula identity map.
+The base is what the source said at the last sync, not what ThoughtSpot holds after import.
+The merge rules compare the source's value now with its value last time; a base taken from ThoughtSpot would hold ThoughtSpot's own edits, and the next sync would undo them without reporting it.
+For the proof of concept it is a local file: `~/.claude/semantic-sync/{profile}/{org}/{model_guid}.json`, holding the proposed bundle, the formula identity map, the source identity and a timestamp.
 A lost file degrades the next sync to two-way; it never blocks it.
 
 For the product, we recommend ThoughtSpot stores the last-synced version with the object, server-side.
