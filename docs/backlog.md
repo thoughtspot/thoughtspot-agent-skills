@@ -81,7 +81,7 @@ are roughly ordered by value÷effort.
 | BL-183 | Validator: dangling `[formula_X]` refs in `ts tml lint` + CA-JSON table refs | with BL-178 |
 | BL-174 | from-Databricks forward leg: `INNER` join type, dropped `format:`, stamped `cardinality:` | next DBX pass |
 | ~~BL-180~~ | ~~from-Snowflake translator ignores `\|\|`→`concat` and NULL-preserving division~~ | DONE (2026-10-07 — the `\|\|` fold and NULL-preserving division, ts-cli v0.163.0) |
-| BL-172 | `check_formula_catalog.py` skips most data rows | next validator pass |
+| BL-172 | `check_formula_catalog.py` skips most data rows | 2026-12-31 |
 | ~~BL-171~~ | ~~Five ts-cli emitters still emit the six non-existent string functions~~ | DONE (2026-07-30) |
 | BL-100 | Bring remaining converters to DBX-from standard (Snowflake pipeline first) | post-audit |
 | ~~BL-064~~ | ~~External audit product-currency fixes (medium-severity residuals)~~ | DONE |
@@ -109,10 +109,10 @@ are roughly ordered by value÷effort.
 | ~~BL-359~~ | ~~Databricks `CAST(x AS BIGINT)` → `to_integer`, which compiles to a 32-bit `CAST(… as int)`: 1e12 comes back 2147483647 (silent, fidelity M2)~~ | DONE (2026-10-07 — ts-cli v0.163.0) |
 | BL-447 | I5: ~~Snowflake SV formula-path and Power BI distinct counts demoted to ATTRIBUTE on text/date columns; `check_converter_parity` requirement C (no literal `COUNT_DISTINCT`)~~ (DONE 2026-11-08); PARTLY DONE: dbt `count_distinct` conversion, requirement D (lint before import) and Tableau merge-mode lint remain | 2026-11-15 |
 | ~~BL-448~~ | ~~Renamed pass-through Snowflake SV fact takes the wrong aggregation (sums customer ids where Cortex Analyst counts distinct)~~ | DONE (2026-11-08) |
-| BL-449 | `thoughtspot-chart-types.md` treats the new charts library as phase 1 and defaults to Legacy; live-verify the 26.10 enum, then schema + generator + lint | PARTIAL — enum read live on a dev build, schema and generator classification done 2026-11-08 (ts-cli v0.209.0); lint unchanged pending a render check; flipping the default library open |
+| BL-449 | `thoughtspot-chart-types.md` treats the new charts library as phase 1 and defaults to Legacy; live-verify the 26.10 enum, then schema + generator + lint | PARTIAL — enum read live on a dev build, schema and generator classification done 2026-11-08 (ts-cli v0.209.0); lint unchanged pending a render check; flipping the default library open; remaining half 2026-12-31 |
 | ~~BL-450~~ | ~~Snowflake spec carry-overs from 2026-09-22: Complete Schema vs live YAML spec (BL-031's emission spec), five mapping findings, `sample_values` forbidden~~ | DONE (2026-11-08) |
 | BL-451 | Smoke-test ALLOWLIST cites closed or unrelated BL items and `check_smoke_tests` passes | 2026-11-15 |
-| BL-460 | Tableau: unknown functions pass through verbatim and are dropped unreported — generic survivor catch | PARTIAL — catch + UNION done 2026-11-08 (ts-cli 0.211.0); remains: mappings after a live check, wrong-arity and nested-LOD survivors, RANK_*/RUNNING_* conversion, 2026-11-30 |
+| BL-460 | Tableau: unknown functions pass through verbatim and are dropped unreported — generic survivor catch | PARTIAL — catch + UNION done 2026-11-08 (ts-cli 0.211.0); remains: mappings after a live check, wrong-arity and nested-LOD survivors, RANK_*/RUNNING_* conversion, 2026-12-31 |
 | ~~BL-545~~ | ~~from-powerbi / from-qlik run `ts tml lint` and `ts tml import` with positional files, which both commands reject, so neither converter has a working lint gate~~ | DONE (2026-11-08) |
 | BL-599 | Qlik `Count(DISTINCT …)` inside a larger expression is emitted untranslated, marked Migrated | 2026-11-30 |
 | BL-553 | Looker filtered `count_distinct` maps to `count_if` (counts rows, not distinct values) | 2026-11-30 |
@@ -311,7 +311,7 @@ are roughly ordered by value÷effort.
 | BL-464 | `model-routing.md` anchor records a legacy model lineup | 2026-12-31 |
 | BL-465 | Repo no-Haiku rule cites a stale reason — re-derive | 2026-12-31 |
 | BL-466 | `check_harness_routing` matches Haiku pins exactly; add Haiku fixtures | 2026-12-31 |
-| BL-467 | Review/audit agents declare no `effort:`; auditor lists stale invariants | 2026-12-31 |
+| BL-467 | Review/audit agents declare no `effort:`; auditor's invariant grep misses EXC1 | 2026-12-31 |
 | BL-468 | ~~`repo-publisher` still runs the dormant stage sync~~ (DONE 2026-11-08: step removed, CoCo runtime retired); re-check its model pin | 2026-12-31 |
 | BL-469 | `ts dbt create/update` token resolver lacks the derived env-var and Keychain-name fallbacks | 2026-12-31 |
 | BL-470 | Keyring fallbacks swallow backend errors as "no credential" | 2026-12-31 |
@@ -391,14 +391,13 @@ are roughly ordered by value÷effort.
 | BL-668 | Formula renames leave references on the old name — parameter clash fixed in 0.228.3 for `build-model`; column clash (`Formula X`) still reads the column (silent wrong number); Tableau column drop unseen by verify; case-only clashes | 2026-12-18 |
 | BL-216 | `ts search` token-search command, built on `audit/usage.py` | 2026-12-31 |
 | BL-680 | `ts alias` Model reference keeps spaces — a spaced Model name is likely a silent no-op | 2026-12-31 |
-| BL-681 | Mapping-row and doc-example gates (disproved functions in any cell, paired `columns[]` in Correct examples, escaped pipes) | 2026-12-31 |
 | BL-682 | Doc and skill-text corrections from the 2026-12-03 audit (Tableau summary bullets, stale examples, `ts connections get`) | 2026-12-31 |
-| BL-683 | Converter batch import policy (Sisense ALL_OR_NONE) and approved-change reporting (Tableau) disagree | 2026-12-31 |
+| BL-683 | Converter batch import policy disagrees (Sisense ALL_OR_NONE) | 2026-12-31 |
 | BL-684 | Snowflake SV docs predate direct many-to-many and materialization GA | 2026-12-31 |
-| BL-686 | ThoughtSpot 26.12 currency: formula-variable types/scope, candlestick — verify before editing | 2026-12-31 |
+| BL-686 | ThoughtSpot 26.12 currency: formula-variable types and scope — verify before editing | 2026-12-31 |
 | BL-687 | Liveboard viz `obj_id` derived three ways; make read-back the rule (Looker half: BL-486) | 2026-12-31 |
-| BL-688 | Qlik smoke passes with no fixture; four tests assert nothing | 2026-12-31 |
 | BL-690 | Qlik Cloud app listing reads one page and swallows auth errors | 2026-12-31 |
+| BL-163 | Validator test coverage; Qlik smoke must fail on a missing fixture (needed before BL-428) | 2027-01-31 |
 
 ### Tier 3 — Opportunistic
 
@@ -576,6 +575,8 @@ are roughly ordered by value÷effort.
 | BL-685 | Revisit ts-security-columns when Column Security Rules reach published objects (27.1) | 2027-01-31 |
 | BL-689 | Code hygiene: dead code, broad excepts, narrow `check_patterns` rules | 2027-01-31 |
 | BL-691 | Chart-builder skills carry 19 identical lines of sandbox JS | 2027-01-31 |
+| BL-681 | Mapping-row and doc-example gates (disproved functions in any cell, paired `columns[]` in Correct examples, escaped pipes) | 2027-01-31 |
+| BL-688 | Four ts-cli tests assert nothing | 2027-01-31 |
 
 ### Tier 4 — Deferred
 
@@ -2842,7 +2843,7 @@ deliberately deferred — `uv tool install --force` re-resolves fresh, but `pip-
 
 ---
 
-## BL-076 — Smoke-test backfills: ts-object-answer-promote + ts-convert-from-tableau `Tier 2`
+## BL-076 — Smoke-test backfills: ts-object-answer-promote + ts-convert-from-tableau + ts-convert-from-powerbi `Tier 2`
 
 **Source:** 2026-07-03 full audit, finding 6.3 — both `check_smoke_tests.py` ALLOWLIST
 exemptions were undated two-bucket violations (comments now reference this item).
@@ -5458,7 +5459,7 @@ quality" surface:
 
 **Target:** opportunistic, next touch of any of the files above.
 
-**2026-12-03 full audit.** Finding 4.5 re-confirms item 4: `ts model promote --all` is passed to `_select_formulas` (`model.py:278`) and never read, so `--all --formula X` promotes only X.
+**2026-12-03 full audit.** Finding 4.5 re-confirms item 4, now dated under BL-689 (2027-01-31): `ts model promote-formula --all` is passed to `_select_formulas` (`model.py:278`) and never read, so `--all --formula X` promotes only X.
 
 ---
 
@@ -5526,7 +5527,7 @@ sheet count rather than accepting whatever comes back.
 following the `test_known_bad_fixtures.py` pattern BL-077 established (git-initialised
 `tmp_path` repos via the existing `_init_git()` helper).
 
-**Target:** opportunistic, highest-line-count validator first.
+**Target:** 2027-01-31 for the Qlik smoke fixture-fail-hard part (dated 2026-12-04; the 2026-12-03 full audit, finding 6.3, re-confirms it and BL-428 waits on it); the rest opportunistic, highest-line-count validator first.
 
 ---
 
@@ -6160,7 +6161,7 @@ first would have mixed an unbounded triage into a scoped fix.
 `tools/ts-cli/` emitter maps. **BL-172 should land first** -- extending a scanner that
 skips 82% of its current input would inherit the same blind spot.
 
-**Target:** next validator pass; before BL-171's validator extension.
+**Target:** 2026-12-31 (dated 2026-12-04; was "next validator pass; before BL-171's validator extension"). The 2026-12-03 full audit's finding 9.11 (BL-681 item 1) depends on it: row S04 of the Qlik mapping is skipped as a header.
 
 ---
 
@@ -15566,7 +15567,7 @@ lines (`~ Updating: ...`, the skill list) are printed before the prompt.
 
 **Target:** 2026-12-31.
 
-**2026-12-03 full audit.** Finding 6.1 re-confirms the six credential-free suites outside `CI_SMOKES`. BL-688 makes the Qlik smoke fail on a missing fixture first.
+**2026-12-03 full audit.** Finding 6.1 re-confirms the six credential-free suites outside `CI_SMOKES`. BL-163 makes the Qlik smoke fail on a missing fixture first.
 
 ## BL-429 — spec C7 remainder — design-issue template, re-measure `Tier 2`
 
@@ -15799,7 +15800,9 @@ Until then the dbt lint gate reports I5 as advisory, so these columns import as 
 
 **Remaining.** Switch the generators' default to the new library (Tableau Step 10-charts, the schema's generator guidance) and emit the 26.10 twins. That needs two things first: the enum read on a release build that reports its version (the SE demo cluster, once its credential is refreshed), and a render check of an `ADVANCED_*` chart with a Color split. `axis_configs` on an `ADVANCED_*` type is dropped on export (2026-06-17), so the series may not survive. `ADVANCED_CANDLESTICK`: in the enum on a dev build; no release note — do not emit. Before adding any added type to the lint's axis set, render a bare tile of it and check that it draws blank. The same check would settle whether the phase-1 `ADVANCED_*` types belong in that set.
 
-**Target:** 2026-11-15 (remaining half).
+**Target:** 2026-12-31 (remaining half). *(Re-dated 2026-12-04: 2026-11-15 lapsed with the remaining half not done; named by the 2026-12-03 full audit, finding 13.3.)*
+
+**2026-12-03 full audit.** Finding 13.3: 26.12 added "Candlestick chart added to new chart library" (GA), the release note this item's `ADVANCED_CANDLESTICK` row waits for. Run a VALIDATE_ONLY import on a released build before emitting it, then update `chart_types.legacy_twin()` and the converters' chart mapping.
 
 ## BL-450 — Snowflake spec carry-overs from the 2026-09-22 sweep: Complete Schema, five mapping findings, `sample_values` — DONE `Tier 1`
 
@@ -15876,7 +15879,7 @@ Follow-ups found here and **not filed** (reported for triage):
 
 **Do.** Add the I11 exception for owner-authored visibility metadata to the invariants doc first, then: list Looker dim PKs visible; move the I6 and `db_column_name` checks into `tml_lint` and delete the private copy; add I10 and I11 rules; add a non-fatal PT1 warning on any `sql_*_aggregate_op`; fix the Tableau example and the coverage-matrix/mapping-doc PT1 claims. Update the CANONICAL-RULE-SET marker.
 
-**Target:** 2026-12-31. *(Re-dated 2026-12-04: the 2026-11-30 target lapsed with the item not started; named again by the 2026-12-03 full audit, finding 9.2, 9.3 and 9.7. No change in scope.)*
+**Target:** 2026-12-31. *(Re-dated 2026-12-04: the 2026-11-30 target lapsed with the item not started; named again by the 2026-12-03 full audit, findings 9.2, 9.3 and 9.7. No change in scope.)*
 
 **2026-12-03 full audit.** Findings 9.2 (Looker still hides dimension keys: `ts-convert-from-looker/SKILL.md:416`, `references/step-6-model-joins.md:64-68` and :132), 9.3 (Tableau SIZE() still reported Migrated with no PT1 note, `tableau/classify.py:74`) and 9.7 (I6 and `db_column_name` still checked only in `databricks/mv_tml.validate_tml_invariants`) re-confirm this item on `5a81a884`. Keep the I11 exception for owner-authored visibility (dbt `ts_hidden`) first, as above, before any `is_hidden` lint finding.
 
@@ -15948,7 +15951,7 @@ Follow-ups found here and **not filed** (reported for triage):
 
 **Widened 2026-11-08** (`docs/audit/2026-11-08-external.md`, findings 13.15–13.17). Raised to Tier 1: this is the third census miss (2026-08-26 13.22, 13.25, now this), and the probe re-confirmed VAR, VARP, STDEVP, CORR, COVAR, COVARP and PERCENTILE, plus LOG2, SPACE and COLLECT, pass through with `validate_output` returning `[]`. Also: Tableau now documents `UNION` as a 16th spatial function, which the Geospatial Policy says it is not. Add it to the census, `_UNMAPPED_FUNCTIONS` (validate.py) and `_GEO_RE` (classify.py), change the count 15 → 16, and fix the "Classifier detection patterns" block, which still says "all 13" and omits PARSE_WKT and NO_CUTOUTS. The generic catch is the priority; the named additions are secondary.
 
-**Target:** 2026-11-30.
+**Target:** 2026-12-31. *(Re-dated 2026-12-04: 2026-11-30 lapsed with the remainder not done; named by the 2026-12-03 full audit, finding 13.13.)*
 
 **Resolution (2026-11-08, partial — ts-cli 0.211.0, ts-convert-from-tableau 1.46.3).** The
 generic survivor catch and the UNION half are done; the mappings are not.
@@ -15991,7 +15994,7 @@ unmapped form says "wrong number of arguments". Deferred: unifying the two call 
 (`validate._unknown_calls`, `traps.output_guard`), which share the catalog and the
 reference grammar but not their keyword handling.
 
-**Remains** (target 2026-11-30 each):
+**Remains** (target 2026-12-31 each):
 
 - Map `VAR`/`VARP` → `variance` (sample or population?), `QUARTER` → `quarter_number` and
   `LOG2` → `log2` only after a live check; never `STDEVP` → `stddev`. `CORR`, `COVAR(P)`,
@@ -16090,7 +16093,7 @@ recommended formula; both are noise questions for roadmap PR 2.3.
 
 **Do.** Add `effort:` to the auditor and per-call effort in `repo-audit.js`; make the auditor discover invariants from the schema headings instead of listing them; add a `check_harness_routing` rule requiring `effort:` on reviewer/auditor agents.
 
-**Target:** 2026-12-31. *(Re-dated 2026-12-04: the 2026-11-30 target lapsed with the item not started; re-confirmed open by the 2026-12-03 full audit, finding 18.3. No change in scope.)*
+**Target:** 2026-12-31. *(Re-dated 2026-12-04: the 2026-11-30 target lapsed. The invariant-discovery half landed in #772 (the auditor greps `^### (I|PT|N|R)[0-9]+`), though that grep misses `### EXC1`; the `effort:` half is not started. Finding 18.3 re-confirms the effort half.)*
 
 **2026-12-03 full audit.** Finding 18.3 sharpens this. `repo-audit.js:46` says to omit `effort` for judgment angles, and the performance, harness, per-platform, synthesis and conversion-consistency (:230) `agent()` calls pass none. An agent with no effort runs at the session's level, so a gate's effort depends on the operator's session, which `model-routing.md:29-31` forbids. Do: `effort: max` on `conversion-consistency-auditor.md`, explicit effort on each judgment `agent()` call, and a validator requiring both.
 
@@ -16157,7 +16160,7 @@ recommended formula; both are noise questions for roadmap PR 2.3.
 
 **Do.** Start the delta at the previous report's **recorded delta end**, not at any commit of the report file: "use the adding commit" still skips what merges between a sweep's base and its report landing (#523, 4252da4, fell between the 2026-09-22 and 2026-10-29 deltas this way and its requested targeted review was never recorded; #683 did the same this cycle, docs only). Record the delta end machine-readably in each report; have the workflow and `check_audit_freshness.py` read it through one shared helper, with a validator that they agree. Also route the outstanding targeted review of #523.
 
-**Target:** 2026-12-31. *(Re-dated 2026-12-04: the 2026-11-30 target lapsed with the item not started; named again by the 2026-12-03 full audit, finding the report's Delta gap note. No change in scope.)*
+**Target:** 2026-12-31. *(Re-dated 2026-12-04: the 2026-11-30 target lapsed with the item not started; named again by the 2026-12-03 full audit (its Delta gap note). No change in scope.)*
 
 ## BL-474 — the Model-vs-Worksheet predicate is written four ways, and two skills contradict each other `Tier 2`
 
@@ -16284,6 +16287,8 @@ recommended formula; both are noise questions for roadmap PR 2.3.
 **Widened 2026-11-08** (`docs/audit/2026-11-08-external.md`, finding 14.2). `ts connections add-tables` pays the same COLUMN-level introspection, and the docstrings of `_fetch_connection_v2` and `get` still claim the hierarchy is populated for SERVICE_ACCOUNT connections, which the 2026-08-26 probe disproved (`.claude/rules/ts-cli.md`). Its "merge without delinking" promise rests on that empty data. Probe first whether the update endpoint replaces or merges the table list: if it replaces, this is a correctness bug, not a wasted call. Correct the docstrings; drop the fetch or refuse on an empty hierarchy. Overlaps BL-095.
 
 **Target:** 2026-12-31.
+
+**2026-12-03 full audit.** Finding 14.4 re-confirms it (`ts-convert-from-tableau/SKILL.md` ~:988; `connections.py` docstring ~:139).
 
 ## BL-486 — ts-convert-from-looker computes the viz obj_id instead of reading it back `Tier 3`
 
@@ -17356,6 +17361,8 @@ Each is a doc or template fix unless noted. None is known to produce a wrong num
 **Target:** 2026-12-31.
 
 **2026-12-03 full audit.** Findings 9.4 (I9 at :404-420 contradicts I13 at :530; `powerbi/build_model.py:272-274` repeats the disproved claim), 9.10 (`ts-convert-from-looker/SKILL.md:423` lists I1–I8 only) and 9.14 (the header's stable-ID sentence omits PT1/PT2; PT1's Applies-to names 3 of 8 from-converters) re-confirm this item.
+
+**2026-12-03 full audit.** The last bullet's "`conversion-consistency-auditor.md:89` still scopes checks to 'I1–I7 and N1'" is stale: #772 made the auditor discover invariants from the schema headings (BL-467 records what remains).
 
 ## BL-550 — `ts load databricks` silently replaces a CSV's rows with synthetic ones — DONE `Tier 2`
 
@@ -20277,6 +20284,8 @@ Items 1, 2, 4 and 5 predate #771. Item 3 is a regression #771 introduced (base c
 
 **Done when.** Each item is fixed with its test or check, or declined here with the reason.
 
+**2026-12-03 full audit.** Finding 9.8 re-confirms item 3 (`ts-convert-from-tableau/SKILL.md:1674`).
+
 ## BL-664 — Follow-ups from the PR #773 review (`ts databricks verify`) `Tier 2`
 
 **Filed:** 2026-11-27. **Source:** review of PR #773 (BL-639). **Target:** 2027-01-31.
@@ -20807,7 +20816,7 @@ and test both examples above.
 
 **What.** `mv_translate._refuse_aggregates_over_lods` (#775) refuses SUM, AVG and COUNT over a partitioned LOD dimension, but `_ROW_SAFE_AGGS` exempts "condition", and `_enclosing_function` stops at the condition before it reaches the aggregate. The exemption is sound only when another argument reads a row-level column. With a literal value, the LOD is the aggregate's only column input. Reproduced on `5a81a884` with `region_total: SUM(source.amount) OVER (PARTITION BY region)`: `COUNT(1) FILTER (WHERE region_total > 100)`, `COUNT(*) FILTER (…)`, `SUM(CASE WHEN … THEN 1 ELSE 0 END)` and `COUNT(CASE WHEN … THEN 1 END)` all translate with no annotation, while `SUM(region_total)` is refused. On the module's own premise, Databricks counts source rows and ThoughtSpot counts regions. Step 11c `ts databricks verify` would likely catch it, but the YAML-files path (BL-641) runs no verify. Coverage-matrix row 103 states the same overbroad rule.
 
-**Do.** Live-probe `count_if ( [LOD] > x , 1 )` with the scratch-Model `ts agentql generate-sql` recipe first (BL-629 lists LOD positions as unprobed). Then treat "condition" as row-safe only when the aggregate also reads a row-level column; otherwise classify by the enclosing aggregate. Add the four literal-branch shapes to the `_LOD_MV` tests and correct coverage-matrix row 103.
+**Do.** Live-probe `count_if ( [LOD] > x , 1 )` with the scratch-Model `ts agentql generate-sql` recipe first (BL-629 lists LOD positions as unprobed). Then treat "condition" as row-safe only when the aggregate also reads a row-level column; otherwise classify by the enclosing aggregate. Add the four literal-branch shapes, plus `AVG(CASE WHEN region_total > 100 THEN 1 ELSE 0 END)` and `SUM(5) FILTER (WHERE region_total > 100)`, which translate the same way, to the `_LOD_MV` tests and correct coverage-matrix row 103.
 
 ## BL-677 — ts-convert-to-databricks-mv refuses every real `sql_*_op` pass-through `Tier 1`
 
@@ -20829,7 +20838,7 @@ and test both examples above.
 
 **Filed:** 2026-12-04. **Source:** `docs/audit/2026-12-03-full.md`, finding 4.1. **Target:** 2026-12-31.
 
-**What.** `sv_window._parse_partition_cols` (:142-144) splits on a raw comma. `SUM(orders.AMOUNT) OVER (PARTITION BY DATE_TRUNC('MONTH', orders.ORDER_DATE))` comes back TRANSLATED as `group_sum ( [ORDERS::AMOUNT] , [ORDERS::DATE_TRUNC('MONTH'] , [ORDERS::ORDER_DATE)] )`, with no review flag. ORDER BY uses a paren-aware splitter and refuses expression keys (#776). `sv_window._split_top_level` (:169) is not quote-aware either, and at least four `_split_top_level` copies (sv_window, snowflake_ops, qlik/functions, databricks/mv_expr) plus `formula_common._split_top_level_args` differ in quote handling (the BL-196 class).
+**What.** `sv_window._parse_partition_cols` (:142-144) splits on a raw comma. `SUM(orders.AMOUNT) OVER (PARTITION BY DATE_TRUNC('MONTH', orders.ORDER_DATE))` comes back TRANSLATED as `group_sum ( [ORDERS::AMOUNT] , [ORDERS::DATE_TRUNC('MONTH'] , [ORDERS::ORDER_DATE)] )`, with no review flag. ORDER BY uses a paren-aware splitter and refuses expression keys (#776). `sv_window._split_top_level` (:169) is not quote-aware either, and at least four `_split_top_level` copies (sv_window, snowflake_ops, qlik/functions, databricks/mv_expr) plus `formula_common._split_top_level_args` differ in quote handling (the BL-200 / BL-376 / BL-597 class).
 
 **Do.** Split with a quote- and paren-aware splitter, refuse non-identifier partition items, and test a function-call key and a quoted-literal key. Consolidating the copies onto `formula_common` can follow as its own PR.
 
@@ -20841,36 +20850,34 @@ and test both examples above.
 
 **Do.** Probe a Model with a space in its name through `ts alias`. If confirmed, use the exported Model's root `obj_id` (the export already runs in `ts alias export`) or `tml_common.derive_viz_obj_id`, with a regression test.
 
-## BL-681 — mapping-row and doc-example gates from the 2026-12-03 audit `Tier 2`
+## BL-681 — mapping-row and doc-example gates from the 2026-12-03 audit `Tier 3`
 
-**Filed:** 2026-12-04. **Source:** `docs/audit/2026-12-03-full.md`, findings 9.11, 9.15 and 4.4, and Codification opportunity 4. The converter lint gates the same sweep proposed (9.2, 9.3, 9.7, 9.9) are already BL-454 and BL-217. **Target:** 2026-12-31.
+**Filed:** 2026-12-04. **Source:** `docs/audit/2026-12-03-full.md`, findings 9.11, 9.15 and 4.4, and Codification opportunity 4. The converter lint gates the same sweep proposed (9.2, 9.3, 9.7, 9.9) are already BL-454 and BL-217. **Target:** 2027-01-31.
 
 **Do.**
-1. **Disproved functions anywhere in a mapping row (9.11).** Extend `check_formula_catalog` beyond the ThoughtSpot column, outside `sql_*_op` templates; fix `qlik-thoughtspot-formula-translation.md:202` (row S04), which recommends `upper()` and `lower()`.
+1. **Disproved functions anywhere in a mapping row (9.11).** Needs BL-172 first: `check_formula_catalog.py:138-142` skips any row containing "thoughtspot" as a header, and row S04 says "ThoughtSpot has no built-in capitalize", so it is skipped before any cell is read. Then extend the check beyond the ThoughtSpot column, outside `sql_*_op` templates, and fix `qlik-thoughtspot-formula-translation.md:202` (row S04), which recommends `upper()` and `lower()`.
 2. **"Correct" examples declare paired `columns[]` (9.15).** Fix `lookml-tml-rules.md:166` and `ts-convert-from-looker/references/step-5-tml-generation.md:129` (which also puts `properties: column_type: MEASURE` inside `formulas[]`), then add a YAML-fence scan: a block labelled Correct that declares `formulas[]` must declare the paired `columns[]`.
 3. **Escaped pipes (4.4).** Split mapping rows on `(?<!\\)\|` in `check_formula_catalog` and `check_mapping_code_sync.row_class`, with a test.
 
 ## BL-682 — doc and skill-text corrections from the 2026-12-03 audit `Tier 2`
 
-**Filed:** 2026-12-04. **Source:** `docs/audit/2026-12-03-full.md`, findings 9.13, 13.13, 14.1, 14.4, 14.6 and 5.2. Findings 9.4, 9.10 and 9.14 (the I9/I13 contradiction, Looker's I1–I8 list, the stale stable-ID and Applies-to lists) are already BL-549. **Target:** 2026-12-31.
+**Filed:** 2026-12-04. **Source:** `docs/audit/2026-12-03-full.md`, findings 9.13, 13.13, 14.1, 14.6 and 5.2. Findings 9.4, 9.10 and 9.14 (the I9/I13 contradiction, Looker's I1–I8 list, the stale stable-ID and Applies-to lists) are already BL-549, and 14.4 (`ts connections get` in the Tableau skill, the `connections.py` docstring) is BL-485. **Target:** 2026-12-31.
 
 **Do.**
 - **9.13.** Remove `sql_string_op` from the example "could not be translated" reasons in `ts-to-snowflake-rules.md:230`.
 - **14.1.** Rewrite the four "formerly untranslatable, now mapped" bullets in `tableau-formula-translation.md:1356-1359` to match the tier table (~:1077-1090) and `tableau/functions.py:95`.
-- **13.13.** Add `TIMESTAMP_TO_USEC` and `USEC_TO_TIMESTAMP` (BigQuery only) to the connector-function census in `tableau-formula-translation.md` (~:1364-1406); mark LOG2 BigQuery-only; bump the anchor.
-- **14.4.** Drop `ts connections get` from `ts-convert-from-tableau/SKILL.md` (~:988), and correct the `connections.py` docstring (~:139) that says SERVICE_ACCOUNT returns the hierarchy.
+- **13.13.** Add `TIMESTAMP_TO_USEC` and `USEC_TO_TIMESTAMP` (BigQuery only) to the connector-function census in `tableau-formula-translation.md` (~:1364-1406); mark LOG2 BigQuery-only (BL-460's LOG2 remainder is the same row); bump the anchor.
 - **14.6.** Reword `ts-dependency-manager/SKILL.md` (~:445, ~:809) to batch export and delete where per-object attribution is not needed.
 - **5.2.** Cite BL-492 in `ts-convert-from-dbt/SKILL.md` Step 10.3 and dbt open-item #4, and align the helper name.
 
-## BL-683 — converter batch import policy and approved-change reporting disagree across converters `Tier 2`
+## BL-683 — converter batch import policy disagrees across converters (Sisense ALL_OR_NONE) `Tier 2`
 
-**Filed:** 2026-12-04. **Source:** `docs/audit/2026-12-03-full.md`, findings 9.6 and 9.8. **Target:** 2026-12-31.
+**Filed:** 2026-12-04. **Source:** `docs/audit/2026-12-03-full.md`, finding 9.6. Finding 9.8 (Tableau reports an approved meaning change as Migrated) is BL-663 item 3. **Target:** 2026-12-31.
 
 **What.**
-- 9.6: Sisense imports every Table and the Model with `--policy ALL_OR_NONE` (`SKILL.md:97-98`, :126, :235); Qlik and Power BI use PARTIAL. `ts-tml-import-gate.md:67` says ALL_OR_NONE rolls back the batch while still returning success GUIDs, "making the failure silent".
-- 9.8: Tableau's fix cycle (`SKILL.md:1674`) reports an approved meaning change as Migrated. R1 (invariants :970-972) says it is reported as approximated, with the difference.
+- 9.6: Sisense imports every Table and the Model with `--policy ALL_OR_NONE` (`SKILL.md:97-98`, :126, :235); Qlik and Power BI use PARTIAL. `agents/shared/schemas/ts-tml-import-gate.md:66` says ALL_OR_NONE rolls back the batch while still returning success GUIDs, "making the failure silent".
 
-**Do.** Pick one policy for multi-object converter batches, state it in the import-gate doc, and align Sisense. Split Tableau's success branch into Migrated (same meaning) and Approximated (approved change, difference recorded).
+**Do.** Pick one policy for multi-object converter batches, state it in the import-gate doc, and align Sisense.
 
 ## BL-684 — Snowflake semantic-view docs predate direct many-to-many and materialization GA `Tier 2`
 
@@ -20890,15 +20897,14 @@ and test both examples above.
 
 **Do.** When 27.1 ships: probe the attribute-based rule TML/REST shape and whether a Primary-Org rule applies in secondary Orgs, then add a third mechanism option to Steps 6/7 and `references/mechanism-decision.md`, and an exception to `CSR_BLOCKED`. Check `ts-publish-orgs` Step 12 and BL-145 at the same time.
 
-## BL-686 — ThoughtSpot 26.12 currency: formula-variable types and scope, candlestick chart `Tier 2`
+## BL-686 — ThoughtSpot 26.12 currency: formula-variable types and scope `Tier 2`
 
-**Filed:** 2026-12-04. **Source:** `docs/audit/2026-12-03-full.md`, findings 13.2 and 13.3. **Target:** 2026-12-31.
+**Filed:** 2026-12-04. **Source:** `docs/audit/2026-12-03-full.md`, finding 13.2. Finding 13.3 (candlestick now has a 26.12 release note) is BL-449's `ADVANCED_CANDLESTICK` remainder. **Target:** 2026-12-31.
 
-**What.** Both come from the public 26.12 release notes only, whose wording got ahead of the shipped scope for 13.1 (BL-685). Verify before editing.
-- 13.2: `thoughtspot-formula-patterns.md:1029-1045` excludes BOOLEAN from formula-variable types and sets values at Org / User / Model level. The 26.12 note lists boolean and adds group scope. The "Formula Context vs RLS Context" table (:1109-1118) may need Column Security Rules as a third `ts_var()` context, but the same note is the one that over-read 13.1: do not add it before 27.1 ships and BL-685 confirms it.
-- 13.3: `thoughtspot-chart-types.md:169` says not to emit candlestick for want of a release note; 26.12 has one.
+**What.** It comes from the public 26.12 release notes only, whose wording got ahead of the shipped scope for 13.1 (BL-685). Verify before editing.
+- 13.2: `thoughtspot-formula-patterns.md:1029-1045` excludes BOOLEAN from formula-variable types and sets values at Org / User / Model level. The 26.12 note lists boolean and adds group scope. The "Formula Context vs RLS Context" table (:1109-1118) may need Column Security Rules as a third `ts_var()` context, but the 26.12 notes' wording got ahead of the shipped scope for that feature (13.1): do not add it before 27.1 ships and BL-685 confirms it.
 
-**Do.** Check the variable enum spelling and any group-scope field with `get-rest-api-reference(createVariable / updateVariableValues)`. Run a VALIDATE_ONLY import of `ADVANCED_CANDLESTICK` on a released build before changing `chart_types.legacy_twin()` or any converter's chart mapping. Edit, then advance both anchors.
+**Do.** Check the variable enum spelling and any group-scope field with `get-rest-api-reference(createVariable / updateVariableValues)`. Edit, then advance the anchor.
 
 ## BL-687 — Liveboard viz `obj_id` is derived three different ways; make read-back the rule `Tier 2`
 
@@ -20908,24 +20914,23 @@ and test both examples above.
 
 **Do.** Make read-back (the import response `objId`, or `ts tml export --include-obj-id`) the rule in every skill, with derivation as the fallback; Looker adopts Tableau's read-back step.
 
-## BL-688 — the Qlik smoke passes with no fixture; four tests assert nothing `Tier 2`
+## BL-688 — four ts-cli tests assert nothing `Tier 3`
 
-**Filed:** 2026-12-04. **Source:** `docs/audit/2026-12-03-full.md`, findings 6.3 and 6.4. Finding 6.1 (six credential-free smoke suites run in no CI job) is already BL-428. **Target:** 2026-12-31.
+**Filed:** 2026-12-04. **Source:** `docs/audit/2026-12-03-full.md`, finding 6.4. Findings 6.1 (six credential-free smoke suites run in no CI job) and 6.3 (the Qlik smoke passes with no fixture) are already BL-428 and BL-163. **Target:** 2027-01-31.
 
 **What.**
-- 6.3: `smoke_ts_convert_from_qlik.py` exits 0 with SKIP when `SqliteApp.qvf` is missing and accepts an empty Liveboard output.
 - 6.4: `test_tables_command.py::test_happy_path_no_rls_still_exits_zero` and `::test_happy_path_successful_two_pass_rls_still_exits_zero` collect `calls` and never assert; `test_dependency_command.py::test_a_backup_from_before_the_org_was_recorded_still_restores` and `test_tml_commands.py::test_exit_code_zero_when_nothing_skipped` check only the exit code.
 
-**Do.** Make the Qlik smoke fail on a missing fixture and assert at least one `liveboard.*.tml` before BL-428 adds it to `CI_SMOKES`. Assert on payloads or recorded calls in the four tests.
+**Do.** Assert on payloads or recorded calls in the four tests.
 
 ## BL-689 — code hygiene from the 2026-12-03 audit: dead code, broad excepts, narrow pattern rules `Tier 3`
 
-**Filed:** 2026-12-04. **Source:** `docs/audit/2026-12-03-full.md`, findings 1.1, 4.3, 4.5 and 5.3. Finding 14.5 (`migrate/discover.connection_names`) is already BL-593, and 4.5's dead `ts model promote --all` is item 4 of BL-161. **Target:** 2027-01-31.
+**Filed:** 2026-12-04. **Source:** `docs/audit/2026-12-03-full.md`, findings 1.1, 4.3, 4.5 and 5.3. Finding 14.5 (`migrate/discover.connection_names`) is already BL-593, and 4.5's dead `--all` flag is also item 4 of BL-161, which has no date, so it is tracked here. **Target:** 2027-01-31.
 
 **Do.**
 - **1.1.** Delete `docs/research/formula-test-cases/scripts/eval_pycel.py`, `inspect_fods.py` and `inspect_xlsx.py` (named by no tracked file; replaced by `tools/formula-fidelity/`), or name them in the folder README as historical.
 - **4.3.** `report._read_erd_assets` (:75) and `audit/erd._load_shared_parse_model` (:26) catch `Exception` and return None, so the report silently ships without its ERD tab. Catch only a missing file or directory.
-- **4.5.** Remove the unused `excel/functions._ifs_agg(first_is_value)` and the unused imports `tabber_hidden` (`sisense/target_answers.py:44`) and `signal` (`validate/run_smoke_tests.py:29`). Consider vulture at `--min-confidence 100` as a per-PR gate.
+- **4.5.** `ts model promote-formula --all` (`commands/model.py:54`) is passed to `_select_formulas` (`model.py:278`) and never read, so `--all --formula X` promotes only X; fix it (closes BL-161 item 4). Remove the unused `excel/functions._ifs_agg(first_is_value)` and the unused imports `tabber_hidden` (`sisense/target_answers.py:44`) and `signal` (`validate/run_smoke_tests.py:29`). Consider vulture at `--min-confidence 100` as a per-PR gate.
 - **5.3.** Widen `check_patterns.py` check 5 beyond `requests.*` to `urllib.request`, `httpx` and `curl` with a bearer header against `/api/rest/2.0/`.
 
 ## BL-690 — Qlik Cloud app listing reads one page and swallows auth errors `Tier 2`
