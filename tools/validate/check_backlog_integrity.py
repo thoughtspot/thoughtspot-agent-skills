@@ -45,12 +45,16 @@ exactly one Target line, so a per-section count rule never fires, and renumberin
 to satisfy Rule 1 leaves the misattachment in place. The mitigation is procedural
 — see CLAUDE.md: never resolve docs/backlog.md by accepting both sides.
 
-Warning W1 (BL-471, first slice) — OPEN items whose target date has passed, and
-OPEN items with no ISO-date target. ADVISORY: printed under its own WARNING
-headings, never counted as a problem, never changes the exit code. Many items
-carry event-style targets by design ("next Tableau pass"), so a failing gate would
-block every PR; the point is that an overdue date is no longer silent (the
-2026-12-03 audit found 10+ items past 2026-11-30, reported three sweeps running).
+Warning W1 (BL-471, first slice) — OPEN items whose target date has passed, OPEN
+items with no ISO-date target, and, on a line of their own, OPEN Tier 4 (Deferred)
+items that carry only an event trigger. ADVISORY: printed after the rules' output,
+never counted as a problem, never changes the exit code (its printing is guarded,
+and its output is ASCII so no stdout encoding can make it raise). Many items carry
+event-style targets by design ("next Tableau pass"), so a failing gate would block
+every PR; the point is that an overdue date stops being silent (BL-471). A passing
+run's output is hidden by pre-commit and folded by CI, so W1 also prints one
+`NOTE  backlog targets: ...` summary line (pre-commit shows `NOTE ` lines on a pass)
+and, under GitHub Actions, one `::warning` annotation with the same counts.
 `--today YYYY-MM-DD` fixes the reference date (default: the real today).
 
 How W1 decides OPEN and the target, given the two places backlog.md records them
@@ -58,31 +62,43 @@ How W1 decides OPEN and the target, given the two places backlog.md records them
 column is a Trigger) and the `## BL-NNN` sections (a `**Status:**` line and a
 `**Target:**` line, sometimes inline in the Filed paragraph):
 
-  * CLOSED if ANY source says so — the index row is struck through (`~~BL-NNN~~`)
-    or its Target cell leads with a closure word (DONE, RESOLVED, RETIRED, ...);
-    the heading's last dash-separated segment leads with one ("— DONE `Tier 1`",
-    "`Tier 2` -- **RESOLVED 2026-07-31**"); the `**Status:**` value leads with one;
-    or the Target value leads with a check mark. Closure words count only in
-    upper case and only in the LEAD position, so a title saying "fixed" or a
-    Tableau keyword like FIXED is not a status, and "OPEN — items 1 and 2 are
-    DONE" stays open. PARTIAL / PARTLY / PARTIALLY is always open.
+  * CLOSED if ANY source says so: the index row is struck through (`~~BL-NNN~~`);
+    or one of these is a bare closure phrase — the index row's Target cell, the
+    heading's last " — " / " -- " segment ("— DONE `Tier 1`", "`Tier 2` --
+    **RESOLVED 2026-07-31**"), or the `**Status:**` value; or the Target value is a
+    check mark followed by one ("✅ done").
+    A bare closure phrase is an upper-case closure word (DONE, RESOLVED, CLOSED,
+    RETIRED, FIXED, COMPLETE(D), SUPERSEDED, SHIPPED, DELIVERED) that IS the status:
+    optionally followed by a date, "in PR #N", or one parenthesised note, then the
+    end of the value or a separator (em dash, "--", ".", ":", ","). Anything else
+    after the word is a qualifier or a title and leaves the item OPEN: "DONE in
+    part", "DONE 2026-07-28 for the three filed skills", "FIXED with an empty
+    dimension list drops rows", "fixed for Snowflake; Databricks still open"
+    (lower case is prose). The words partial, partly, partially, "in part",
+    scoped, "still open", "remains open" and "not yet" anywhere in the value also
+    leave it OPEN ("RESOLVED (partly)", "DONE (scoped)"). When in doubt the item is
+    reported, never silently closed.
     Any-source-closes is deliberate: when the index and the section disagree the
-    section's closure is usually the newer edit, and a warning here must not
-    nag about finished work. Reporting the disagreement itself is the next slice
-    of BL-471, not this one.
-  * TARGET is the section's `**Target:**` value when it STARTS with an ISO date,
-    else the index row's Target cell when that starts with one. The section wins
-    a disagreement: it is where the target is re-dated with its reason. A date
-    later in the value ("after the 2026-10-29 audit fixes") is not a deadline, and
-    a struck-through date (`~~2026-08-31~~`) is not a live one.
-  * Overdue = today is after the target. No ISO target = reported as missing,
-    except items the index (or the heading's `Tier N` tag) puts in Tier 4,
-    Deferred, whose triggers are event-style by design.
+    section's closure is usually the newer edit, and a warning must not nag about
+    finished work. Reporting the disagreement itself is the next slice of BL-471.
+  * TARGET is read from the section's `**Target:**` value, else from the index
+    row's Target cell. Struck-through text is dropped first (so the live date after
+    `~~2026-10-31~~` counts) and parenthesised notes are ignored ("2026-11-30
+    (re-dated 2026-10-29, ...)"). A date is a deadline when it opens the value or
+    follows "by", "before", "until", "or", "due" or "Target:" ("Assess feasibility
+    by 2026-09-30; ship by 2026-12-31", "next pass, or 2026-12-31, whichever comes
+    first"); any other date is context ("after the 2026-10-29 audit fixes"). The
+    section wins a disagreement: it is where the target is re-dated.
+  * Overdue = the earliest deadline is before today (several deadlines: the
+    earliest that has passed). No deadline = "no ISO-date target", or the separate
+    Tier 4 line when the index (or, with no index row, the heading's `Tier N` tag)
+    puts the item in Tier 4.
 
 Exit codes:
   0 — all rules pass (W1 warnings may still print)
   1 — at least one violation
-  2 — the check could not run (git unavailable or refused); NOT a pass
+  2 — the check could not run (git unavailable or refused), or `--today` is not
+      a YYYY-MM-DD date; NOT a pass
 
 Run manually:
     python3 tools/validate/check_backlog_integrity.py --root .
@@ -91,6 +107,7 @@ from __future__ import annotations
 
 import argparse
 import datetime
+import os
 import re
 import subprocess
 import sys
@@ -278,64 +295,122 @@ def conflict_markers(root: Path) -> list[str]:
 
 
 # ---------------------------------------------------------------------------
-# Warning W1 (BL-471, first slice) — overdue and non-date targets on OPEN items.
+# Warning W1 (BL-471, first slice) - overdue and non-date targets on OPEN items.
 # Advisory only: never changes the exit code. See the module docstring for the
 # OPEN / target resolution rules.
 # ---------------------------------------------------------------------------
 
-ISO_DATE_RE = re.compile(r"(\d{4})-(\d{2})-(\d{2})")
+ISO_DATE_RE = re.compile(r"\d{4}-\d{2}-\d{2}")
 TARGET_RE = re.compile(r"\*\*Target:\*\*([^\n]*)")
 STATUS_RE = re.compile(r"\*\*Status:\*\*([^\n]*)")
 TIER_RE = re.compile(r"`Tier (\d)`")
 INDEX_TIER_RE = re.compile(r"^### Tier (\d)", re.M)
 INDEX_ROW_ID_RE = re.compile(r"BL-[A-Za-z0-9]+(?:-[A-Za-z0-9]+)*")
+STRUCK_RE = re.compile(r"~~.*?~~")
+CODE_SPAN_RE = re.compile(r"`[^`]*`")
 
-# Upper-case closure words. Matched as whole words and upper-case only, so a title
-# that merely says "fixed" or "complete" in prose is not read as a status.
+# A closure phrase: an upper-case closure word that is the WHOLE status, optionally
+# followed by "BY DESIGN [CHANGE]", "in/via [PR] #N", a date, and one parenthesised
+# note, and then the end of the value or a separator (em dash, "--", ".", ":", ","),
+# after which anything goes. Any other word after the closure word ("DONE in part",
+# "FIXED with an empty dimension list", "fixed for Snowflake;") is a qualifier or a
+# title, and the item stays OPEN. Case-sensitive on purpose: a lower-case "fixed"
+# is prose. The parenthesised note may run to the end of the line, because a long
+# Status wraps onto the next line before its ")" closes.
 CLOSED_WORDS = ("DONE", "RESOLVED", "CLOSED", "RETIRED", "FIXED", "COMPLETE",
                 "COMPLETED", "SUPERSEDED", "SHIPPED", "DELIVERED")
-CLOSED_WORD_RE = re.compile(r"\b(" + "|".join(CLOSED_WORDS) + r")\b")
-# A partial closure is still open: "PARTIAL", "PARTLY DONE", "PARTIALLY RESOLVED".
-PARTIAL_RE = re.compile(r"\bPART(IAL|LY|IALLY)\b", re.I)
+_CLOSURE_SRC = (
+    r"(?:" + "|".join(CLOSED_WORDS) + r")\b"
+    r"(?:\s+BY\s+DESIGN(?:\s+CHANGE)?)?"
+    r"(?:\s+(?:in|via)\s+(?:PR\s+)?#\d+)?"
+    r"(?:\s*,?\s*\d{4}-\d{2}-\d{2})?"
+    r"(?:\s*\((?P<note>[^()]*)(?:\)|$))?"
+    r"[\s*]*(?:$|—|--|[.:,])"
+)
+CLOSURE_RE = re.compile(_CLOSURE_SRC)
+CLOSURE_ANYCASE_RE = re.compile(_CLOSURE_SRC, re.I)  # only after a check mark
+# Anywhere in a closing value, these keep the item OPEN: "PARTIAL", "PARTLY DONE",
+# "RESOLVED (partially)", "DONE (scoped)", "DONE - S16 still open".
+QUALIFIER_RE = re.compile(
+    r"\b(?:partial|partly|partially|in part|scoped|still open|remains? open|not yet)\b",
+    re.I,
+)
 
-# Tier 4 is "Deferred" and its index column is a Trigger, not a Target: event
-# triggers are its design, so a missing ISO date there is not reported.
+# A date in a target value is a deadline only when it opens the value or follows
+# one of these words: "by 2026-11-15", "or 2026-12-31, whichever comes first",
+# "Target: 2026-12-31". Anything else is context: "after the 2026-10-29 audit
+# fixes", "fixed 2026-08-07", "the first target, 2026-10-31, passed".
+DEADLINE_LEAD_RE = re.compile(
+    r"(?:^|\b(?:by|before|until|or|due|target:))[\s*`]*$", re.I)
+
+# Tier 4 is "Deferred" and its index column is a Trigger, not a Target. Its items
+# without an ISO date are listed on their own line, not with the rest.
 DEFERRED_TIER = "4"
 
 
-def _strip_markup(text: str) -> str:
-    """Leading emphasis, code ticks, check marks and whitespace off a field value."""
-    return text.strip().lstrip("*`✅ \t").strip()
+def _strip_lead(text: str) -> str:
+    """Leading emphasis, code ticks and whitespace off a field value."""
+    return text.strip().lstrip("*` \t\u2705").strip()
 
 
-def _leading_date(text: str) -> datetime.date | None:
-    """The ISO date a target value STARTS with, or None.
-
-    Start-only on purpose: "after the 2026-10-29 audit fixes" carries a date that
-    is not a deadline. A struck-through date (`~~2026-08-31~~ Completed …`) is not
-    a live target either, and `_strip_markup` leaves the `~~` in place so it fails
-    this match.
-    """
-    m = ISO_DATE_RE.match(_strip_markup(text))
+def _is_closure(value: str, any_case: bool = False) -> bool:
+    """True when `value` (a Status value, an index Target cell, a heading's last
+    segment, or what follows a check mark) is a bare closure phrase."""
+    text = _strip_lead(value)
+    m = (CLOSURE_ANYCASE_RE if any_case else CLOSURE_RE).match(text)
     if not m:
-        return None
+        return False
+    return not QUALIFIER_RE.search(text)
+
+
+def _check_mark_closure(target_value: str) -> bool:
+    """A Target value that is a check mark followed by a closure phrase, in any
+    case ("**Target:** ✅ done"). "✅ (a) shipped; (b) ..." is not one: the item
+    is half done and stays OPEN."""
+    text = target_value.strip().lstrip("*` \t")
+    if not text.startswith("✅"):
+        return False
+    return _is_closure(text[1:], any_case=True)
+
+
+def _heading_closed(after_id: str) -> bool:
+    """A heading closes the item only when its LAST " — " / " -- " segment is a
+    bare closure phrase: "— DONE `Tier 1`", "`Tier 2` -- **RESOLVED 2026-07-31**".
+    Code spans are dropped first so a `Tier N` tag is never the lead. A title that
+    happens to start a segment with a closure word ("— FIXED with an empty
+    dimension list drops rows") is not a status. Split on the literal separators:
+    a `\\s+` pattern is quadratic on a long run of spaces."""
+    text = CODE_SPAN_RE.sub("", after_id).rstrip()
+    for sep in (" — ", " -- "):
+        text = text.split(sep)[-1]
+    return _is_closure(text)
+
+
+def _to_date(token: str) -> datetime.date | None:
     try:
-        return datetime.date(int(m.group(1)), int(m.group(2)), int(m.group(3)))
+        return datetime.date.fromisoformat(token)
     except ValueError:
         return None
 
 
-def _says_closed(text: str) -> bool:
-    """True when a status-bearing fragment declares the item closed."""
-    return bool(CLOSED_WORD_RE.search(text)) and not PARTIAL_RE.search(text)
+def _deadlines(value: str) -> list[datetime.date]:
+    """Every ISO date in a target value that reads as a deadline.
 
-
-def _status_closed(value: str) -> bool:
-    """A `**Status:**` value closes the item only when it LEADS with a closure word:
-    "OPEN — items 1 and 2 are DONE" is open; "databricks-mv fixed (#315); OTHER…"
-    is open."""
-    head = _strip_markup(value).split()[:1]
-    return bool(head) and _says_closed(head[0].upper())
+    Struck-through text (`~~2026-10-31~~`) is dropped first, so the live date after
+    a re-date opens the value and counts. Parenthesised text is a note, never a
+    deadline ("2026-11-30 (re-dated 2026-10-29, ...)"). Of what is left, a date
+    counts when it opens the value or follows a deadline word (DEADLINE_LEAD_RE).
+    """
+    text = STRUCK_RE.sub(" ", value)
+    text = re.sub(r"\([^()]*\)?", " ", text)
+    out: list[datetime.date] = []
+    for m in ISO_DATE_RE.finditer(text):
+        if not DEADLINE_LEAD_RE.search(text[:m.start()]):
+            continue
+        date = _to_date(m.group(0))
+        if date is not None:
+            out.append(date)
+    return out
 
 
 def index_rows(text: str) -> dict[str, dict]:
@@ -374,7 +449,7 @@ def index_rows(text: str) -> dict[str, dict]:
 
 def backlog_sections(text: str) -> dict[str, str]:
     """`## BL-NNN` section bodies (heading line included), keyed by id. First wins
-    on a duplicate — Rule 1 reports duplicates separately."""
+    on a duplicate - Rule 1 reports duplicates separately."""
     out: dict[str, str] = {}
     for chunk in re.split(r"(?m)^(?=## )", text):
         m = HEADING_RE.match(chunk)
@@ -383,64 +458,62 @@ def backlog_sections(text: str) -> dict[str, str]:
     return out
 
 
-def target_report(text: str, today: datetime.date) -> tuple[list[tuple[str, str, int]], list[str]]:
-    """W1 — (overdue, missing) for the OPEN items in a backlog text.
+def _is_closed(row: dict | None, heading_tail: str, status: str | None,
+               target_value: str) -> bool:
+    """Any source closing the item closes it (see the module docstring)."""
+    return (
+        (row is not None and row["struck"])
+        or (row is not None and _is_closure(row["target"]))
+        or _heading_closed(heading_tail)
+        or (status is not None and _is_closure(status))
+        or _check_mark_closure(target_value)
+    )
 
-    overdue: (id, ISO target, days past) sorted most overdue first.
-    missing: ids of OPEN items with no ISO-date target, Tier 4 excepted.
+
+def target_report(
+    text: str, today: datetime.date,
+) -> tuple[list[tuple[str, str, int]], list[str], list[str]]:
+    """W1 - (overdue, missing, deferred) for the OPEN items in a backlog text.
+
+    overdue:  (id, ISO target, days past), most overdue first. With several
+              deadlines in one target, the earliest one that has passed.
+    missing:  ids of OPEN items with no ISO-date deadline, Tier 1-3 or untiered.
+    deferred: the same for Tier 4 (Deferred) items, whose triggers are
+              event-style by design - listed separately, never dropped.
     """
     sections = backlog_sections(text)
     index = index_rows(text)
     overdue: list[tuple[str, str, int]] = []
     missing: list[str] = []
+    deferred: list[str] = []
     for bl_id in sorted(set(sections) | set(index), key=_id_sort_key):
         body = sections.get(bl_id, "")
         row = index.get(bl_id)
         heading = body.split("\n", 1)[0]
-        heading_status = heading.split(bl_id, 1)[-1] if heading else ""
+        heading_tail = heading.split(bl_id, 1)[-1] if heading else ""
         status = STATUS_RE.search(body)
         target_line = TARGET_RE.search(body)
         target_value = target_line.group(1) if target_line else ""
 
-        closed = (
-            (row is not None and row["struck"])
-            or (row is not None and _status_closed(row["target"]))
-            or _heading_closed(heading_status)
-            or (status is not None and _status_closed(status.group(1)))
-            or target_value.strip().lstrip("*").strip().startswith("✅")
-        )
-        if closed:
+        if _is_closed(row, heading_tail, status.group(1) if status else None,
+                      target_value):
             continue
 
-        due = _leading_date(target_value)
-        if due is None and row is not None:
-            due = _leading_date(row["target"])
-        if due is None:
+        dates = _deadlines(target_value)
+        if not dates and row is not None:
+            dates = _deadlines(row["target"])
+        if not dates:
             tier = row["tier"] if row is not None else ""
             if not tier:
                 tm = TIER_RE.search(heading)
                 tier = tm.group(1) if tm else ""
-            if tier != DEFERRED_TIER:
-                missing.append(bl_id)
+            (deferred if tier == DEFERRED_TIER else missing).append(bl_id)
             continue
-        days = (today - due).days
-        if days > 0:
-            overdue.append((bl_id, due.isoformat(), days))
+        passed = sorted(d for d in dates if d < today)
+        if passed:
+            overdue.append((bl_id, passed[0].isoformat(), (today - passed[0]).days))
     overdue.sort(key=lambda r: (-r[2], _id_sort_key(r[0])))
-    return overdue, missing
-
-
-def _heading_closed(after_id: str) -> bool:
-    """A heading closes the item only when its LAST dash-separated segment leads
-    with a closure word: "— DONE `Tier 1`", "`Tier 2` -- **RESOLVED 2026-07-31**".
-
-    Matching anywhere in the heading is wrong: BL-660's title says "a whole-table
-    FIXED LOD" — a Tableau keyword, upper-case, and the item is open. Code spans
-    are dropped first so a `Tier N` tag or a quoted identifier is never the lead.
-    """
-    segments = re.split(r"\s+(?:—|--)\s+", re.sub(r"`[^`]*`", "", after_id))
-    lead = _strip_markup(segments[-1]).split()[:1] if segments else []
-    return bool(lead) and _says_closed(lead[0].rstrip(":,."))
+    return overdue, missing, deferred
 
 
 def _id_sort_key(bl_id: str) -> tuple[int, str]:
@@ -448,28 +521,69 @@ def _id_sort_key(bl_id: str) -> tuple[int, str]:
     return (int(m.group(1)) if m else 10**9, bl_id)
 
 
-def print_target_warnings(
-    overdue: list[tuple[str, str, int]], missing: list[str], today: datetime.date,
-) -> None:
-    """W1 output. Advisory: the caller never folds this into the exit code."""
+def _wrapped_ids(ids: list[str]) -> list[str]:
+    lines, line = [], "  "
+    for bl_id in ids:
+        if len(line) + len(bl_id) + 1 > 88:
+            lines.append(line.rstrip())
+            line = "  "
+        line += bl_id + " "
+    lines.append(line.rstrip())
+    return lines
+
+
+def target_warning_lines(
+    overdue: list[tuple[str, str, int]], missing: list[str], deferred: list[str],
+    today: datetime.date, github_actions: bool = False,
+) -> list[str]:
+    """W1 output, ASCII only so no stdout encoding can make it raise.
+
+    The `NOTE ` summary line is the one pre-commit shows for a passing check
+    (scripts/pre-commit.sh, run_check); the `::warning` line is a GitHub Actions
+    annotation, which stays visible when run_checks.py folds a PASS into a group.
+    """
+    if not (overdue or missing or deferred):
+        return []
+    summary = (f"{len(overdue)} OPEN backlog item(s) past their target, "
+               f"{len(missing)} with no ISO-date target, {len(deferred)} Tier 4 "
+               f"trigger-only (as of {today.isoformat()}; advisory, BL-471)")
+    out = [f"NOTE  backlog targets: {summary}"]
+    if github_actions:
+        out.append(f"::warning title=Backlog targets (advisory)::{summary}. "
+                   "Run tools/validate/check_backlog_integrity.py for the lists.")
     if overdue:
-        print(f"WARNING (advisory, not a failure) — {len(overdue)} OPEN backlog "
-              f"item(s) past their target as of {today.isoformat()}:")
-        for bl_id, due, days in overdue:
-            print(f"  ! {bl_id}  target {due}  ({days} day{'s' if days != 1 else ''} overdue)")
-        print("  Re-date each with a one-line reason, or close it; see BL-471.")
+        out.append(f"WARNING (advisory, not a failure) - {len(overdue)} OPEN backlog "
+                   f"item(s) past their target as of {today.isoformat()}:")
+        out.extend(f"  ! {bl_id}  target {due}  ({days} day{'s' if days != 1 else ''} overdue)"
+                   for bl_id, due, days in overdue)
+        out.append("  Re-date each with a one-line reason, or close it; see BL-471.")
     if missing:
-        print(f"WARNING (advisory, not a failure) — {len(missing)} OPEN backlog "
-              "item(s) with no ISO-date target (event-style or none; Tier 4 excepted):")
-        line = "  "
-        for bl_id in missing:
-            if len(line) + len(bl_id) + 1 > 88:
-                print(line.rstrip())
-                line = "  "
-            line += bl_id + " "
-        print(line.rstrip())
-    if overdue or missing:
-        print()
+        out.append(f"WARNING (advisory, not a failure) - {len(missing)} OPEN backlog "
+                   "item(s) with no ISO-date target (event-style or none):")
+        out.extend(_wrapped_ids(missing))
+    if deferred:
+        out.append(f"NOTE: {len(deferred)} OPEN Tier 4 (Deferred) item(s) carry only "
+                   "an event trigger, by design:")
+        out.extend(_wrapped_ids(deferred))
+    return out
+
+
+def emit_target_warnings(text: str, today: datetime.date) -> None:
+    """Compute and print W1. Never raises: a bug or an unprintable stdout here must
+    not change the exit code of the gate it rides along with."""
+    try:
+        lines = target_warning_lines(
+            *target_report(text, today), today,
+            github_actions=bool(os.environ.get("GITHUB_ACTIONS")),
+        )
+        if lines:
+            print()
+            print("\n".join(lines))
+    except Exception as exc:  # noqa: BLE001 - advisory output must never fail the gate
+        try:
+            print(f"NOTE  backlog target warning could not run: {type(exc).__name__}")
+        except Exception:  # noqa: BLE001
+            pass
 
 
 def main() -> int:
@@ -495,9 +609,15 @@ def main() -> int:
         print(f"--today must be YYYY-MM-DD, got {args.today!r}", file=sys.stderr)
         return 2
 
-    # W1 is advisory: printed first, never part of `problems`, never the exit code.
-    print_target_warnings(*target_report(_read(root, BACKLOG_REL), today), today)
+    rc = run_rules(root, args.base)
+    # W1 is advisory: printed after the rules, never part of their verdict, and
+    # emit_target_warnings() never raises, so it cannot change `rc`.
+    emit_target_warnings(_read(root, BACKLOG_REL), today)
+    return rc
 
+
+def run_rules(root: Path, base: str | None) -> int:
+    """Rules 1-4. Returns the exit code (see the Exit codes block)."""
     problems: list[str] = []
 
     dups = duplicate_headings(root)
@@ -522,7 +642,7 @@ def main() -> int:
         markers = conflict_markers(root)
         # Rule 4 shares the guard: an unresolvable base raises GitUnavailable and
         # exits 2 ("could not run"), never 0. See the Exit codes block.
-        collisions = id_novelty_violations(root, args.base) if args.base else []
+        collisions = id_novelty_violations(root, base) if base else []
     except GitUnavailable as exc:
         # Rule 1 may have already found real violations above (problems is
         # populated before this try block runs) — print them rather than
@@ -550,7 +670,7 @@ def main() -> int:
 
     if collisions:
         problems.append(
-            f"BL id introduced here but already taken on {args.base} — Rule 4:")
+            f"BL id introduced here but already taken on {base} — Rule 4:")
         problems.extend(f"  ✗ {bl_id}" for bl_id in collisions)
         problems.append("  Both branches allocated from the same highest-id fencepost.")
         problems.append("  Nothing conflicts in git, because the two entries land in")
@@ -578,8 +698,8 @@ def main() -> int:
     # run that never made one is the false confidence these gates exist to stop —
     # the same slip was shipped and then fixed twice in check_version_sync.
     scope = "no duplicate BL ids, no dangling citations, no conflict markers"
-    if args.base:
-        scope += f", no id colliding with {args.base}"
+    if base:
+        scope += f", no id colliding with {base}"
     print(f"Backlog integrity clean: {scope}.")
     return 0
 

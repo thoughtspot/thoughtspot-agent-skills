@@ -341,149 +341,286 @@ def test_cli_exits_2_when_conflict_markers_rule_hits_git_unavailable(tmp_path, m
 #
 # Same Rule 2 trap as above: every placeholder id below is built by _bl(), never
 # written as a contiguous literal, so this file cites nothing undefined.
+#
+# Each fixture item isolates ONE rule: a closed item is closed by exactly one
+# source and is otherwise open with a past target, so removing that rule makes it
+# reappear as overdue; an open item is a known-bad wording that a looser rule
+# would silently close.
 # ---------------------------------------------------------------------------
 
 import datetime
 
 TODAY = datetime.date(2026, 12, 4)
+PAST = "2026-11-01"  # 33 days before TODAY
 
 
 def _bl(n: int) -> str:
     return "BL" + "-" + f"{900 + n}"
 
 
+# (n, index row or None, heading tail, body lines)
+# index row: (struck, target cell, tier)
+W1_ITEMS = [
+    # --- closed, each by one source only ---------------------------------------
+    (1, (True, PAST, "2"), "struck index row only `Tier 2`",
+     ["**Status:** OPEN.", f"**Target:** {PAST}."]),
+    (2, (False, "DONE (2026-11-20)", "2"), "index Target cell only `Tier 2`",
+     ["**Status:** OPEN.", f"**Target:** {PAST}."]),
+    (3, None, "heading only `Tier 2` -- **RESOLVED 2026-11-02**",
+     [f"**Target:** {PAST}."]),
+    (4, None, "heading only, plain — DONE `Tier 3`",
+     [f"**Target:** {PAST}."]),
+    (5, None, "status only `Tier 3`",
+     ["**Status:** DONE (2026-11-03, PR #1).", f"**Target:** {PAST}."]),
+    (6, None, "check-mark target only `Tier 3`",
+     ["**Status:** OPEN.", "**Target:** ✅ done"]),
+    (7, None, "status with a check mark and a PR ref `Tier 3`",
+     ["**Status:** ✅ DONE in PR #229 (ts-cli v0.1.0).", f"**Target:** {PAST}."]),
+    (8, None, "status resolved by design `Tier 3`",
+     ["**Status:** RESOLVED BY DESIGN CHANGE 2026-07-28 — see the spec.",
+      f"**Target:** {PAST}."]),
+    # --- open: known-bad wordings a looser rule would close ---------------------
+    (20, (False, "—", "3"), "half done, check mark on the done half `Tier 3`",
+     ["**Status:** PARTIAL — (a) DONE (2026-07-11, ts-cli v0.47.0).",
+      "**Target:** ✅ (a) shipped; (b) alongside the next converter."]),
+    (21, None, "done in part `Tier 3`",
+     ["**Status:** DONE in part (2026-11-04, ts-audit 3.17.0); S16 remains.",
+      f"**Target:** {PAST}."]),
+    (22, None, "done, partially `Tier 3`",
+     ["**Status:** DONE (partially) — (b) remains.", f"**Target:** {PAST}."]),
+    (23, None, "a partial heading `Tier 3` — RESOLVED (partly)",
+     [f"**Target:** {PAST}."]),
+    (24, None, "lower-case status `Tier 3`",
+     ["**Status:** fixed: the Snowflake half, see #12.", f"**Target:** {PAST}."]),
+    (25, None, "Tableau LOD — FIXED with an empty dimension list drops rows `Tier 2`",
+     ["**Status:** OPEN.", f"**Target:** {PAST}."]),
+    (26, None, "done for some of it `Tier 3`",
+     ["**Status:** DONE 2026-07-28 for the three filed skills — two remain.",
+      f"**Target:** {PAST}."]),
+    (27, None, "a qualifier in the check-mark target `Tier 3`",
+     ["**Status:** OPEN.", "**Target:** ✅ done (partly)."]),
+    # --- targets -----------------------------------------------------------------
+    (40, (False, "2026-12-31", "2"), "section re-dated earlier than the index `Tier 2`",
+     ["**Status:** OPEN.", "**Target:** 2026-11-30."]),
+    (41, (False, "2026-11-30 (re-dated 2026-10-29; was due by 2026-10-15)", "2"),
+     "index-only target with a parenthesised note `Tier 2`", ["**Status:** OPEN."]),
+    (42, None, "deadline after 'by' `Tier 2`", ["**Target:** by 2026-11-15."]),
+    (43, None, "live date after a struck one `Tier 2`",
+     ["**Target:** ~~2026-10-31~~ 2026-11-20 (re-dated)."]),
+    (44, (False, "demand-driven", "4"), "two deadlines, in Tier 4 `Tier 4`",
+     ["**Status:** Open",
+      "**Target:** Assess feasibility by 2026-09-30; ship first recipe by 2026-12-31."]),
+    (45, None, "future deadline after 'or' `Tier 2`",
+     ["**Target:** next Tableau skill touch, or 2026-12-31, whichever comes first."]),
+    (46, None, "a date that is context, not a deadline `Tier 2`",
+     ["**Target:** after the 2026-10-29 audit fixes."]),
+    (47, None, "re-dated, with the lapsed date in prose `Tier 2`",
+     ["**Filed:** 2026-10-01. **Target:** 2027-01-31. Re-dated 2026-11-18: the first "
+      "target, 2026-10-31, passed."]),
+    (48, None, "future target `Tier 2`", ["**Target:** 2027-01-31."]),
+    (49, (False, "next Tableau pass", "2"), "event-style `Tier 2`",
+     ["**Target:** next Tableau pass."]),
+    (50, (False, "demand-driven", "4"), "deferred, index tier `Tier 4`", []),
+    (52, None, "two passed deadlines `Tier 2`",
+     ["**Target:** High-severity items by 2026-07-15. Medium-severity items by 2026-09-30."]),
+    (51, None, "deferred, heading tier only `Tier 4`",
+     ["**Target:** when data access is available."]),
+]
+
+CLOSED_IDS = [1, 2, 3, 4, 5, 6, 7, 8]
+
+
 def _w1_backlog() -> str:
-    a, b, c, d, e, f, g, h, i, j = (_bl(n) for n in range(1, 11))
-    return f"""# Backlog
-
-## Priority index
-
-### Tier 2 — Schedule soon
-
-| Item | Summary | Target |
-|---|---|---|
-| {a} | overdue by its section | 2026-12-31 |
-| {b} | future target | 2027-01-31 |
-| ~~{c}~~ | ~~struck through only: section says OPEN, target cell is a date~~ | 2026-11-15 |
-| {d} | event-style target | next Tableau pass |
-| {g} | index-only row, past date | 2026-11-30 (re-dated, audit 6.6) |
-| {h} | title carries an upper-case keyword | 2026-11-01 |
-
-### Tier 4 — Deferred
-
-| Item | Summary | Trigger |
-|---|---|---|
-| {i} | deferred, event trigger | demand-driven |
-
----
-
-## {a} — section re-dated earlier than the index `Tier 2`
-
-**Status:** OPEN.
-
-**Target:** 2026-11-30.
-
-## {b} — future `Tier 2`
-
-**Filed:** 2026-11-01. **Target:** 2027-01-31.
-
-## {c} — struck in the index `Tier 2`
-
-**Status:** OPEN.
-
-**Target:** 2026-10-01.
-
-## {d} — event-style `Tier 2`
-
-**Target:** next Tableau pass, after the 2026-10-29 audit fixes.
-
-## {e} — closed in its section only `Tier 3` -- **RESOLVED 2026-11-02**
-
-**Target:** 2026-10-15.
-
-## {f} — closed by its Status line `Tier 3`
-
-**Status:** DONE (2026-11-03, PR #1).
-
-**Target:** 2026-10-15.
-
-## {h} — a row compared to a whole-table FIXED LOD `Tier 2`
-
-**Status:** OPEN.
-
-## {j} — partly done is still open `Tier 3` — PARTLY DONE
-
-**Status:** PARTIAL — (a) DONE.
-
-**Target:** ~~2026-08-31~~ moved to the next validator pass.
-"""
+    tiers: dict[str, list[str]] = {}
+    for n, row, _, _ in W1_ITEMS:
+        if row is None:
+            continue
+        struck, target, tier = row
+        cell = f"~~{_bl(n)}~~" if struck else _bl(n)
+        tiers.setdefault(tier, []).append(f"| {cell} | summary | {target} |")
+    out = ["# Backlog", "", "## Priority index", ""]
+    for tier in sorted(tiers):
+        out += [f"### Tier {tier} — x", "", "| Item | Summary | Target |", "|---|---|---|"]
+        out += tiers[tier] + [""]
+    out += ["---", ""]
+    for n, _, heading, body in W1_ITEMS:
+        out += [f"## {_bl(n)} — {heading}", ""]
+        for line in body:
+            out += [line, ""]
+    return "\n".join(out)
 
 
-def test_w1_overdue_iso_target_reported_with_days():
-    overdue, _ = cbi.target_report(_w1_backlog(), TODAY)
-    by_id = {bl_id: (due, days) for bl_id, due, days in overdue}
-
-    # Section target (2026-11-30) beats the index's 2026-12-31.
-    assert by_id[_bl(1)] == ("2026-11-30", 4)
-    # No section: the index row's leading date is the target.
-    assert by_id[_bl(7)] == ("2026-11-30", 4)
-    # An upper-case keyword in a TITLE is not a status: the item stays open.
-    assert by_id[_bl(8)] == ("2026-11-01", 33)
-    # Most overdue first.
-    assert overdue[0][0] == _bl(8)
+def _w1(today: datetime.date = TODAY):
+    overdue, missing, deferred = cbi.target_report(_w1_backlog(), today)
+    return {r[0]: (r[1], r[2]) for r in overdue}, missing, deferred
 
 
-def test_w1_future_target_not_reported():
-    overdue, missing = cbi.target_report(_w1_backlog(), TODAY)
-    assert _bl(2) not in {r[0] for r in overdue}
-    assert _bl(2) not in missing
-    # The target day itself is not yet overdue.
-    overdue_on_day, _ = cbi.target_report(_w1_backlog(), datetime.date(2027, 1, 31))
-    assert _bl(2) not in {r[0] for r in overdue_on_day}
+@pytest.mark.parametrize("n", CLOSED_IDS)
+def test_w1_each_closure_rule_closes_on_its_own(n):
+    overdue, missing, deferred = _w1()
+    assert _bl(n) not in overdue and _bl(n) not in missing and _bl(n) not in deferred
 
 
-def test_w1_struck_index_row_is_not_open():
-    overdue, missing = cbi.target_report(_w1_backlog(), TODAY)
-    assert _bl(3) not in {r[0] for r in overdue}
-    assert _bl(3) not in missing
+@pytest.mark.parametrize("n", [21, 22, 23, 24, 25, 26])
+def test_w1_qualified_or_title_closure_word_stays_open_and_overdue(n):
+    overdue, _, _ = _w1()
+    assert overdue.get(_bl(n)) == (PAST, 33)
 
 
-def test_w1_section_marked_done_or_resolved_is_not_open():
-    overdue, missing = cbi.target_report(_w1_backlog(), TODAY)
-    ids = {r[0] for r in overdue} | set(missing)
-    assert _bl(5) not in ids  # heading: -- **RESOLVED 2026-11-02**
-    assert _bl(6) not in ids  # **Status:** DONE (...)
+def test_w1_half_done_check_mark_target_is_open_and_missing():
+    """BL-111's shape: Status PARTIAL, Target "✅ (a) shipped; (b) ...", index "—"."""
+    _, missing, _ = _w1()
+    assert _bl(20) in missing
 
 
-def test_w1_event_style_and_struck_dates_reported_as_missing():
-    _, missing = cbi.target_report(_w1_backlog(), TODAY)
-    # A date later in the value is not a deadline.
-    assert _bl(4) in missing
-    # PARTIAL stays open; a struck-through date is not a live target.
-    assert _bl(10) in missing
+def test_w1_qualifier_after_a_check_mark_keeps_it_open():
+    _, missing, _ = _w1()
+    assert _bl(27) in missing
 
 
-def test_w1_tier4_deferred_trigger_not_reported_as_missing():
-    _, missing = cbi.target_report(_w1_backlog(), TODAY)
-    assert _bl(9) not in missing
+def test_w1_section_target_beats_index_and_counts_days():
+    overdue, _, _ = _w1()
+    assert overdue[_bl(40)] == ("2026-11-30", 4)
 
 
-def test_w1_cli_warns_but_exits_0(tmp_path):
+def test_w1_index_only_target_ignores_parenthesised_dates():
+    overdue, _, _ = _w1()
+    assert overdue[_bl(41)] == ("2026-11-30", 4)
+
+
+def test_w1_deadline_after_by():
+    overdue, _, _ = _w1()
+    assert overdue[_bl(42)] == ("2026-11-15", 19)
+
+
+def test_w1_live_date_after_a_struck_one():
+    overdue, _, _ = _w1()
+    assert overdue[_bl(43)] == ("2026-11-20", 14)
+
+
+def test_w1_earliest_passed_deadline_and_tier4_is_still_overdue():
+    overdue, _, deferred = _w1()
+    assert overdue[_bl(44)] == ("2026-09-30", 65)
+    assert _bl(44) not in deferred
+
+
+def test_w1_future_deadline_after_or_is_neither_overdue_nor_missing():
+    overdue, missing, _ = _w1()
+    assert _bl(45) not in overdue and _bl(45) not in missing
+
+
+def test_w1_context_date_is_not_a_deadline():
+    overdue, missing, _ = _w1()
+    assert _bl(46) in missing and _bl(46) not in overdue
+
+
+def test_w1_lapsed_date_in_re_date_prose_is_not_a_deadline():
+    overdue, missing, _ = _w1()
+    assert _bl(47) not in overdue and _bl(47) not in missing
+
+
+def test_w1_future_target_not_reported_and_target_day_is_not_overdue():
+    overdue, missing, _ = _w1()
+    assert _bl(48) not in overdue and _bl(48) not in missing
+    on_day, _, _ = _w1(datetime.date(2027, 1, 31))
+    assert _bl(48) not in on_day
+
+
+def test_w1_event_style_target_reported_as_missing():
+    _, missing, _ = _w1()
+    assert _bl(49) in missing
+
+
+def test_w1_tier4_without_a_date_is_listed_separately_not_dropped():
+    _, missing, deferred = _w1()
+    for n in (50, 51):  # by the index's tier, and by the heading tag alone
+        assert _bl(n) in deferred and _bl(n) not in missing
+
+
+def test_w1_two_passed_deadlines_report_the_earliest():
+    overdue, _, _ = _w1()
+    assert overdue[_bl(52)] == ("2026-07-15", 142)
+
+
+def test_w1_most_overdue_first():
+    overdue = cbi.target_report(_w1_backlog(), TODAY)[0]
+    assert overdue[0][0] == _bl(52)
+
+
+def _cli(root: Path, *extra: str, env: dict | None = None) -> subprocess.CompletedProcess:
+    return subprocess.run(
+        [sys.executable, str(VALIDATE / "check_backlog_integrity.py"),
+         "--root", str(root), "--today", "2026-12-04", *extra],
+        capture_output=True, text=True, env=env,
+    )
+
+
+def _w1_repo(tmp_path: Path) -> Path:
     _init_repo(tmp_path)
     _write(tmp_path, "docs/backlog.md", _w1_backlog())
     _commit_all(tmp_path)
+    return tmp_path
 
-    result = subprocess.run(
-        [sys.executable, str(VALIDATE / "check_backlog_integrity.py"),
-         "--root", str(tmp_path), "--today", "2026-12-04"],
-        capture_output=True, text=True,
-    )
+
+def _env(**overrides: str) -> dict:
+    import os
+    env = {k: v for k, v in os.environ.items() if k != "GITHUB_ACTIONS"}
+    env.update(overrides)
+    return env
+
+
+def test_w1_cli_warns_after_the_rules_and_exits_0(tmp_path):
+    result = _cli(_w1_repo(tmp_path), env=_env())
 
     assert result.returncode == 0, result.stdout + result.stderr
-    assert "3 OPEN backlog item(s) past their target as of 2026-12-04" in result.stdout
-    assert f"{_bl(1)}  target 2026-11-30  (4 days overdue)" in result.stdout
-    assert "2 OPEN backlog item(s) with no ISO-date target" in result.stdout
-    assert "Backlog integrity clean" in result.stdout
+    out = result.stdout
+    assert out.index("Backlog integrity clean") < out.index("NOTE  backlog targets:")
+    # The one line pre-commit shows on a pass.
+    note = [line for line in out.splitlines() if line.startswith("NOTE ")]
+    assert note == ["NOTE  backlog targets: 12 OPEN backlog item(s) past their target, "
+                    "4 with no ISO-date target, 2 Tier 4 trigger-only "
+                    "(as of 2026-12-04; advisory, BL-471)"]
+    assert f"{_bl(40)}  target 2026-11-30  (4 days overdue)" in out
+    assert "::warning" not in out
+    out.encode("ascii")  # ASCII only, so no stdout encoding can make it raise
+
+
+def test_w1_cli_annotates_under_github_actions(tmp_path):
+    result = _cli(_w1_repo(tmp_path), env=_env(GITHUB_ACTIONS="true"))
+
+    assert result.returncode == 0
+    warnings = [l for l in result.stdout.splitlines() if l.startswith("::warning")]
+    assert len(warnings) == 1 and "12 OPEN backlog item(s) past their target" in warnings[0]
+
+
+def test_w1_cli_survives_an_ascii_stdout(tmp_path):
+    result = _cli(_w1_repo(tmp_path), env=_env(PYTHONIOENCODING="ascii"))
+    assert result.returncode == 0, result.stderr
+
+
+def test_w1_never_changes_the_exit_code_when_it_crashes(tmp_path, monkeypatch, capsys):
+    root = _w1_repo(tmp_path)
+
+    def _boom(text, today):
+        raise RuntimeError("simulated W1 bug")
+
+    monkeypatch.setattr(cbi, "target_report", _boom)
+    monkeypatch.setattr(sys, "argv", ["check_backlog_integrity.py", "--root", str(root)])
+
+    assert cbi.main() == 0
+    assert "NOTE  backlog target warning could not run: RuntimeError" in capsys.readouterr().out
+
+
+def test_w1_still_prints_when_a_rule_fails(tmp_path):
+    _init_repo(tmp_path)
+    _write(tmp_path, "docs/backlog.md",
+           (FIXTURES / "backlog_dup_bl171.md").read_text() + "\n" + _w1_backlog())
+    _commit_all(tmp_path)
+
+    result = _cli(tmp_path, env=_env())
+
+    assert result.returncode == 1
+    assert "NOTE  backlog targets:" in result.stdout
 
 
 def test_w1_cli_rejects_a_malformed_today(tmp_path):
@@ -498,3 +635,4 @@ def test_w1_cli_rejects_a_malformed_today(tmp_path):
     )
 
     assert result.returncode == 2
+    assert "--today must be YYYY-MM-DD, got '04/12/2026'" in result.stderr
