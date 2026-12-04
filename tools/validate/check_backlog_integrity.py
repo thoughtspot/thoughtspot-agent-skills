@@ -483,8 +483,9 @@ def _deadlines(value: str) -> list[datetime.date]:
 def index_rows(text: str) -> dict[str, dict]:
     """Rows of the `## Priority index` tier tables, keyed by BL id.
 
-    Each value: {"struck": bool, "target": str, "tier": str}. The first id in the
-    row's first cell is the row's id; the last cell is its Target (Tier 4: Trigger).
+    Each value: {"struck": bool, "target": str, "tier": str, "line": str}. The first
+    id in the row's first cell is the row's id; the last cell is its Target (Tier 4:
+    Trigger); "line" is the whole row as written.
     """
     start = text.find("\n## Priority index")
     if start < 0:
@@ -510,6 +511,7 @@ def index_rows(text: str) -> dict[str, dict]:
             "struck": cells[0].startswith("~~"),
             "target": cells[-1],
             "tier": tier,
+            "line": line,
         })
     return rows
 
@@ -561,6 +563,34 @@ def _classify(row: dict | None, heading_tail: str, statuses: list[str],
     return "closed" if _section_says_closed(heading_tail, statuses, targets) else "open"
 
 
+class ItemStatus(NamedTuple):
+    state: str                       # "closed", "open" or "disagree" (see _classify)
+    deadlines: list[datetime.date]   # every ISO deadline in its target, possibly none
+    tier: str                        # "1".."4", or "" when neither index nor heading says
+
+
+def item_status(bl_id: str, sections: dict[str, str], index: dict[str, dict]) -> ItemStatus:
+    """How W1 reads one item: OPEN or not, its deadlines, and its tier, by the rules in
+    the module docstring. `sections` and `index` come from backlog_sections() and
+    index_rows(). Shared with check_smoke_tests.py, which resolves the BL item each
+    smoke-test ALLOWLIST exemption cites (BL-451) - one reading of the backlog, not two.
+    """
+    body = sections.get(bl_id, "")
+    row = index.get(bl_id)
+    heading = body.split("\n", 1)[0]
+    heading_tail = heading.split(bl_id, 1)[-1] if heading else ""
+    targets = field_values(body, "Target")
+    state = _classify(row, heading_tail, field_values(body, "Status"), targets)
+    dates = [d for t in targets for d in _deadlines(t)]
+    if not dates and row is not None:
+        dates = _deadlines(row["target"])
+    tier = row["tier"] if row is not None else ""
+    if not tier:
+        tm = TIER_RE.search(heading)
+        tier = tm.group(1) if tm else ""
+    return ItemStatus(state, dates, tier)
+
+
 def target_report(text: str, today: datetime.date) -> TargetReport:
     """W1 for a backlog text.
 
@@ -574,26 +604,16 @@ def target_report(text: str, today: datetime.date) -> TargetReport:
     index = index_rows(text)
     report = TargetReport([], [], [], [])
     for bl_id in sorted(set(sections) | set(index), key=_id_sort_key):
-        body = sections.get(bl_id, "")
-        row = index.get(bl_id)
-        heading = body.split("\n", 1)[0]
-        heading_tail = heading.split(bl_id, 1)[-1] if heading else ""
-        targets = field_values(body, "Target")
-        state = _classify(row, heading_tail, field_values(body, "Status"), targets)
-        if state == "closed":
+        status = item_status(bl_id, sections, index)
+        if status.state == "closed":
             continue
-        if state == "disagree":
+        if status.state == "disagree":
             report.section_closed.append(bl_id)
             continue
 
-        dates = [d for t in targets for d in _deadlines(t)]
-        if not dates and row is not None:
-            dates = _deadlines(row["target"])
+        dates = status.deadlines
         if not dates:
-            tier = row["tier"] if row is not None else ""
-            if not tier:
-                tm = TIER_RE.search(heading)
-                tier = tm.group(1) if tm else ""
+            tier = status.tier
             (report.deferred if tier == DEFERRED_TIER else report.missing).append(bl_id)
             continue
         passed = sorted(d for d in dates if d < today)
