@@ -590,7 +590,7 @@ are roughly ordered by value÷effort.
 | BL-104 | Evaluate DBX BI compatibility mode | evaluation item |
 | BL-113 | Live provisioning step for load smoke | next SF live session |
 | BL-114 | Document export_with_column_aliases | GA or skill need |
-| BL-119 | Smoke test for ts-convert-from-sisense | first Sisense bundle |
+| BL-119 | Sisense smoke test: cover the parse → build-model path (build-liveboard is covered) | next change to the Sisense parse or build-model path |
 | ~~BL-134~~ | ~~Smoke test for ts-object-model-alias~~ | DONE (feat/ts-object-model-alias) |
 | BL-236 | `lint_tml` crashes on a non-string `joins[].with` instead of reporting it | next validator pass |
 | BL-237 | `sv_build_sv.py` still classifies `data_panel_column_groups` as a `properties` key | next Snowflake pass |
@@ -3855,22 +3855,16 @@ validators PR rather than bundled.
 
 ---
 
-## BL-119 — Write a smoke test for `ts-convert-from-sisense` `Tier 4`
+## BL-119 — Sisense smoke test: cover the parse → build-model path `Tier 4`
 
-**Filed:** 2026-07-17.
+**Filed:** 2026-07-17. **Re-scoped:** 2026-12-04.
 **Source:** new wip skill `ts-convert-from-sisense` (Sisense offline-bundle → ThoughtSpot).
-**Affects:** `tools/smoke-tests/smoke_ts_convert_from_sisense.py` (new);
-`tools/validate/check_smoke_tests.py` (ALLOWLIST entry).
-**Status:** OPEN.
+**Affects:** `tools/smoke-tests/smoke_ts_convert_from_sisense.py`.
+**Status:** OPEN, re-scoped. Part done: `tools/smoke-tests/smoke_ts_convert_from_sisense.py` (#672) runs without credentials and the skill is off the `check_smoke_tests.py` ALLOWLIST, so the exemption this item was filed to end is gone. Its precondition, Sisense open-item #1, was verified on 2026-07-21.
 
-`ts-convert-from-sisense` (wip) has an `ALLOWLIST` exemption in check_smoke_tests.py; this
-backlog item is the dated exit that exemption's comment references. Author
-`tools/smoke-tests/smoke_ts_convert_from_sisense.py` once a captured Sisense bundle fixture
-(`{dashboard, widgets, datamodel}`) exists and the shared liveboard emitter
-(`ts_cli.tableau.liveboard.build_from_spec`, open-item #2) has landed so the full
-`parse → build-model → build-liveboard` chain can be exercised end-to-end.
+**What is left.** The item asked for the whole `parse → build-model → build-liveboard` chain. The existing smoke runs only `ts sisense build-liveboard --target-model` against a pre-built synthetic Model, so the path that parses a bundle and builds a fresh Model has no smoke coverage. Extend the smoke, or add a second offline case, to run parse and build-model on a synthetic bundle and assert the Model it emits.
 
-**Target:** first live end-to-end verification against a captured Sisense bundle (open-item #1).
+**Target:** the next change to the Sisense parse or build-model path. *(Re-scoped 2026-12-04: the original smoke test and the ALLOWLIST exit landed in #672; only the build-model path remains.)*
 ## BL-120 — Live end-to-end verification for `ts-convert-from-qlik` `Tier 2`
 
 **Filed:** 2026-07-21.
