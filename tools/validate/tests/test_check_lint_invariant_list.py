@@ -111,3 +111,16 @@ class TestSingularity:
             "agents/cli/x/references/open-items.md": "I1/I2/I4/I5/I8 today\n",
         })
         assert _run(root) == 0
+
+    def test_other_worktrees_are_not_scanned(self, tmp_path):
+        """A worktree under .claude/worktrees/ is a whole second checkout; its
+        CHANGELOG and canonical linter would fail the check on every commit."""
+        root = _repo(tmp_path, "I1/I2/I15", {
+            ".claude/worktrees/other/agents/cli/x/SKILL.md": "gate covers I1/I2/I4/I5/I8/I12/I13\n",
+        })
+        assert _run(root) == 0
+
+    def test_tracked_claude_files_are_still_scanned(self, tmp_path):
+        root = _repo(tmp_path, "I1/I2/I15",
+                     {".claude/rules/x.md": "gate covers I1/I2/I4/I5/I8/I12/I13\n"})
+        assert _run(root) == 1
