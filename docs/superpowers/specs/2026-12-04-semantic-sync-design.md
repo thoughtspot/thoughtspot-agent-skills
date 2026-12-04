@@ -180,7 +180,7 @@ A property the source cannot express is never touched in modes b and c, whatever
 | Display name, description, synonyms | Yes | Yes | Yes | Yes |
 | `ai_context` | No | No | Yes (`ts_ai_context`) | Yes |
 | Spotter instructions | Yes (`ai_sql_generation`) | No | No | Yes |
-| Hidden, format, index type | No | No | Yes (`ts_*` tags) | No |
+| Hidden, format, index type | No | Index type on formula measures only (the build writes `DONT_INDEX`) | Yes (`ts_*` tags) | No |
 | Currency, on measures | No | Yes (`format: currency`) | Yes (`ts_*` tags) | No |
 | RLS rules | No | No | Yes (`ts_rls_rules`) | No |
 | Spotter enabled, reference questions | No | No | No | No |
