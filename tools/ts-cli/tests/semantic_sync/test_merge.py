@@ -1,0 +1,655 @@
+"""Item merge: matching, add/keep/remove per mode, the id rewrite, overrides and the
+collision check (design: Part 3 "The merge engine", "Master modes"; plan Review Focus 1,
+3, 4 and 5). The base is the source's last proposed bundle (formula ids already in the
+ids ThoughtSpot holds); current is a ThoughtSpot export. Fixtures are synthetic."""
+import copy
+
+import pytest
+from ts_cli.semantic_sync.bundle import (
+    Bundle,
+    bundle_from_export,
+    bundle_from_tml,
+    get_path,
+    set_path,
+)
+from ts_cli.semantic_sync.merge import MergeError, merge_bundles, rewrite_formula_ids
+from ts_cli.semantic_sync.missing import MISSING
+
+from tests.semantic_sync.fixtures import MODEL_GUID, export_items, model_doc, table_doc
+
+SOURCE = "databricks"
+MODES = ("a", "b", "c")
+AMOUNT = "column:ORDERS::AMOUNT"
+ORDER_COUNT = "formula:formula_Order Count"
+
+DISCOUNT = {"name": "Discount", "column_id": "ORDERS::DISCOUNT",
+            "properties": {"column_type": "MEASURE", "aggregation": "SUM"}}
+MARGIN_FORMULA = {"id": "formula_Margin %", "name": "Margin %",
+                  "expr": "sum ( [ORDERS::PROFIT] ) / sum ( [ORDERS::AMOUNT] )"}
+MARGIN_COLUMN = {"name": "Margin %", "formula_id": "formula_Margin %",
+                 "properties": {"column_type": "MEASURE"}}
+
+
+# --- builders ---------------------------------------------------------------------------
+
+def _current(doc=None, instructions=None) -> Bundle:
+    doc = model_doc() if doc is None else doc
+    return bundle_from_export(export_items(doc, (table_doc("ORDERS"), table_doc("CUSTOMERS"))),
+                              instructions)
+
+
+def _source(doc=None) -> Bundle:
+    """A proposed or base bundle: build-model output, which carries no guid."""
+    return bundle_from_tml(model_doc(guid=None) if doc is None else doc)
+
+
+def _edit(doc, column_name, path, value):
+    for column in doc["model"]["columns"]:
+        if column["name"] == column_name:
+            set_path(column, path, value)
+            return doc
+    raise KeyError(column_name)
+
+
+def _drop_column(doc, column_name):
+    doc["model"]["columns"] = [c for c in doc["model"]["columns"] if c["name"] != column_name]
+    return doc
+
+
+def _with_formula(doc, formula, column):
+    doc["model"]["formulas"].append(copy.deepcopy(formula))
+    if column is not None:
+        doc["model"]["columns"].append(copy.deepcopy(column))
+    return doc
+
+
+def _formula_doc(formulas, *, guid=MODEL_GUID):
+    """A Model whose formulas are each surfaced by one MEASURE column of the same name."""
+    columns = [{"name": "Order Id", "column_id": "ORDERS::ORDER_ID",
+                "properties": {"column_type": "ATTRIBUTE"}}]
+    columns += [{"name": f["name"], "formula_id": f["id"],
+                 "properties": {"column_type": "MEASURE"}} for f in formulas]
+    return model_doc(columns=columns, formulas=formulas, guid=guid)
+
+
+def col(bundle, column_id):
+    for column in bundle.model["model"]["columns"]:
+        if column.get("column_id") == column_id:
+            return column
+    return None
+
+
+def formula_named(bundle, name):
+    for formula in bundle.model["model"].get("formulas") or []:
+        if formula.get("name") == name:
+            return formula
+    return None
+
+
+def formula_by_id(bundle, fid):
+    for formula in bundle.model["model"].get("formulas") or []:
+        if formula.get("id") == fid:
+            return formula
+    return None
+
+
+def current_fqn(table):
+    return next(t["fqn"] for t in model_doc()["model"]["model_tables"] if t["name"] == table)
+
+
+def _row(report, item_key, prop):
+    rows = [r for r in report.rows if r.item_key == item_key and r.property == prop]
+    assert len(rows) <= 1
+    return rows[0] if rows else None
+
+
+# --- the brief's named tests -------------------------------------------------------------
+
+def test_ai_context_ts_formula_and_edited_description_survive():
+    # current: ai_context on AMOUNT, TS-only formula "Margin %", and a description written in
+    # ThoughtSpot on a column the source leaves blank (no opinion in mode b)
+    current_doc = _with_formula(model_doc(), MARGIN_FORMULA, MARGIN_COLUMN)
+    _edit(current_doc, "Amount", "properties.ai_context", "ctx")
+    _edit(current_doc, "Customer Name", "description", "Edited in TS")
+    # proposed: MV adds column DISCOUNT; changes nothing else
+    proposed_doc = model_doc(guid=None)
+    proposed_doc["model"]["columns"].append(copy.deepcopy(DISCOUNT))
+    P, C, B = _source(proposed_doc), _current(current_doc), _source()
+
+    merged, report, _ = merge_bundles(proposed=P, current=C, base=B, mode="b", source=SOURCE)
+
+    assert get_path(col(merged, "ORDERS::AMOUNT"), "properties.ai_context") == "ctx"
+    assert formula_named(merged, "Margin %") is not None
+    assert col(merged, "ORDERS::DISCOUNT") is not None
+    assert col(merged, "CUSTOMERS::NAME")["description"] == "Edited in TS"
+    assert {(r.item_key, r.property, r.origin) for r in report.rows} == {
+        ("column:ORDERS::DISCOUNT", "item", "source"),
+        ("column:CUSTOMERS::NAME", "description", "thoughtspot"),
+    }
+    assert not [r for r in report.rows if r.needs_decision]
+    assert report.removals == []
+
+
+def _renamed_order_count_doc():
+    """The MV renamed "Order Count" to "Orders" and changed its expression, so neither the
+    id nor the expression matches what ThoughtSpot holds."""
+    formula = {"id": "formula_Orders", "name": "Orders", "expr": "count ( [ORDERS::ORDER_ID] )"}
+    doc = model_doc(guid=None, formulas=[formula])
+    doc["model"]["columns"][3].update(name="Orders", formula_id="formula_Orders")
+    return doc
+
+
+def test_renamed_label_matches_by_source_identity():
+    identity = {"source": SOURCE, "formulas": {"formula_Orders": "order_count"}, "columns": {}}
+    merged, report, merged_identity = merge_bundles(
+        proposed=_source(_renamed_order_count_doc()), current=_current(), base=_source(),
+        mode="b", source=SOURCE, identity=identity,
+        base_identity={"order_count": "formula_Order Count"})
+
+    formulas = merged.model["model"]["formulas"]
+    assert [f["id"] for f in formulas] == ["formula_Order Count"]
+    assert formulas[0]["name"] == "Orders"
+    assert formulas[0]["expr"] == "count ( [ORDERS::ORDER_ID] )"
+    surfacing = [c for c in merged.model["model"]["columns"] if "formula_id" in c]
+    assert [(c["name"], c["formula_id"]) for c in surfacing] == [("Orders", "formula_Order Count")]
+    assert merged_identity == {"order_count": "formula_Order Count"}
+    assert report.removals == []
+    assert _row(report, ORDER_COUNT, "name").result == "Orders"
+
+
+def test_without_identity_a_renamed_and_edited_formula_is_added_and_flagged():
+    # spec risk 2: neither id nor expression matches, so it reads as an addition plus a
+    # removal from the source (kept and flagged in mode b)
+    merged, report, merged_identity = merge_bundles(
+        proposed=_source(_renamed_order_count_doc()), current=_current(), base=_source(),
+        mode="b", source=SOURCE)
+
+    assert {f["id"] for f in merged.model["model"]["formulas"]} == {
+        "formula_Order Count", "formula_Orders"}
+    assert _row(report, "formula:formula_Orders", "item").origin == "source"
+    removed = _row(report, ORDER_COUNT, "item")
+    assert removed.needs_decision and removed.result == "present"
+    assert merged_identity == {}
+
+
+def test_proposed_id_refs_rewritten_to_current_ids():
+    # Review Focus 1. ThoughtSpot holds the formula as formula_Revenue; the source renamed
+    # its label, so its id is formula_Net Revenue and two formulas reference it by that id.
+    current = _current(_formula_doc([
+        {"id": "formula_Revenue", "name": "Revenue", "expr": "sum ( [ORDERS::AMOUNT] )"},
+        {"id": "formula_Avg Revenue", "name": "Avg Revenue",
+         "expr": "[formula_Revenue] / unique count ( [ORDERS::ORDER_ID] )"},
+    ]))
+    proposed = _source(_formula_doc([
+        {"id": "formula_Net Revenue", "name": "Net Revenue", "expr": "sum ( [ORDERS::AMOUNT] )"},
+        {"id": "formula_Avg Revenue", "name": "Avg Revenue",
+         "expr": "[formula_Net Revenue] / unique count ( [ORDERS::ORDER_ID] )"},
+        {"id": "formula_Revenue Share", "name": "Revenue Share",
+         "expr": "[formula_Net Revenue] / 100"},
+    ], guid=None))
+
+    merged, report, _ = merge_bundles(proposed=proposed, current=current, base=None,
+                                      mode="b", source=SOURCE)
+
+    assert formula_by_id(merged, "formula_Revenue")["name"] == "Net Revenue"
+    assert formula_by_id(merged, "formula_Avg Revenue")["expr"] == (
+        "[formula_Revenue] / unique count ( [ORDERS::ORDER_ID] )")
+    assert formula_by_id(merged, "formula_Revenue Share")["expr"] == "[formula_Revenue] / 100"
+    assert "formula_Net Revenue" not in repr(merged.model)
+    # the rewritten reference equals ThoughtSpot's expression, so it is no change
+    assert _row(report, "formula:formula_Avg Revenue", "expr") is None
+    assert report.errors == []
+    # with no base, an item not in ThoughtSpot may have been deleted there
+    assert _row(report, "formula:formula_Revenue Share", "item").origin == "unknown origin"
+
+
+def test_expr_match_reads_references_to_formulas_already_matched():
+    # Both formulas were renamed in the source; the second references the first, so its
+    # expression only equals ThoughtSpot's once that reference reads as ThoughtSpot's id.
+    current = _current(_formula_doc([
+        {"id": "formula_Revenue", "name": "Revenue", "expr": "sum ( [ORDERS::AMOUNT] )"},
+        {"id": "formula_Avg", "name": "Avg", "expr": "[formula_Revenue] / 2"},
+    ]))
+    proposed = _source(_formula_doc([
+        {"id": "formula_Net Revenue", "name": "Net Revenue", "expr": "sum ( [ORDERS::AMOUNT] )"},
+        {"id": "formula_Average", "name": "Average", "expr": "[formula_Net Revenue] / 2"},
+    ], guid=None))
+    merged, _, _ = merge_bundles(proposed=proposed, current=current, base=None, mode="b",
+                                 source=SOURCE)
+    assert [(f["id"], f["name"]) for f in merged.model["model"]["formulas"]] == [
+        ("formula_Revenue", "Net Revenue"), ("formula_Avg", "Average")]
+
+
+@pytest.mark.parametrize("mode", MODES)
+def test_ts_only_formula_removed_only_in_mode_a(mode):
+    current = _current(_with_formula(model_doc(), MARGIN_FORMULA, MARGIN_COLUMN))
+    merged, report, _ = merge_bundles(proposed=_source(), current=current, base=_source(),
+                                      mode=mode, source=SOURCE)
+    key = "formula:formula_Margin %"
+    if mode == "a":
+        assert formula_named(merged, "Margin %") is None
+        assert all(c["name"] != "Margin %" for c in merged.model["model"]["columns"])
+        assert report.removals == [key]
+        row = _row(report, key, "item")
+        assert row.needs_decision and row.result == "absent" and row.origin == "thoughtspot"
+    else:
+        assert formula_named(merged, "Margin %") is not None
+        assert report.removals == []
+        assert _row(report, key, "item") is None
+
+
+@pytest.mark.parametrize("mode", MODES)
+def test_item_deleted_in_ts_not_readded_in_b_and_c(mode):
+    # Review Focus 4: in base and proposed, not in current
+    current = _current(_drop_column(model_doc(), "Customer Name"))
+    merged, report, _ = merge_bundles(proposed=_source(), current=current, base=_source(),
+                                      mode=mode, source=SOURCE)
+    row = _row(report, "column:CUSTOMERS::NAME", "item")
+    assert row.needs_decision and row.origin == "thoughtspot"
+    assert (row.base, row.current, row.proposed) == ("present", "absent", "present")
+    if mode == "a":
+        assert col(merged, "CUSTOMERS::NAME") is not None and row.result == "present"
+    else:
+        assert col(merged, "CUSTOMERS::NAME") is None and row.result == "absent"
+    assert report.removals == []
+
+
+def test_display_name_collision_raises():
+    # Review Focus 3: the source renames Amount to a name a TS-only formula already uses
+    # (ThoughtSpot names are case-insensitive)
+    revenue = {"id": "formula_Revenue", "name": "Revenue", "expr": "sum ( [ORDERS::AMOUNT] )"}
+    current = _current(_with_formula(model_doc(), revenue,
+                                     {"name": "Revenue", "formula_id": "formula_Revenue"}))
+    proposed = _source(_edit(model_doc(guid=None), "Amount", "name", "revenue"))
+    with pytest.raises(MergeError) as err:
+        merge_bundles(proposed=proposed, current=current, base=_source(), mode="b",
+                      source=SOURCE)
+    assert AMOUNT in str(err.value) and "formula:formula_Revenue" in str(err.value)
+
+
+def test_expr_change_needs_decision():
+    proposed = _source(model_doc(guid=None, formulas=[
+        {"id": "formula_Order Count", "name": "Order Count",
+         "expr": "count ( [ORDERS::ORDER_ID] )"}]))
+    merged, report, _ = merge_bundles(proposed=proposed, current=_current(), base=_source(),
+                                      mode="b", source=SOURCE)
+    row = _row(report, ORDER_COUNT, "expr")
+    assert row.needs_decision and row.origin == "source"
+    assert row.result == "count ( [ORDERS::ORDER_ID] )"
+    assert formula_named(merged, "Order Count")["expr"] == "count ( [ORDERS::ORDER_ID] )"
+
+
+def test_expr_change_kept_by_mode_c_still_needs_decision():
+    proposed = _source(model_doc(guid=None, formulas=[
+        {"id": "formula_Order Count", "name": "Order Count",
+         "expr": "count ( [ORDERS::ORDER_ID] )"}]))
+    merged, report, _ = merge_bundles(proposed=proposed, current=_current(), base=None,
+                                      mode="c", source=SOURCE)
+    row = _row(report, ORDER_COUNT, "expr")
+    assert row.needs_decision and row.result == "unique count ( [ORDERS::ORDER_ID] )"
+    assert formula_named(merged, "Order Count")["expr"] == "unique count ( [ORDERS::ORDER_ID] )"
+
+
+def test_override_take_current_wins():
+    current = _current(_edit(model_doc(), "Amount", "description", "Edited in TS"))
+    overrides = [{"item_key": AMOUNT, "property": "description", "take": "current"}]
+    merged, report, _ = merge_bundles(proposed=_source(), current=current, base=None,
+                                      mode="b", source=SOURCE, overrides=overrides)
+    assert col(merged, "ORDERS::AMOUNT")["description"] == "Edited in TS"
+    row = _row(report, AMOUNT, "description")
+    assert row.result == "Edited in TS" and not row.needs_decision
+    assert "current" in row.why
+
+
+def test_override_naming_an_unknown_row_raises():
+    overrides = [{"item_key": AMOUNT, "property": "properties.ai_context", "take": "current"}]
+    with pytest.raises(MergeError, match="ORDERS::AMOUNT"):
+        merge_bundles(proposed=_source(), current=_current(), base=None, mode="b",
+                      source=SOURCE, overrides=overrides)
+
+
+def test_override_with_a_bad_take_raises():
+    current = _current(_edit(model_doc(), "Amount", "description", "Edited in TS"))
+    overrides = [{"item_key": AMOUNT, "property": "description", "take": "base"}]
+    with pytest.raises(MergeError, match="take"):
+        merge_bundles(proposed=_source(), current=current, base=None, mode="b",
+                      source=SOURCE, overrides=overrides)
+
+
+def test_override_on_an_item_row_readds_an_item_deleted_in_ts():
+    current = _current(_drop_column(model_doc(), "Customer Name"))
+    overrides = [{"item_key": "column:CUSTOMERS::NAME", "property": "item", "take": "proposed"}]
+    merged, report, _ = merge_bundles(proposed=_source(), current=current, base=_source(),
+                                      mode="b", source=SOURCE, overrides=overrides)
+    assert col(merged, "CUSTOMERS::NAME")["name"] == "Customer Name"
+    row = _row(report, "column:CUSTOMERS::NAME", "item")
+    assert row.result == "present" and not row.needs_decision
+
+
+def test_mode_a_unsupplied_kept_without_confirm_clear():
+    current = _current(_edit(model_doc(), "Amount", "properties.ai_context", "ctx"),
+                       ["Use the fiscal calendar."])
+    merged, report, _ = merge_bundles(proposed=_source(), current=current, base=_source(),
+                                      mode="a", source=SOURCE)
+    assert get_path(col(merged, "ORDERS::AMOUNT"), "properties.ai_context") == "ctx"
+    assert merged.instructions == ["Use the fiscal calendar."]
+    for key, prop in ((AMOUNT, "properties.ai_context"), ("instructions", "text")):
+        row = _row(report, key, prop)
+        assert row.why == "mode a clears this after confirmation"
+        assert row.needs_decision and row.result == row.current
+
+    merged, report, _ = merge_bundles(proposed=_source(), current=current, base=_source(),
+                                      mode="a", source=SOURCE, confirm_clear=True)
+    assert get_path(col(merged, "ORDERS::AMOUNT"), "properties.ai_context") is MISSING
+    assert _row(report, AMOUNT, "properties.ai_context").result is MISSING
+    assert merged.instructions == []
+
+
+def test_mode_a_confirmed_clears_unsupplied_model_properties():
+    # Databricks supplies only the Model's description, so mode a clears the Spotter and
+    # join_progressive settings once confirmed; keys outside the items stay as exported
+    merged, report, _ = merge_bundles(proposed=_source(), current=_current(),
+                                      base=_source(), mode="a", source=SOURCE,
+                                      confirm_clear=True)
+    assert merged.model["model"]["properties"] == {"is_bypass_rls": False}
+    assert {r.property for r in report.rows if r.item_key == "model"} == {
+        "properties.spotter_config", "properties.join_progressive"}
+
+
+def test_model_description_from_source_and_other_model_keys_from_current():
+    proposed_doc = model_doc(guid=None, description="Sales, from the Metric View")
+    proposed_doc["model"]["name"] = "ACME_SALES_V2"
+    proposed_doc["model"]["properties"]["is_bypass_rls"] = True
+    merged, report, _ = merge_bundles(proposed=_source(proposed_doc), current=_current(),
+                                      base=_source(), mode="b", source=SOURCE)
+    model = merged.model["model"]
+    assert model["description"] == "Sales, from the Metric View"
+    assert model["name"] == "ACME_SALES"
+    assert model["properties"] == model_doc()["model"]["properties"]
+    assert _row(report, "model", "description").origin == "source"
+
+
+def test_mode_a_clearing_an_explicit_default_is_no_change():
+    doc = _edit(model_doc(), "Amount", "properties.index_type", "DEFAULT")
+    _edit(doc, "Amount", "properties.is_hidden", False)
+    merged, report, _ = merge_bundles(proposed=_source(), current=_current(doc),
+                                      base=_source(), mode="a", source=SOURCE,
+                                      confirm_clear=True)
+    assert _row(report, AMOUNT, "properties.index_type") is None
+    assert _row(report, AMOUNT, "properties.is_hidden") is None
+    assert get_path(col(merged, "ORDERS::AMOUNT"), "properties.index_type") == "DEFAULT"
+
+
+def test_first_resync_overwrites_listed_with_ts_text():
+    # Review Focus 5: no base, mode b; the source's description overwrites ThoughtSpot's
+    current = _current(_edit(model_doc(), "Amount", "description", "Edited in TS"))
+    merged, report, _ = merge_bundles(proposed=_source(), current=current, base=None,
+                                      mode="b", source=SOURCE)
+    assert col(merged, "ORDERS::AMOUNT")["description"] == "Order amount in USD"
+    decisions = [r for r in report.rows if r.needs_decision]
+    assert [(r.item_key, r.property, r.current, r.origin) for r in decisions] == [
+        (AMOUNT, "description", "Edited in TS", "unknown origin")]
+    assert report.to_json()["needs_decision"][0]["current"] == "Edited in TS"
+    assert report.has_base is False
+
+
+def test_merged_keeps_current_guid():
+    proposed = _source(model_doc(guid="00000000-0000-4000-8000-00000000ffff"))
+    current = _current(instructions=["Use the fiscal calendar."])
+    merged, _, _ = merge_bundles(proposed=proposed, current=current, base=None, mode="b",
+                                 source=SOURCE)
+    assert merged.guid == MODEL_GUID and merged.model["guid"] == MODEL_GUID
+    assert merged.tables == current.tables
+    assert merged.instructions == ["Use the fiscal calendar."]
+
+
+# --- item rules not named in the brief -------------------------------------------------
+
+@pytest.mark.parametrize("mode", MODES)
+def test_item_removed_from_source_flagged_in_b_and_c_removed_in_a(mode):
+    proposed = _source(_drop_column(model_doc(guid=None), "Customer Name"))
+    merged, report, _ = merge_bundles(proposed=proposed, current=_current(), base=_source(),
+                                      mode=mode, source=SOURCE)
+    row = _row(report, "column:CUSTOMERS::NAME", "item")
+    assert row.needs_decision and row.origin == "source"
+    if mode == "a":
+        assert col(merged, "CUSTOMERS::NAME") is None
+        assert report.removals == ["column:CUSTOMERS::NAME"]
+    else:
+        assert col(merged, "CUSTOMERS::NAME") is not None
+        assert report.removals == []
+
+
+@pytest.mark.parametrize("mode", MODES)
+def test_formula_column_kept_verbatim_in_every_mode(mode):
+    # a second column surfacing one formula is ThoughtSpot-only by construction
+    copy_column = {"name": "Orders (copy)", "formula_id": "formula_Order Count",
+                   "description": " TS copy ", "properties": {"column_type": "MEASURE",
+                                                              "ai_context": "ctx"}}
+    doc = model_doc()
+    doc["model"]["columns"].append(copy.deepcopy(copy_column))
+    merged, report, _ = merge_bundles(proposed=_source(), current=_current(doc),
+                                      base=_source(), mode=mode, source=SOURCE,
+                                      confirm_clear=True)
+    assert merged.model["model"]["columns"][-1] == copy_column
+    assert not [r for r in report.rows if r.item_key.startswith("formula_column:")]
+    assert report.removals == []
+
+
+def test_formula_column_goes_with_its_removed_formula():
+    copy_column = {"name": "Margin (copy)", "formula_id": "formula_Margin %"}
+    doc = _with_formula(model_doc(), MARGIN_FORMULA, MARGIN_COLUMN)
+    doc["model"]["columns"].append(copy.deepcopy(copy_column))
+    merged, report, _ = merge_bundles(proposed=_source(), current=_current(doc),
+                                      base=_source(), mode="a", source=SOURCE)
+    assert all("Margin" not in c["name"] for c in merged.model["model"]["columns"])
+    assert report.removals == ["formula:formula_Margin %",
+                               "formula_column:formula_Margin %:Margin (copy)"]
+    assert _row(report, "formula_column:formula_Margin %:Margin (copy)", "item").needs_decision
+
+
+def test_same_id_wins_over_an_expression_match():
+    # Gross now has the expression ThoughtSpot's Net holds; matching by expression first
+    # would hand Gross's id to Net's formula
+    current = _current(_formula_doc([
+        {"id": "formula_Gross", "name": "Gross", "expr": "sum ( [ORDERS::AMOUNT] )"},
+        {"id": "formula_Net", "name": "Net", "expr": "sum ( [ORDERS::NET] )"},
+    ]))
+    proposed = _source(_formula_doc([
+        {"id": "formula_Gross", "name": "Gross", "expr": "sum ( [ORDERS::NET] )"},
+        {"id": "formula_Net", "name": "Net", "expr": "sum ( [ORDERS::NET] ) - 1"},
+    ], guid=None))
+    merged, report, _ = merge_bundles(proposed=proposed, current=current, base=None,
+                                      mode="b", source=SOURCE)
+    assert [(f["id"], f["name"]) for f in merged.model["model"]["formulas"]] == [
+        ("formula_Gross", "Gross"), ("formula_Net", "Net")]
+    assert {r.item_key for r in report.rows} == {"formula:formula_Gross", "formula:formula_Net"}
+
+
+def test_new_formula_whose_id_is_taken_gets_a_fresh_id():
+    # The source renamed "Revenue" to "Sales" (identity keeps it on formula_Revenue) and
+    # added a new formula titled "Revenue", whose id is now taken.
+    base = _source(_formula_doc([
+        {"id": "formula_Revenue", "name": "Revenue", "expr": "sum ( [ORDERS::AMOUNT] )"}],
+        guid=None))
+    current = _current(_formula_doc([
+        {"id": "formula_Revenue", "name": "Revenue", "expr": "sum ( [ORDERS::AMOUNT] )"}]))
+    proposed = _source(_formula_doc([
+        {"id": "formula_Sales", "name": "Sales", "expr": "sum ( [ORDERS::AMOUNT] )"},
+        {"id": "formula_Revenue", "name": "Revenue", "expr": "sum ( [ORDERS::NET] )"},
+    ], guid=None))
+    identity = {"source": SOURCE, "formulas": {"formula_Sales": "revenue",
+                                               "formula_Revenue": "net_revenue"}}
+    merged, _, merged_identity = merge_bundles(
+        proposed=proposed, current=current, base=base, mode="b", source=SOURCE,
+        identity=identity, base_identity={"revenue": "formula_Revenue"})
+    assert formula_by_id(merged, "formula_Revenue")["name"] == "Sales"
+    fresh = merged_identity["net_revenue"]
+    assert fresh not in ("formula_Revenue", "formula_Sales")
+    assert formula_by_id(merged, fresh)["expr"] == "sum ( [ORDERS::NET] )"
+    assert merged_identity["revenue"] == "formula_Revenue"
+
+
+def test_dangling_formula_reference_is_reported():
+    # Revenue was deleted in ThoughtSpot and is not re-added in b, but a new source formula
+    # references it
+    revenue = {"id": "formula_Revenue", "name": "Revenue", "expr": "sum ( [ORDERS::AMOUNT] )"}
+    share = {"id": "formula_Share", "name": "Share", "expr": "[formula_Revenue] / 100"}
+    base = _source(_formula_doc([revenue], guid=None))
+    current = _current(_formula_doc([]))
+    proposed = _source(_formula_doc([revenue, share], guid=None))
+    _, report, _ = merge_bundles(proposed=proposed, current=current, base=base, mode="b",
+                                 source=SOURCE)
+    assert len(report.errors) == 1
+    assert "Share" in report.errors[0] and "formula_Revenue" in report.errors[0]
+
+
+# --- properties -------------------------------------------------------------------------
+
+def test_expr_formatting_difference_is_no_change():
+    # Review Focus 2: the server re-spaces expressions on import
+    proposed = _source(model_doc(guid=None, formulas=[
+        {"id": "formula_Order Count", "name": "Order Count",
+         "expr": "unique count (  [ORDERS::ORDER_ID]  )"}]))
+    merged, report, _ = merge_bundles(proposed=proposed, current=_current(), base=_source(),
+                                      mode="b", source=SOURCE)
+    assert report.rows == []
+    assert formula_named(merged, "Order Count")["expr"] == "unique count ( [ORDERS::ORDER_ID] )"
+
+
+def test_defaults_left_out_of_the_export_are_no_change():
+    # Review Focus 2: ThoughtSpot's export leaves out a measure's aggregation at SUM
+    current = _current(_edit(model_doc(), "Amount", "properties.aggregation", MISSING))
+    merged, report, _ = merge_bundles(proposed=_source(), current=current, base=_source(),
+                                      mode="b", source=SOURCE)
+    assert report.rows == []
+    assert get_path(col(merged, "ORDERS::AMOUNT"), "properties.aggregation") is MISSING
+
+
+def test_unchanged_rerun_reports_nothing():
+    merged, report, _ = merge_bundles(proposed=_source(), current=_current(), base=_source(),
+                                      mode="b", source=SOURCE)
+    assert report.rows == [] and report.removals == [] and report.errors == []
+    assert merged.model["model"] == model_doc()["model"]
+
+
+@pytest.mark.parametrize("mode", ("b", "c"))
+def test_unsupplied_values_written_exactly_as_exported(mode):
+    lines = ["  Indented line", "", "Last line "]
+    doc = _edit(model_doc(), "Amount", "properties.ai_context", " ctx ")
+    merged, report, _ = merge_bundles(proposed=_source(), current=_current(doc, lines),
+                                      base=_source(), mode=mode, source=SOURCE)
+    assert merged.instructions == lines
+    assert get_path(col(merged, "ORDERS::AMOUNT"), "properties.ai_context") == " ctx "
+    assert report.rows == []
+
+
+def test_ts_edit_to_supplied_description_is_overwritten_and_flagged_in_b():
+    # with a base the source left the description unchanged, ThoughtSpot edited it: mode b
+    # takes the source's value and the report flags the overwrite as ThoughtSpot's change
+    current = _current(_edit(model_doc(), "Amount", "description", "Edited in TS"))
+    merged, report, _ = merge_bundles(proposed=_source(), current=current, base=_source(),
+                                      mode="b", source=SOURCE)
+    assert col(merged, "ORDERS::AMOUNT")["description"] == "Order amount in USD"
+    row = _row(report, AMOUNT, "description")
+    assert row.origin == "thoughtspot" and row.needs_decision
+
+
+def test_column_type_resolved_first_for_aggregation():
+    # The source turns Amount from a measure into an attribute and drops aggregation;
+    # ThoughtSpot holds aggregation SUM explicitly. Judged as the merged ATTRIBUTE (no
+    # default), that SUM is a ThoughtSpot value the source lacks, so it is reported.
+    base_doc = _edit(model_doc(guid=None), "Amount", "properties.aggregation", MISSING)
+    proposed_doc = _edit(copy.deepcopy(base_doc), "Amount", "properties.column_type",
+                         "ATTRIBUTE")
+    merged, report, _ = merge_bundles(proposed=_source(proposed_doc), current=_current(),
+                                      base=_source(base_doc), mode="b", source=SOURCE)
+    assert get_path(col(merged, "ORDERS::AMOUNT"), "properties.column_type") == "ATTRIBUTE"
+    row = _row(report, AMOUNT, "properties.aggregation")
+    assert row is not None and row.origin == "thoughtspot" and row.result == "SUM"
+
+
+def test_column_only_property_on_unsurfaced_formula_is_skipped_with_a_row():
+    # ThoughtSpot holds the formula with no surfacing column; the source surfaces it with a
+    # description, which only a columns[] entry can hold
+    helper = {"id": "formula_Helper", "name": "Helper", "expr": "[ORDERS::AMOUNT] > 100",
+              "properties": {"column_type": "ATTRIBUTE"}}
+    current = _current(_with_formula(model_doc(), helper, None))
+    proposed_doc = _with_formula(model_doc(guid=None), helper,
+                                 {"name": "Helper", "formula_id": "formula_Helper",
+                                  "description": "Helper flag",
+                                  "properties": {"column_type": "ATTRIBUTE"}})
+    merged, report, _ = merge_bundles(proposed=_source(proposed_doc), current=current,
+                                      base=None, mode="b", source=SOURCE)
+    assert formula_by_id(merged, "formula_Helper") == helper
+    row = _row(report, "formula:formula_Helper", "description")
+    assert row.result is MISSING and not row.needs_decision
+    assert "no column" in row.why
+
+
+def test_join_change_resolved_and_new_join_added():
+    joins = copy.deepcopy(model_doc()["model"]["model_tables"][0]["joins"])
+    joins[0]["type"] = "LEFT_OUTER"
+    joins.append({"with": "PRODUCTS", "on": "[ORDERS::PRODUCT_ID] = [PRODUCTS::PRODUCT_ID]",
+                  "type": "INNER", "cardinality": "MANY_TO_ONE"})
+    proposed_doc = model_doc(guid=None, joins=joins)
+    proposed_doc["model"]["model_tables"].append({"name": "PRODUCTS"})
+    merged, report, _ = merge_bundles(proposed=_source(proposed_doc), current=_current(),
+                                      base=_source(), mode="b", source=SOURCE)
+    tables = merged.model["model"]["model_tables"]
+    assert [t["name"] for t in tables] == ["ORDERS", "CUSTOMERS", "PRODUCTS"]
+    assert [(j["with"], j["type"]) for j in tables[0]["joins"]] == [
+        ("CUSTOMERS", "LEFT_OUTER"), ("PRODUCTS", "INNER")]
+    assert tables[0]["fqn"] == current_fqn("ORDERS")
+    assert _row(report, "join:ORDERS->CUSTOMERS", "type").result == "LEFT_OUTER"
+    assert _row(report, "join:ORDERS->PRODUCTS", "item").result == "present"
+
+
+@pytest.mark.parametrize("mode", MODES)
+def test_table_deleted_in_ts_is_re_added_only_in_mode_a(mode):
+    # ThoughtSpot removed CUSTOMERS from the Model: its table, column and join
+    current_doc = _drop_column(model_doc(joins=[]), "Customer Name")
+    current_doc["model"]["model_tables"].pop()
+    merged, report, _ = merge_bundles(proposed=_source(), current=_current(current_doc),
+                                      base=_source(), mode=mode, source=SOURCE)
+    tables = [t["name"] for t in merged.model["model"]["model_tables"]]
+    assert tables == (["ORDERS", "CUSTOMERS"] if mode == "a" else ["ORDERS"])
+    assert _row(report, "join:ORDERS->CUSTOMERS", "item").needs_decision
+
+
+def test_unknown_mode_or_source_raises():
+    with pytest.raises(MergeError, match="mode"):
+        merge_bundles(proposed=_source(), current=_current(), base=None, mode="d",
+                      source=SOURCE)
+    with pytest.raises(MergeError, match="databricks"):
+        merge_bundles(proposed=_source(), current=_current(), base=None, mode="b",
+                      source="looker")
+
+
+# --- rewrite_formula_ids ----------------------------------------------------------------
+
+def test_rewrite_formula_ids_is_pure_and_simultaneous():
+    doc = _formula_doc([
+        {"id": "formula_A", "name": "A", "expr": "sum ( [ORDERS::AMOUNT] )"},
+        {"id": "formula_B", "name": "B", "expr": "[formula_A] + [formula_B2]"},
+        {"id": "formula_B2", "name": "B2", "expr": "[formula_B] * 2"},
+    ])
+    before = copy.deepcopy(doc)
+    out = rewrite_formula_ids(doc, {"formula_A": "formula_X", "formula_B": "formula_B2",
+                                    "formula_B2": "formula_B"})
+    assert doc == before
+    model = out["model"]
+    assert [f["id"] for f in model["formulas"]] == ["formula_X", "formula_B2", "formula_B"]
+    assert [f["expr"] for f in model["formulas"]] == [
+        "sum ( [ORDERS::AMOUNT] )", "[formula_X] + [formula_B]", "[formula_B2] * 2"]
+    assert [c.get("formula_id") for c in model["columns"]] == [
+        None, "formula_X", "formula_B2", "formula_B"]
+
+
+def test_rewrite_formula_ids_reaches_join_conditions_and_leaves_columns_alone():
+    doc = model_doc()
+    doc["model"]["model_tables"][0]["joins"][0]["on"] = "[ORDERS::CUSTOMER_ID] = [formula_K]"
+    out = rewrite_formula_ids(doc, {"formula_K": "formula_Key"})
+    assert out["model"]["model_tables"][0]["joins"][0]["on"] == (
+        "[ORDERS::CUSTOMER_ID] = [formula_Key]")
+    assert out["model"]["columns"] == doc["model"]["columns"]
