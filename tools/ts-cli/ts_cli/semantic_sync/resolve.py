@@ -13,7 +13,7 @@ the source cleared a value ThoughtSpot still holds.
 """
 from __future__ import annotations
 
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 
 from .missing import MISSING, is_missing, normalise, same
 
@@ -41,9 +41,15 @@ class _State:
     current: object
     proposed: object
     has_base: bool
+    current_is_default: bool = False
 
     def same(self, x, y) -> bool:
         return same(self.path, x, y, column_type=self.column_type)
+
+    def has_current(self) -> bool:
+        """ThoughtSpot holds a value: a present C, or (see `_holds_default`) the
+        default its export leaves out."""
+        return self.current_is_default or not is_missing(self.current)
 
 
 def _clean(path: str, v):
@@ -52,9 +58,19 @@ def _clean(path: str, v):
     return MISSING if is_missing(v) else normalise(path, v)
 
 
+def _holds_default(s: _State) -> bool:
+    """With a base, on a path with a platform default, an absent C that differs from B
+    is ThoughtSpot holding the default: its export leaves out a key at the default, so
+    an un-hide or an index reset reads as absent. Without a base it is a gap."""
+    has_default = normalise(s.path, MISSING, column_type=s.column_type) is not MISSING
+    return (s.has_base and has_default and is_missing(s.current)
+            and not s.same(s.current, s.base))
+
+
 def _state(path, column_type, base, current, proposed, has_base) -> _State:
     base, current, proposed = (_clean(path, v) for v in (base, current, proposed))
-    return _State(path, column_type, base, current, proposed, has_base)
+    s = _State(path, column_type, base, current, proposed, has_base)
+    return replace(s, current_is_default=_holds_default(s))
 
 
 def _check_mode(mode: str) -> None:
@@ -81,7 +97,7 @@ def _cleared(s: _State, value) -> bool:
 
 
 def _overwrote(s: _State, value) -> bool:
-    if is_missing(s.current) or s.same(value, s.current):
+    if not s.has_current() or s.same(value, s.current):
         return False
     return not s.has_base or not s.same(s.current, s.base)
 
@@ -97,7 +113,9 @@ def _proposed_present(mode: str, s: _State):
         return s.proposed, f"{mode}: the source has a value"
     if s.has_base and s.same(s.current, s.base):
         return s.proposed, "c: ThoughtSpot still holds the last-synced value"
-    if not is_missing(s.current):
+    if s.current_is_default:
+        return s.current, "c: ThoughtSpot set it back to the default; kept (key left out)"
+    if s.has_current():
         return s.current, "c: ThoughtSpot has a value"
     return s.proposed, "c: ThoughtSpot has no value; the source's is used"
 

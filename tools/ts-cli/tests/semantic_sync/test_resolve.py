@@ -241,6 +241,86 @@ def test_unsupplied_mode_a_clears_defaulted_to_missing():
     assert r.value is MISSING
 
 
+# --- With a base, an absent C on a defaulted path is ThoughtSpot holding the default --
+# ThoughtSpot's export leaves out a key that holds its default, so an un-hide or an index
+# reset done in ThoughtSpot shows as an absent C that differs from B (ruling N1, option A).
+
+DEFAULT_EDITS = [
+    ("is_hidden", dict(path=HIDDEN, base=True, proposed=True)),
+    ("index_type", dict(path="properties.index_type", base="DONT_INDEX",
+                        proposed="DONT_INDEX")),
+    ("aggregation", dict(path="properties.aggregation", base="AVERAGE", proposed="AVERAGE",
+                         column_type="MEASURE")),
+]
+
+
+def _edit_back_to_default(mode, kw, **extra):
+    kw = dict(kw)
+    return resolve_property(kw.pop("path"), mode=mode, supplied=True, current=MISSING,
+                            has_base=True, **kw, **extra)
+
+
+@pytest.mark.parametrize("mode", ["a", "b"])
+@pytest.mark.parametrize("label,kw", DEFAULT_EDITS, ids=[c[0] for c in DEFAULT_EDITS])
+def test_source_overwriting_a_reset_to_default_is_flagged(mode, label, kw):
+    r = _edit_back_to_default(mode, kw)
+    assert r.value == kw["proposed"]
+    assert r.overwrote_thoughtspot
+    assert r.origin == "thoughtspot"
+
+
+@pytest.mark.parametrize("label,kw", DEFAULT_EDITS, ids=[c[0] for c in DEFAULT_EDITS])
+def test_mode_c_keeps_a_reset_to_default(label, kw):
+    r = _edit_back_to_default("c", kw)
+    assert r.value is MISSING
+    assert r.origin == "thoughtspot"
+    assert not r.overwrote_thoughtspot
+
+
+CONTROLS_EQUAL_TO_BASE = [
+    ("is_hidden, B absent", dict(path=HIDDEN, base=MISSING, proposed=True)),
+    ("is_hidden, B explicit default", dict(path=HIDDEN, base=False, proposed=True)),
+    ("index_type, B explicit default", dict(path="properties.index_type", base="DEFAULT",
+                                            proposed="DONT_INDEX")),
+    ("aggregation, B absent", dict(path="properties.aggregation", base=MISSING,
+                                   proposed="AVERAGE", column_type="MEASURE")),
+]
+
+
+@pytest.mark.parametrize("mode", MODES)
+@pytest.mark.parametrize("label,kw", CONTROLS_EQUAL_TO_BASE,
+                         ids=[c[0] for c in CONTROLS_EQUAL_TO_BASE])
+def test_absent_c_equal_to_base_is_unchanged_behaviour(mode, label, kw):
+    """ThoughtSpot still holds the last-synced value, so the source's value is taken in
+    every mode and nothing is flagged."""
+    r = _edit_back_to_default(mode, kw)
+    assert r.value == kw["proposed"]
+    assert not r.overwrote_thoughtspot
+    assert r.origin == "source"
+
+
+@pytest.mark.parametrize("stale_base", [False, True])
+@pytest.mark.parametrize("label,kw", DEFAULT_EDITS, ids=[c[0] for c in DEFAULT_EDITS])
+def test_without_a_base_mode_c_still_fills_the_gap(label, kw, stale_base):
+    """has_base False: a B passed anyway (here, the probe's B) is not consulted."""
+    kw = dict(kw)
+    base = kw.pop("base") if stale_base else MISSING
+    kw.pop("base", None)
+    r = resolve_property(kw.pop("path"), mode="c", supplied=True, current=MISSING,
+                         has_base=False, base=base, **kw)
+    assert r.value == kw["proposed"]
+    assert not r.overwrote_thoughtspot
+
+
+@pytest.mark.parametrize("path,column_type", [("description", None),
+                                              ("properties.aggregation", "ATTRIBUTE")])
+def test_non_defaulted_path_with_deleted_value_unchanged(path, column_type):
+    """No default applies, so an absent C is a gap: mode c fills it from the source."""
+    r = resolve_property(path, mode="c", supplied=True, base="AVERAGE", current=MISSING,
+                         proposed="AVERAGE", has_base=True, column_type=column_type)
+    assert r.value == "AVERAGE" and not r.overwrote_thoughtspot
+
+
 def test_winning_value_is_returned_as_written():
     r = resolve_property("description", mode="b", supplied=True, base=MISSING,
                          current="ts", proposed="  src  ", has_base=False)
