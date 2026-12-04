@@ -118,3 +118,33 @@ def test_stripped_string_equals_a_filled_default():
 
 def test_normalise_keeps_a_string_as_written():
     assert normalise("description", " Net sales ") == " Net sales "
+
+
+# --- a Model's filters (review finding C1): one list, compared on a canonical form ------
+
+OPEN = {"column": ["MV Filter"], "oper": "in", "values": ["true"]}
+
+
+def test_filters_compare_on_columns_oper_and_sorted_values():
+    a = [{"column": ["Region"], "oper": "in", "values": ["West", "East"]}, OPEN]
+    b = [copy.deepcopy(OPEN), {"column": [" Region "], "oper": "IN", "values": ["East", "West"]}]
+    assert same("filters", a, b)
+
+
+def test_filters_ignore_keys_outside_the_canonical_form():
+    assert same("filters", [OPEN], [dict(OPEN, display_name="Open only")])
+
+
+@pytest.mark.parametrize("other", [
+    {"column": ["Active Only"], "oper": "in", "values": ["true"]},
+    {"column": ["MV Filter"], "oper": "not_in", "values": ["true"]},
+    {"column": ["MV Filter"], "oper": "in", "values": ["true", "false"]},
+    {"column": ["MV Filter"], "oper": "in", "values": ["TRUE"]},
+])
+def test_filters_differ_on_a_column_oper_or_value(other):
+    assert not same("filters", [OPEN], [other])
+
+
+def test_no_filters_is_missing():
+    assert same("filters", [], MISSING)
+    assert not same("filters", [OPEN], MISSING)

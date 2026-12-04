@@ -345,15 +345,17 @@ def test_mode_a_unsupplied_kept_without_confirm_clear():
     assert merged.instructions == []
 
 
-def test_mode_a_confirmed_clears_unsupplied_model_properties():
-    # Databricks supplies only the Model's description, so mode a clears the Spotter and
-    # join_progressive settings once confirmed; keys outside the items stay as exported
+def test_mode_a_confirmed_clears_unsupplied_model_properties_and_keeps_join_progressive():
+    # Databricks' build sets join_progressive (review finding I4), so mode a keeps it; the
+    # Spotter setting it does not supply is cleared once confirmed; keys outside the items
+    # stay as exported
     merged, report, _ = merge_bundles(proposed=_source(), current=_current(),
                                       base=_source(), mode="a", source=SOURCE,
                                       confirm_clear=True)
-    assert merged.model["model"]["properties"] == {"is_bypass_rls": False}
+    assert merged.model["model"]["properties"] == {"is_bypass_rls": False,
+                                                   "join_progressive": True}
     assert {r.property for r in report.rows if r.item_key == "model"} == {
-        "properties.spotter_config", "properties.join_progressive"}
+        "properties.spotter_config"}
 
 
 def test_model_description_from_source_and_other_model_keys_from_current():
@@ -653,3 +655,293 @@ def test_rewrite_formula_ids_reaches_join_conditions_and_leaves_columns_alone():
     assert out["model"]["model_tables"][0]["joins"][0]["on"] == (
         "[ORDERS::CUSTOMER_ID] = [formula_Key]")
     assert out["model"]["columns"] == doc["model"]["columns"]
+
+
+# --- fix round 1: Model filters (C1) ----------------------------------------------------
+
+MV_FILTER = [{"column": ["MV Filter"], "oper": "in", "values": ["true"]}]
+
+
+def _with_filter(doc, column_name="MV Filter", values=("true",)):
+    """The Databricks build's filter: a formula, its column, and a Model filter on it."""
+    doc["model"]["formulas"].append({"id": "formula_MV Filter", "name": column_name,
+                                     "expr": "[ORDERS::STATUS] = 'OPEN'"})
+    doc["model"]["columns"].append({"name": column_name, "formula_id": "formula_MV Filter",
+                                    "properties": {"column_type": "ATTRIBUTE"}})
+    doc["model"]["filters"] = [{"column": [column_name], "oper": "in", "values": list(values)}]
+    return doc
+
+
+def test_filter_added_by_the_source_is_merged_and_needs_decision_in_b():
+    # review probe1 P1: the Metric View gained a filter since the last sync
+    proposed_doc = _with_filter(model_doc(
+        guid=None, description="Synthetic sales model MV Filter applied automatically."))
+    merged, report, _ = merge_bundles(proposed=_source(proposed_doc), current=_current(),
+                                      base=_source(), mode="b", source=SOURCE)
+    assert merged.model["model"]["filters"] == MV_FILTER
+    row = _row(report, "model", "filters")
+    assert row.needs_decision and row.origin == "source" and row.result == MV_FILTER
+    assert row.current is MISSING
+    assert {(r.item_key, r.property) for r in report.rows} == {
+        ("formula:formula_MV Filter", "item"), ("model", "description"), ("model", "filters")}
+
+
+@pytest.mark.parametrize("mode", MODES)
+def test_filter_edited_in_ts_taken_from_the_source_in_a_and_b_kept_in_c(mode):
+    current = _current(_with_filter(model_doc(), values=("true", "unknown")))
+    merged, report, _ = merge_bundles(proposed=_source(_with_filter(model_doc(guid=None))),
+                                      current=current,
+                                      base=_source(_with_filter(model_doc(guid=None))),
+                                      mode=mode, source=SOURCE)
+    row = _row(report, "model", "filters")
+    assert row.origin == "thoughtspot"
+    if mode == "c":
+        assert merged.model["model"]["filters"] == current.model["model"]["filters"]
+        assert not row.needs_decision
+    else:
+        assert merged.model["model"]["filters"] == MV_FILTER
+        assert row.needs_decision
+
+
+def test_filter_c_takes_the_source_list_when_thoughtspot_has_none():
+    current_doc = _with_filter(model_doc())
+    del current_doc["model"]["filters"]
+    merged, report, _ = merge_bundles(proposed=_source(_with_filter(model_doc(guid=None))),
+                                      current=_current(current_doc), base=None, mode="c",
+                                      source=SOURCE)
+    assert merged.model["model"]["filters"] == MV_FILTER
+    assert _row(report, "model", "filters").origin == "unknown origin"
+
+
+def test_filter_value_and_entry_order_is_no_change():
+    current_doc = _with_filter(model_doc(), values=("unknown", "true"))
+    current_doc["model"]["filters"][0]["oper"] = "IN"
+    proposed_doc = _with_filter(model_doc(guid=None), values=("true", "unknown"))
+    merged, report, _ = merge_bundles(proposed=_source(proposed_doc),
+                                      current=_current(current_doc),
+                                      base=_source(proposed_doc), mode="b", source=SOURCE)
+    assert report.rows == []
+    assert merged.model["model"]["filters"] == current_doc["model"]["filters"]
+
+
+def test_filter_column_renamed_in_ts_is_renamed_back_with_its_filter_in_b():
+    # review probe3: ThoughtSpot renamed the filter column; the source supplies both the
+    # name and the filter, so mode b takes both and the filter still names its column
+    source_doc = _with_filter(model_doc(guid=None))
+    merged, report, _ = merge_bundles(
+        proposed=_source(source_doc),
+        current=_current(_with_filter(model_doc(), "Active Only")),
+        base=_source(copy.deepcopy(source_doc)), mode="b", source=SOURCE)
+    assert merged.model["model"]["filters"] == MV_FILTER
+    assert formula_by_id(merged, "formula_MV Filter")["name"] == "MV Filter"
+    assert _row(report, "formula:formula_MV Filter", "name").needs_decision
+    assert _row(report, "model", "filters").needs_decision
+
+
+def test_filter_naming_no_merged_column_raises():
+    # probe3 again, with the name row overridden to keep ThoughtSpot's name: the filter
+    # (from the source) would name a column the merged Model no longer has
+    source_doc = _with_filter(model_doc(guid=None))
+    overrides = [{"item_key": "formula:formula_MV Filter", "property": "name",
+                  "take": "current"}]
+    with pytest.raises(MergeError, match="MV Filter"):
+        merge_bundles(proposed=_source(source_doc),
+                      current=_current(_with_filter(model_doc(), "Active Only")),
+                      base=_source(copy.deepcopy(source_doc)), mode="b", source=SOURCE,
+                      overrides=overrides)
+
+
+def test_filter_column_renamed_by_the_source_in_c_raises_until_overridden():
+    # mode c takes the source's rename (ThoughtSpot still holds the last-synced name) but
+    # keeps ThoughtSpot's filter, so the filter would dangle; taking the source's filter
+    # row settles it
+    base_doc = _with_filter(model_doc(guid=None))
+    proposed_doc = _with_filter(model_doc(guid=None), "Open Orders")
+    args = dict(proposed=_source(proposed_doc), current=_current(_with_filter(model_doc())),
+                base=_source(base_doc), mode="c", source=SOURCE)
+    with pytest.raises(MergeError, match="MV Filter"):
+        merge_bundles(**args)
+    merged, _, _ = merge_bundles(**args, overrides=[
+        {"item_key": "model", "property": "filters", "take": "proposed"}])
+    assert merged.model["model"]["filters"][0]["column"] == ["Open Orders"]
+
+
+# --- fix round 1: string literals (C2) --------------------------------------------------
+
+def _count_if_doc(literal, *, guid=MODEL_GUID):
+    return model_doc(guid=guid, formulas=[{
+        "id": "formula_Order Count", "name": "Order Count",
+        "expr": f"count_if ( [ORDERS::STATUS] = '{literal}' , [ORDERS::ORDER_ID] )"}])
+
+
+@pytest.mark.parametrize("old,new", [("Open", "OPEN"), ("New  York", "New York")])
+@pytest.mark.parametrize("with_base", (True, False), ids=("base", "no-base"))
+def test_a_string_literal_change_needs_decision(old, new, with_base):
+    # review probe1 P4: normalise_expr lowercases and re-spaces single-quoted text
+    proposed = _source(_count_if_doc(new, guid=None))
+    base = _source(_count_if_doc(old, guid=None)) if with_base else None
+    merged, report, _ = merge_bundles(proposed=proposed, current=_current(_count_if_doc(old)),
+                                      base=base, mode="b", source=SOURCE)
+    row = _row(report, ORDER_COUNT, "expr")
+    assert row is not None and row.needs_decision
+    assert formula_named(merged, "Order Count")["expr"] == (
+        f"count_if ( [ORDERS::STATUS] = '{new}' , [ORDERS::ORDER_ID] )")
+
+
+def test_a_literal_change_does_not_match_formulas_by_expression():
+    current = _current(_formula_doc([{"id": "formula_Open", "name": "Open",
+                                      "expr": "count_if ( [ORDERS::STATUS] = 'Open' , 1 )"}]))
+    proposed = _source(_formula_doc([{"id": "formula_Opened", "name": "Opened",
+                                      "expr": "count_if ( [ORDERS::STATUS] = 'OPEN' , 1 )"}],
+                                    guid=None))
+    merged, _, _ = merge_bundles(proposed=proposed, current=current, base=None, mode="b",
+                                 source=SOURCE)
+    assert {f["id"] for f in merged.model["model"]["formulas"]} == {
+        "formula_Open", "formula_Opened"}
+
+
+# --- fix round 1: no base, only in ThoughtSpot (I1) -------------------------------------
+
+@pytest.mark.parametrize("mode", MODES)
+def test_without_a_base_an_item_only_in_ts_is_flagged_and_kept_in_b_and_c(mode):
+    # review probe1 P2: the source renamed and edited "Order Count"; nothing matches it
+    merged, report, _ = merge_bundles(proposed=_source(_renamed_order_count_doc()),
+                                      current=_current(), base=None, mode=mode,
+                                      source=SOURCE)
+    row = _row(report, ORDER_COUNT, "item")
+    assert row.needs_decision and row.origin == "unknown origin"
+    assert row.base is MISSING and (row.current, row.proposed) == ("present", "absent")
+    if mode == "a":
+        assert row.result == "absent" and formula_by_id(merged, "formula_Order Count") is None
+    else:
+        assert row.result == "present" and "not in the source" in row.why
+        assert formula_by_id(merged, "formula_Order Count") is not None
+    assert _row(report, "formula:formula_Orders", "item").result == "present"
+
+
+# --- fix round 1: no expression matching with a base (I2) -------------------------------
+
+@pytest.mark.parametrize("mode", MODES)
+def test_with_a_base_a_new_formula_is_never_matched_by_expression(mode):
+    # review probe1 P3: ThoughtSpot's own "Total Amount" has the expression of the
+    # source's new "Gross"; they are two formulas, not a rename
+    total = {"id": "formula_Total Amount", "name": "Total Amount",
+             "expr": "sum ( [ORDERS::AMOUNT] )"}
+    gross = {"id": "formula_Gross", "name": "Gross", "expr": "sum ( [ORDERS::AMOUNT] )"}
+    current = _current(_with_formula(model_doc(), total, {
+        "name": "Total Amount", "formula_id": "formula_Total Amount",
+        "properties": {"column_type": "MEASURE"}}))
+    proposed = _source(_with_formula(model_doc(guid=None), gross, {
+        "name": "Gross", "formula_id": "formula_Gross", "description": "Gross sales",
+        "properties": {"column_type": "MEASURE"}}))
+    identity = {"source": SOURCE, "formulas": {"formula_Order Count": "order_count",
+                                               "formula_Gross": "gross"}}
+    merged, report, merged_identity = merge_bundles(
+        proposed=proposed, current=current, base=_source(), mode=mode, source=SOURCE,
+        identity=identity, base_identity={"order_count": "formula_Order Count"})
+    assert formula_by_id(merged, "formula_Gross")["name"] == "Gross"
+    assert merged_identity == {"order_count": "formula_Order Count", "gross": "formula_Gross"}
+    added = _row(report, "formula:formula_Gross", "item")
+    assert added.origin == "source" and added.result == "present"
+    kept = formula_by_id(merged, "formula_Total Amount")
+    assert (kept is None) == (mode == "a")
+    if kept is not None:
+        assert kept["name"] == "Total Amount"
+
+
+# --- fix round 1: tables nothing uses (I3) ----------------------------------------------
+
+def _without_customers(doc):
+    doc = _drop_column(doc, "Customer Name")
+    doc["model"]["model_tables"] = [t for t in doc["model"]["model_tables"]
+                                    if t["name"] != "CUSTOMERS"]
+    doc["model"]["model_tables"][0].pop("joins", None)
+    return doc
+
+
+@pytest.mark.parametrize("mode", MODES)
+def test_mode_a_drops_a_table_nothing_uses(mode):
+    # review probe2 P6: the source dropped CUSTOMERS, its column and its join
+    merged, report, _ = merge_bundles(proposed=_source(_without_customers(model_doc(guid=None))),
+                                      current=_current(), base=_source(), mode=mode,
+                                      source=SOURCE, confirm_clear=True)
+    tables = [t["name"] for t in merged.model["model"]["model_tables"]]
+    row = _row(report, "table:CUSTOMERS", "item")
+    if mode == "a":
+        assert tables == ["ORDERS"]
+        assert report.removals == ["column:CUSTOMERS::NAME", "join:ORDERS->CUSTOMERS",
+                                   "table:CUSTOMERS"]
+        assert (row.base, row.current, row.proposed, row.result) == (
+            "present", "present", "absent", "absent")
+        assert row.origin == "source"
+    else:
+        assert tables == ["ORDERS", "CUSTOMERS"] and row is None
+
+
+def test_mode_a_keeps_a_table_a_formula_reads():
+    # no column and no join on CUSTOMERS, but a formula reads it
+    customers = {"id": "formula_Customers", "name": "Customers",
+                 "expr": "unique count ( [CUSTOMERS::NAME] )"}
+    proposed_doc = _with_formula(_without_customers(model_doc(guid=None)), customers, {
+        "name": "Customers", "formula_id": "formula_Customers",
+        "properties": {"column_type": "MEASURE"}})
+    proposed_doc["model"]["model_tables"].append({"name": "CUSTOMERS"})
+    merged, report, _ = merge_bundles(proposed=_source(proposed_doc), current=_current(),
+                                      base=_source(), mode="a", source=SOURCE,
+                                      confirm_clear=True)
+    assert [t["name"] for t in merged.model["model"]["model_tables"]] == [
+        "ORDERS", "CUSTOMERS"]
+    assert _row(report, "table:CUSTOMERS", "item") is None
+
+
+def test_an_override_on_a_table_row_is_refused_with_its_remedy():
+    overrides = [{"item_key": "table:CUSTOMERS", "property": "item", "take": "current"}]
+    with pytest.raises(MergeError, match="column and join rows"):
+        merge_bundles(proposed=_source(_without_customers(model_doc(guid=None))),
+                      current=_current(), base=_source(), mode="a", source=SOURCE,
+                      overrides=overrides)
+
+
+@pytest.mark.parametrize("mode", MODES)
+def test_only_mode_a_drops_an_unused_ts_table_and_never_one_the_source_adds(mode):
+    current_doc = model_doc()
+    current_doc["model"]["model_tables"].append(
+        {"name": "RETURNS", "fqn": "00000000-0000-4000-8000-00000000b003"})
+    proposed_doc = model_doc(guid=None)
+    proposed_doc["model"]["model_tables"].append({"name": "PRODUCTS"})
+    merged, report, _ = merge_bundles(proposed=_source(proposed_doc),
+                                      current=_current(current_doc), base=_source(),
+                                      mode=mode, source=SOURCE, confirm_clear=True)
+    tables = [t["name"] for t in merged.model["model"]["model_tables"]]
+    if mode == "a":
+        assert tables == ["ORDERS", "CUSTOMERS", "PRODUCTS"]
+        row = _row(report, "table:RETURNS", "item")
+        assert (row.base, row.proposed, row.origin) == ("absent", "absent", "thoughtspot")
+        assert report.removals == ["table:RETURNS"]
+    else:
+        assert tables == ["ORDERS", "CUSTOMERS", "RETURNS", "PRODUCTS"]
+        assert report.removals == []
+
+
+def test_mode_a_keeps_a_table_only_a_column_reads():
+    proposed_doc = model_doc(guid=None, joins=[])
+    merged, report, _ = merge_bundles(proposed=_source(proposed_doc), current=_current(),
+                                      base=_source(), mode="a", source=SOURCE,
+                                      confirm_clear=True)
+    assert [t["name"] for t in merged.model["model"]["model_tables"]] == [
+        "ORDERS", "CUSTOMERS"]
+    assert report.removals == ["join:ORDERS->CUSTOMERS"]
+
+
+def test_mode_a_keeps_the_target_of_a_join_whose_condition_does_not_name_it():
+    # a join that reuses a Table-level join has no `on`; only `with` names its target
+    joins = [{"with": "CUSTOMERS", "referencing_join": "ORDERS_CUSTOMERS"}]
+    current = _current(model_doc(joins=joins))
+    proposed = _source(_drop_column(model_doc(guid=None, joins=joins), "Customer Name"))
+    merged, report, _ = merge_bundles(proposed=proposed, current=current,
+                                      base=_source(model_doc(guid=None, joins=joins)),
+                                      mode="a", source=SOURCE, confirm_clear=True)
+    tables = merged.model["model"]["model_tables"]
+    assert [t["name"] for t in tables] == ["ORDERS", "CUSTOMERS"]
+    assert tables[0]["joins"] == joins
+    assert report.removals == ["column:CUSTOMERS::NAME"]

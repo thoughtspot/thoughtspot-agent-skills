@@ -92,7 +92,8 @@ def test_supplies_are_subsets_of_item_properties():
     assert "expr" in SUPPLIES["databricks"]["formula"]
     assert "expr" not in SUPPLIES["databricks"]["column"]
     assert SUPPLIES["databricks"]["join"] == frozenset({"on", "type", "cardinality"})
-    assert SUPPLIES["databricks"]["model"] == frozenset({"description"})
+    assert SUPPLIES["databricks"]["model"] == frozenset(
+        {"description", "filters", "properties.join_progressive"})
 
 
 def test_every_item_has_every_property_path_raw_and_unnormalised():

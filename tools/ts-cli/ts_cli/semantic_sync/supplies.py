@@ -24,7 +24,9 @@ ITEM_PROPERTIES: dict[str, tuple[str, ...]] = {
     # A second or later column surfacing one formula: column paths, no expr.
     "formula_column": _COLUMN_PROPERTIES,
     "join": ("on", "type", "cardinality"),
-    "model": ("description", "properties.spotter_config", "properties.join_progressive"),
+    # `filters` is the whole Model filter list, compared on its canonical form (missing.py).
+    "model": ("description", "filters", "properties.spotter_config",
+              "properties.join_progressive"),
     "instructions": ("text",),
 }
 
@@ -45,7 +47,8 @@ SUPPLIES: dict[str, dict[str, frozenset[str]]] = {
         "formula": _DATABRICKS_COLUMN | {"expr"},
         "formula_column": frozenset(),
         "join": frozenset({"on", "type", "cardinality"}),
-        "model": frozenset({"description"}),
+        # build-model writes the Metric View's filter and always sets join_progressive
+        "model": frozenset({"description", "filters", "properties.join_progressive"}),
         "instructions": frozenset(),
     },
 }

@@ -5,7 +5,7 @@ A value is missing when it is the `MISSING` sentinel (the key is absent), None, 
 or whitespace-only string, or a list that is empty once cleaned (string items stripped,
 missing items dropped). Zero and False are values. A property with a platform default is
 compared after the default is filled in, so an absent key equals it. Strings compare
-stripped.
+stripped. A Model's `filters` list compares on a canonical form (see `_filters_key`).
 """
 from __future__ import annotations
 
@@ -28,6 +28,9 @@ class _Missing:
 
 
 MISSING = _Missing()
+
+# The Model's filter list: one property, compared as a whole on its canonical form.
+FILTERS = "filters"
 
 # Platform defaults by property path. aggregation's default applies to measures only.
 _DEFAULTS = {
@@ -75,13 +78,36 @@ def _list_key(values: list):
         return items
 
 
+def _as_list(v) -> list:
+    return v if isinstance(v, list) else [v]
+
+
+def _filter_entry_key(entry) -> str:
+    if not isinstance(entry, dict):
+        return repr(entry)
+    columns = tuple(_clean_list(_as_list(entry.get("column"))))
+    oper = str(entry.get("oper") or "").strip().casefold()
+    values = tuple(sorted(_clean_list(_as_list(entry.get("values"))), key=repr))
+    return repr((columns, oper, values))
+
+
+def _filters_key(filters: list) -> list[str]:
+    """A `filters` list's canonical form: per entry its column names (stripped, case kept,
+    in order), its operator (case ignored) and its values (stripped, sorted); the entries
+    sorted, as each filter applies whatever its place. Other keys of an entry are left out."""
+    return sorted(_filter_entry_key(entry) for entry in filters)
+
+
 def same(path: str, a, b, *, column_type: str | None = None) -> bool:
     """True when `a` and `b` are the same value at `path` after normalising. Lists compare
-    as sets of cleaned items, case kept; strings compare stripped, case kept."""
+    as sets of cleaned items, case kept; strings compare stripped, case kept; `filters`
+    compare on their canonical form."""
     a = normalise(path, a, column_type=column_type)
     b = normalise(path, b, column_type=column_type)
     if a is MISSING or b is MISSING:
         return a is b
+    if path == FILTERS and isinstance(a, list) and isinstance(b, list):
+        return _filters_key(a) == _filters_key(b)
     if isinstance(a, list) and isinstance(b, list):
         return _list_key(a) == _list_key(b)
     if isinstance(a, str) and isinstance(b, str):

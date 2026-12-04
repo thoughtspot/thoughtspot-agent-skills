@@ -43,7 +43,7 @@ _PRIVATE_KEYS = (FORMULA_ENTRY, NAME_FOLLOWS)
 _UNSURFACED_KEYS = ("name", "description", "properties")
 # The item paths a `formulas[]` entry can hold (schema: thoughtspot-model-tml.md
 # "formulas[] fields"); every other item path belongs on a `columns[]` entry.
-_FORMULA_ENTRY_PATHS = ("name", "expr", "properties.column_type")
+FORMULA_ENTRY_PATHS = ("name", "expr", "properties.column_type")
 
 _MODEL_ITEM_EXCLUDES = ("columns", "formulas", "model_tables")
 
@@ -123,7 +123,7 @@ def split_formula(raw: dict) -> tuple[dict, dict | None]:
     set_path(formula, "expr", get_path(raw, "expr"))
     if "formula_id" not in raw:
         _check_unsurfaced(raw, formula)
-        for path in _FORMULA_ENTRY_PATHS:
+        for path in FORMULA_ENTRY_PATHS:
             set_path(formula, path, copy.deepcopy(get_path(raw, path)))
         return formula, None
     if raw.get(NAME_FOLLOWS):
@@ -139,7 +139,7 @@ def _check_unsurfaced(raw: dict, entry: dict) -> None:
     """Raise when an unsurfaced formula's item holds a column-only value its `formulas[]`
     entry did not carry at read time."""
     for path in ITEM_PROPERTIES["formula"]:
-        if path in _FORMULA_ENTRY_PATHS:
+        if path in FORMULA_ENTRY_PATHS:
             continue
         value = get_path(raw, path)
         if not is_missing(value) and value != get_path(entry, path):
@@ -160,14 +160,14 @@ def bundle_from_export(items: list[dict], instructions: list[str] | None = None)
     doc = models[0]["tml"]
     tables = [copy.deepcopy(it["tml"]) for it in items if it.get("type") == "table"]
     guid = models[0].get("guid") or doc.get("guid") or None
-    return _build(doc, tables, instructions, guid)
+    return build_bundle(doc, tables, instructions, guid)
 
 
 def bundle_from_tml(doc: dict, identity: dict | None = None) -> Bundle:
     """A bundle from a `build-model` Model TML document (no Tables, no instructions).
     `identity` is the build summary's `source_identity`; a formula id it names that the
     document lacks means the two files are from different builds, so it raises."""
-    bundle = _build(doc, [], None, doc.get("guid") or None)
+    bundle = build_bundle(doc, [], None, doc.get("guid") or None)
     if identity:
         unknown = sorted(fid for fid in (identity.get("formulas") or {})
                          if f"formula:{fid}" not in bundle.items)
@@ -177,7 +177,9 @@ def bundle_from_tml(doc: dict, identity: dict | None = None) -> Bundle:
     return bundle
 
 
-def _build(doc: dict, tables: list[dict], instructions, guid) -> Bundle:
+def build_bundle(doc: dict, tables: list[dict], instructions, guid) -> Bundle:
+    """A bundle over a deep copy of Model TML document `doc`, with `tables`, `instructions`
+    and `guid` as given. The two `bundle_from_*` readers and the merge's rebuild use it."""
     if not isinstance(doc, dict) or not isinstance(doc.get("model"), dict):
         raise ValueError("not a Model TML document: no 'model' mapping at the root")
     doc = copy.deepcopy(doc)
@@ -254,10 +256,16 @@ def _column_and_formula_items(model: dict) -> list[Item]:
     return items
 
 
+def table_key(table: dict):
+    """A `model_tables` entry's key, the source in a join item's key: its `id`, else its
+    `alias`, else its `name`."""
+    return table.get("id") or table.get("alias") or table.get("name")
+
+
 def _join_items(model: dict) -> list[Item]:
     items = []
     for table in model.get("model_tables") or []:
-        source = table.get("id") or table.get("alias") or table.get("name")
+        source = table_key(table)
         for join in table.get("joins") or []:
             dest = join.get("with")
             items.append(_item("join", f"join:{source}->{dest}", f"{source} -> {dest}",

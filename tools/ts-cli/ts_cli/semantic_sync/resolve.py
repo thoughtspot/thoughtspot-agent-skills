@@ -180,3 +180,26 @@ def resolve_synonyms(path, *, mode, supplied: bool, base, current, proposed,
     _check_mode(mode)
     s = _state(path, column_type, base, current, proposed, has_base)
     return _finish(mode, supplied, s, *_synonyms(mode, supplied, s))
+
+
+def _filters(mode: str, supplied: bool, s: _State):
+    if not supplied:
+        return _not_supplied(mode, s)
+    if mode == "c" and s.has_current():
+        return s.current, "c: ThoughtSpot has filters; kept"
+    if mode == "c":
+        return s.proposed, "c: ThoughtSpot has no filters; the source's are used"
+    if is_missing(s.proposed):
+        return MISSING, f"{mode}: the source has no filters, so the Model's are removed"
+    return s.proposed, f"{mode}: the source's filters replace ThoughtSpot's"
+
+
+def resolve_filters(path, *, mode, supplied: bool, base, current, proposed,
+                    has_base: bool, column_type=None) -> Resolution:
+    """Resolve a Model's `filters` list as one value, compared on `same`'s canonical form:
+    modes a and b take the source's list, an absent one included, as a filter decides
+    every number the Model returns; mode c keeps ThoughtSpot's when it has one, even
+    the last-synced list, and otherwise takes the source's."""
+    _check_mode(mode)
+    s = _state(path, column_type, base, current, proposed, has_base)
+    return _finish(mode, supplied, s, *_filters(mode, supplied, s))
