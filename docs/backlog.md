@@ -20809,7 +20809,10 @@ counting titles instead of rows.
   (`BOARD_CHARTS`, `:39`; `is_drill_row`, `:271`), a convention nothing enforces. Open PR #779
   makes a BloX text card a note tile with no row; once it lands, a report with such a card stops
   lining up with the bundle's widgets and the renderer refuses it, until the list changes too.
-  Export one predicate (or a row field) from `target_answers` and use it in both.
+  Export one predicate (or a row field) from `target_answers` and use it in both. *The widget
+  half is done in the BloX text-card PR: `target_answers.is_note_widget` is the one predicate and
+  the renderer calls it on its own parse of each widget. The row half (`BOARD_CHARTS`,
+  `is_drill_row`) is still open.*
 - **The board name in `migration-report.json` is checked as text only.** `load_liveboard`
   refuses a path, but follows a symlink inside `--out-dir`, and a NUL in the name raises a
   traceback. Placing a symlink needs write access to the out dir, so nothing new is exposed.
