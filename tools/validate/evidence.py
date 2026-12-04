@@ -132,7 +132,8 @@ def render(*, base_ref: str, base_sha: str, head_sha: str, dirty: bool, behind: 
            fast: bool = False,
            not_reproduced: List[str], review: Optional[str]) -> str:
     """The evidence block as markdown. Sections, in order: header, behind count,
-    results table, NOT RUN and SKIP, not reproduced locally, review."""
+    results table, notes from passing checks (only when a result carries `notes`),
+    NOT RUN and SKIP, not reproduced locally, review."""
     everything = list(checks) + list(smokes) + list(pytest)
     failures = _blocking(everything)
     if failures or behind > 0:
@@ -171,6 +172,16 @@ def render(*, base_ref: str, base_sha: str, head_sha: str, dirty: bool, behind: 
             name = str(r["id"]).replace("|", "\\|")
             out.append(f"| {kind} | `{name}` | {r['status']} | {float(r['seconds']):.1f} |")
     out.append("")
+
+    noted = [r for r in everything if r.get("notes")]
+    if noted:
+        # A passing check's `NOTE ` lines (run_checks.pass_notes): advisories that
+        # pre-commit shows on a pass, carried here so the block does not hide them.
+        out.append("## Notes from passing checks")
+        out.append("")
+        for r in noted:
+            out.extend(f"- `{r['id']}`: {note}" for note in r["notes"])
+        out.append("")
 
     out.append("## NOT RUN and SKIP")
     out.append("")

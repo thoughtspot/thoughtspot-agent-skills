@@ -241,9 +241,11 @@ if grep -qE '(agents/(cli|claude)/.*/SKILL\.md|tools/validate/check_skill_contex
 fi
 
 # Smoke tests — every Claude skill (not on the allowlist) must have a smoke test,
-# and non-credential ALLOWLIST exemptions must cite a BL-NNN (audit 6.3).
-# Runs when a SKILL.md, a smoke test, or the validator itself is touched.
-if grep -qE '(agents/(cli|claude)/.*/SKILL\.md|tools/smoke-tests/|tools/validate/check_smoke_tests\.py)' <<< "$STAGED"; then
+# and non-credential ALLOWLIST exemptions must cite an OPEN, dated smoke-test BL-NNN for
+# the skill (audit 6.3, BL-451). Runs when a SKILL.md, a smoke test, the validator
+# itself, check_backlog_integrity.py (whose reading of the backlog it reuses), or
+# docs/backlog.md (closing a cited item breaks its exemption) is touched.
+if grep -qE '(agents/(cli|claude)/.*/SKILL\.md|tools/smoke-tests/|tools/validate/check_smoke_tests\.py|tools/validate/check_backlog_integrity\.py|docs/backlog\.md)' <<< "$STAGED"; then
   run_check "smoke tests"        "tools/validate/check_smoke_tests.py --root . --staged"
 fi
 

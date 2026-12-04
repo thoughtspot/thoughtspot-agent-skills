@@ -904,3 +904,19 @@ def test_post_implies_full(env, monkeypatch):
     monkeypatch.setattr(pr_ready, "_try_post", lambda *a, **k: "stubbed")
     _fast_main(env, "--no-review", "--post", "42")
     assert ran == ["smokes", "pytest"]
+
+
+def test_a_passing_check_s_note_line_reaches_the_console_and_the_evidence(env, capsys):
+    note = ("NOTE  smoke-test exemptions: 3 ALLOWLIST exemption(s) cite a backlog item "
+            "past its target (advisory, BL-451)")
+    env.checks.answers = {"check_smoke_tests.py": (0, f"  PASS  x\n{note}\n")}
+    assert _fast_main(env, "--no-review") == 0
+    assert f"    {note}" in capsys.readouterr().out.splitlines()
+    text = _evidence(env)[1]
+    assert f"- `smoke-tests`: {note}" in text
+    assert "**READY**" in text
+
+
+def test_no_note_line_means_no_notes_section(env, capsys):
+    assert _fast_main(env, "--no-review") == 0
+    assert "## Notes from passing checks" not in _evidence(env)[1]

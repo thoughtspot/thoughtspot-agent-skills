@@ -536,3 +536,59 @@ def test_cli_writes_json(monkeypatch, tmp_path):
     assert rc.main(["--context", "ci", "--json", str(out)]) == 0
     data = json.loads(out.read_text())
     assert [r["id"] for r in data] == ["a"] and data[0]["status"] == "PASS"
+
+
+# -------------------------------------------------- a PASS's NOTE lines (BL-451) ---
+
+NOTE = "NOTE  backlog targets: 3 OPEN backlog item(s) past their target (advisory)"
+
+
+def test_local_prints_a_pass_s_note_lines_like_pre_commit(monkeypatch, tmp_path, capsys):
+    # pre-commit's run_check shows a PASS's `^NOTE ` lines; pr-ready's local reporter
+    # dropped them, so an advisory (a lapsed smoke-test exemption, W1) never showed.
+    monkeypatch.setattr(rc, "CHECKS", (_check("a"),))
+    monkeypatch.setattr(rc, "REPO_ROOT", tmp_path)
+    _fake(monkeypatch, {"check_a.py": (0, f"chatter\n{NOTE}\nmore chatter\n")})
+    assert rc.main(["--context", "local", "--base", "upstream/main"]) == 0
+    printed = capsys.readouterr()
+    assert _status_lines(printed.out) == ["PASS    a"]
+    assert f"    {NOTE}" in printed.out.splitlines()
+    assert "chatter" not in printed.out + printed.err
+
+
+def test_a_pass_s_notes_are_on_its_result_only_when_it_prints_some(monkeypatch, tmp_path):
+    monkeypatch.setattr(rc, "CHECKS", (_check("a"), _check("b")))
+    _fake(monkeypatch, {"check_a.py": (0, f"{NOTE}\n"), "check_b.py": (0, "all good\n")})
+    results = _by_id(rc.run("local", "upstream/main", tmp_path, "py"))
+    assert results["a"]["notes"] == [NOTE]
+    assert "notes" not in results["b"]  # a check with no NOTE line: result unchanged
+
+
+def test_a_failure_s_note_lines_are_not_notes(monkeypatch, tmp_path):
+    monkeypatch.setattr(rc, "CHECKS", (_check("a"),))
+    _fake(monkeypatch, {"check_a.py": (1, f"{NOTE}\nFAIL  broken\n")})
+    assert "notes" not in rc.run("local", "upstream/main", tmp_path, "py")[0]
+
+
+def test_local_pass_without_a_note_line_prints_only_its_status(monkeypatch, tmp_path, capsys):
+    monkeypatch.setattr(rc, "CHECKS", (_check("a"),))
+    monkeypatch.setattr(rc, "REPO_ROOT", tmp_path)
+    _fake(monkeypatch, {"check_a.py": (0, "chatter\nNOTE: no space after the word\n"
+                                          " NOTE  indented, not at the start\n")})
+    assert rc.main(["--context", "local", "--base", "upstream/main"]) == 0
+    printed = capsys.readouterr()
+    assert not any("NOTE" in ln for ln in printed.out.splitlines())
+    assert "chatter" not in printed.out + printed.err
+
+
+def test_ci_reporter_is_unchanged_by_note_lines(monkeypatch, tmp_path, capsys):
+    # CI already prints a PASS's whole output in its group; the NOTE line must not be
+    # printed a second time outside it.
+    monkeypatch.setattr(rc, "CHECKS", (_check("a"),))
+    monkeypatch.setattr(rc, "REPO_ROOT", tmp_path)
+    _fake(monkeypatch, {"check_a.py": (0, f"chatter\n{NOTE}\n")})
+    assert rc.main(["--context", "ci"]) == 0
+    out = capsys.readouterr().out.splitlines()
+    start, end = out.index("::group::a"), out.index("::endgroup::")
+    assert out[start:end + 1] == ["::group::a", "chatter", NOTE, "::endgroup::"]
+    assert out.count(NOTE) == 1 and f"    {NOTE}" not in out

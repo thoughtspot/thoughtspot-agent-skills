@@ -155,6 +155,13 @@ def classify(returncode: int, output: str) -> str:
     return "PASS"
 
 
+def pass_notes(output: str) -> List[str]:
+    """A check's `NOTE ` lines: what a PASS still says it did not check, or an
+    advisory warning it raised (W1's backlog targets, a lapsed smoke-test exemption).
+    The same lines scripts/pre-commit.sh's run_check shows for a passing check."""
+    return [line for line in output.splitlines() if line.startswith("NOTE ")]
+
+
 def _tail(output: str, keep: Sequence[str] = _KEEP_PREFIXES) -> str:
     """The last TAIL_LINES lines, plus every earlier line starting with a `keep`
     prefix, in their original order; `...` marks each gap."""
@@ -217,7 +224,12 @@ def _run_one(check: Check, context: str, base: Optional[str], repo_root: Path,
         output = f"{_PROMOTED}\n{output}"
     if status == "FAIL" and not check.hard:
         status = "WARN"
-    return {"id": check.id, "status": status, "seconds": seconds, "output_tail": tail}, output
+    result = {"id": check.id, "status": status, "seconds": seconds, "output_tail": tail}
+    notes = pass_notes(output) if status == "PASS" else []
+    if notes:
+        # Only when there are any, so a check that prints none keeps its result as it was.
+        result["notes"] = notes
+    return result, output
 
 
 def run(context: str, base: Optional[str], repo_root: Path, python: str,
@@ -272,8 +284,9 @@ def _reporter(ci_log: bool) -> Reporter:
     so GitHub workflow commands (`::warning ...`) still register, and a PASS's
     output is printed too, folded into a `::group::` — validators emit
     annotations and soft warnings while exiting 0, and CI showed those before
-    this runner existed. Locally stdout carries only status lines; non-PASS
-    output goes to stderr, indented, and a PASS stays quiet.
+    this runner existed. Locally stdout carries the status lines and, indented
+    under a PASS, its `NOTE ` lines (pass_notes), as pre-commit's run_check shows
+    them; non-PASS output goes to stderr, indented; a PASS's other output stays quiet.
     """
     def report(result: Result, output: str) -> None:
         status, check_id = result["status"], result["id"]
@@ -294,6 +307,9 @@ def _reporter(ci_log: bool) -> Reporter:
             for line in body.splitlines():
                 print(f"    {line}", file=sys.stderr)
             sys.stderr.flush()
+        else:
+            for line in pass_notes(body):
+                print(f"    {line}", flush=True)
     return report
 
 

@@ -621,7 +621,8 @@ def not_reproduced(repo_root: Path, base_ref: str, dirty: bool,
         "Files git ignores (caches, build output, local data) are visible to the whole-tree "
         "checks here and do not count as uncommitted changes; CI's checkout has none.",
         "Warnings and `::warning` annotations printed by a check that passed are not "
-        "carried into this block; CI shows them in its log.",
+        "carried into this block, except its `NOTE ` lines (under Notes from passing "
+        "checks); CI shows them in its log.",
     ]
     if pip_audit_installed:
         items.append("pip-audit: audited this interpreter's environment (WARN, never "

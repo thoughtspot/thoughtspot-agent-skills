@@ -336,3 +336,24 @@ def test_scrub_dash_encoded_home_paths(raw, name):
 
 def test_scrub_leaves_ordinary_hyphenated_words():
     assert evidence.scrub("take-home-pay and pre-Users-x") == "take-home-pay and pre-Users-x"
+
+
+# ------------------------------------------------- notes from passing checks ---
+
+NOTE = "NOTE  smoke-test exemptions: 1 ALLOWLIST exemption(s) cite a backlog item past its target"
+
+
+def test_a_pass_s_notes_are_carried_into_the_block():
+    text = _render(checks=[_r("secrets"), _r("smoke-tests", notes=[NOTE])])
+    section = text.split("## Notes from passing checks", 1)[1].split("\n## ", 1)[0]
+    assert section.strip().splitlines() == [f"- `smoke-tests`: {NOTE}"]
+    marks = ["## Results", "## Notes from passing checks", "## NOT RUN and SKIP"]
+    positions = [text.index(m) for m in marks]
+    assert positions == sorted(positions)
+    assert "**READY**" in text  # a note is advisory: it never changes the verdict
+
+
+def test_no_notes_means_no_notes_section_and_an_unchanged_block():
+    plain = _render()
+    assert "## Notes from passing checks" not in plain
+    assert _render(checks=[_r("secrets", notes=[])]) == plain
