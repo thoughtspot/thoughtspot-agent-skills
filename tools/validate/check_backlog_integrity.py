@@ -616,11 +616,31 @@ def target_report(text: str, today: datetime.date) -> TargetReport:
             tier = status.tier
             (report.deferred if tier == DEFERRED_TIER else report.missing).append(bl_id)
             continue
-        passed = sorted(d for d in dates if d < today)
-        if passed:
-            report.overdue.append((bl_id, passed[0].isoformat(), (today - passed[0]).days))
+        due = overdue_deadline(dates, today)
+        if due is not None:
+            report.overdue.append((bl_id, due.isoformat(), (today - due).days))
     report.overdue.sort(key=lambda r: (-r[2], _id_sort_key(r[0])))
     return report
+
+
+def overdue_deadline(deadlines: list[datetime.date],
+                     today: datetime.date) -> datetime.date | None:
+    """W1's overdue rule: the earliest deadline that is before `today`, or None when
+    none has passed. Shared with check_smoke_tests.py so the two agree on overdue."""
+    passed = sorted(d for d in deadlines if d < today)
+    return passed[0] if passed else None
+
+
+def advisory_summary_lines(label: str, summary: str, title: str, hint: str,
+                           github_actions: bool = False) -> list[str]:
+    """The two lines that keep an advisory warning visible on a PASS: a `NOTE  ` line,
+    which pre-commit's run_check shows for a passing check, and, under GitHub Actions,
+    a `::warning` annotation, which stays visible when run_checks.py folds a PASS into
+    a group. Callers pass ASCII only. Shared with check_smoke_tests.py."""
+    out = [f"NOTE  {label}: {summary}"]
+    if github_actions:
+        out.append(f"::warning title={title}::{summary}. {hint}")
+    return out
 
 
 def _id_sort_key(bl_id: str) -> tuple[int, str]:
@@ -655,10 +675,9 @@ def target_warning_lines(
                f"{len(missing)} with no ISO-date target, {len(deferred)} Tier 4 "
                f"trigger-only, {len(section_closed)} closed in the section but open "
                f"in the index (as of {today.isoformat()}; advisory, BL-471)")
-    out = [f"NOTE  backlog targets: {summary}"]
-    if github_actions:
-        out.append(f"::warning title=Backlog targets (advisory)::{summary}. "
-                   "Run tools/validate/check_backlog_integrity.py for the lists.")
+    out = advisory_summary_lines(
+        "backlog targets", summary, "Backlog targets (advisory)",
+        "Run tools/validate/check_backlog_integrity.py for the lists.", github_actions)
     if overdue:
         out.append(f"WARNING (advisory, not a failure) - {len(overdue)} OPEN backlog "
                    f"item(s) past their target as of {today.isoformat()}:")
