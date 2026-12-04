@@ -197,7 +197,7 @@ def test_absent_file_is_a_plain_note(tmp_path, capsys):
     assert load_store(_path(tmp_path)) is None
     err = capsys.readouterr().err
     assert err.count("\n") == 1
-    assert "No last-sync record for this Model; the merge is two-way" in err
+    assert "semantic-sync: no last-sync record for this Model; the merge is two-way" in err
     assert "first sync" not in err
     assert "warning" not in err.lower() and "error" not in err.lower()
 
@@ -312,6 +312,11 @@ def test_store_path_stays_under_the_root_on_windows(tmp_path, profile, org, guid
     ('a<b>c"d|e?f*g', "a-b-c-d-e-f-g"),
     ("tab\there\x00nul\x1fend", "tab-here-nul-end"),
     ("trailing. . ", "trailing"),
+    ("COM\u00b9", "-COM\u00b9"),
+    ("lpt\u00b3.log", "-lpt\u00b3.log"),
+    ("COM0", "COM0"),
+    ("LPT0", "LPT0"),
+    ("COM1   ", "-COM1"),
     ("Sales Org", "Sales Org"),
 ])
 def test_store_path_segments_are_windows_safe(tmp_path, value, expected):
@@ -319,10 +324,43 @@ def test_store_path_segments_are_windows_safe(tmp_path, value, expected):
     assert path.relative_to(tmp_path).parts[0] == expected
 
 
-def test_store_path_caps_segment_length(tmp_path):
+def test_store_path_caps_segment_at_200_utf8_bytes(tmp_path):
     parts = store_path("p" * 300, "o" * 300, "g" * 300, root=tmp_path).relative_to(tmp_path).parts
-    assert len(parts[0]) == 100 and len(parts[1]) == 100
-    assert parts[2] == "g" * 100 + ".json"
+    assert parts[0] == "p" * 200 and parts[1] == "o" * 200
+    assert parts[2] == "g" * 200 + ".json"
+
+
+@pytest.mark.parametrize("char, kept", [
+    ("\u6570", 66),         # CJK: 3 bytes each, 300 bytes -> 66 whole characters (198 bytes)
+    ("\U0001F600", 50),     # emoji: 4 bytes each, 400 bytes -> 50 whole characters
+])
+def test_store_path_byte_cap_cuts_on_a_character_boundary(tmp_path, char, kept):
+    part = store_path(char * 100, "Primary", MODEL_GUID, root=tmp_path).relative_to(tmp_path).parts[0]
+    assert part == char * kept
+    assert len(part.encode("utf-8")) <= 200
+
+
+def test_store_path_cjk_profile_round_trips(tmp_path):
+    path = store_path("\u6570" * 100, "\U0001F600" * 100, MODEL_GUID, root=tmp_path)
+    _save(path)
+    assert load_store(path) is not None
+
+
+@pytest.mark.parametrize("value, expected", [
+    ("COM1" + " " * 196 + "x", "-COM1"),   # the cut leaves "COM1" + spaces; strip; reserved
+    ("CON" + "." * 197 + "x", "CON" + "-" * 98 + ".x"),  # ".." pairs become "-": not reserved
+    ("nul" + " " * 197 + "tail", "-nul"),
+    ("a" * 199 + "\u6570", "a" * 199),      # a 3-byte character that would cross the cap
+])
+def test_store_path_cut_then_strip_then_reserved_check(tmp_path, value, expected):
+    part = store_path(value, "Primary", MODEL_GUID, root=tmp_path).relative_to(tmp_path).parts[0]
+    assert part == expected
+    assert len(part.encode("utf-8")) <= 200
+
+
+def test_store_path_lone_surrogate_does_not_raise(tmp_path):
+    part = store_path("a\udcffb", "Primary", MODEL_GUID, root=tmp_path).relative_to(tmp_path).parts[0]
+    assert part == "a-b"
 
 
 def test_store_path_long_profile_round_trips(tmp_path):
@@ -331,12 +369,41 @@ def test_store_path_long_profile_round_trips(tmp_path):
     assert load_store(path) is not None
 
 
-def test_store_path_relative_env_root_is_made_absolute(tmp_path, monkeypatch):
-    monkeypatch.chdir(tmp_path)
+def test_store_path_relative_env_root_falls_back_to_default(tmp_path, monkeypatch, capsys):
+    work = tmp_path / "checkout"
+    work.mkdir()
+    monkeypatch.chdir(work)
+    monkeypatch.setenv("HOME", str(tmp_path / "home"))
     monkeypatch.setenv("TS_SEMANTIC_SYNC_HOME", "sync")
     path = store_path("dev", "Primary", MODEL_GUID)
+    assert path == (tmp_path / "home" / ".claude" / "semantic-sync" / "dev" / "Primary"
+                    / f"{MODEL_GUID}.json")
+    assert not path.is_relative_to(work)
+    err = capsys.readouterr().err
+    assert err.count("\n") == 1 and "warning" in err.lower() and "TS_SEMANTIC_SYNC_HOME" in err
+
+
+def test_store_path_env_root_with_tilde_is_used(tmp_path, monkeypatch, capsys):
+    monkeypatch.setenv("HOME", str(tmp_path))
+    monkeypatch.setenv("TS_SEMANTIC_SYNC_HOME", "~/sync-home")
+    assert store_path("dev", "Primary", MODEL_GUID).is_relative_to(tmp_path / "sync-home")
+    assert capsys.readouterr().err == ""
+
+
+def test_symlink_loop_root_never_raises(tmp_path, capsys):
+    loop = tmp_path / "loop"
+    loop.symlink_to(loop)
+    path = store_path("dev", "Primary", MODEL_GUID, root=loop)
     assert path.is_absolute()
-    assert path == tmp_path.resolve() / "sync" / "dev" / "Primary" / f"{MODEL_GUID}.json"
+    assert load_store(path) is None
+    assert "warning" in capsys.readouterr().err.lower()
+
+
+def test_symlink_loop_env_root_never_raises(tmp_path, monkeypatch):
+    loop = tmp_path / "loop"
+    loop.symlink_to(loop)
+    monkeypatch.setenv("TS_SEMANTIC_SYNC_HOME", str(loop))
+    assert load_store(store_path("dev", "Primary", MODEL_GUID)) is None
 
 
 def test_store_path_relative_root_argument_is_made_absolute(tmp_path, monkeypatch):

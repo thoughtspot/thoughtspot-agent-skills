@@ -17,8 +17,11 @@ cannot use (absent, unreadable, not JSON, the wrong shape, or a Model `build_bun
 rejects) `load_store` returns None with one line on stderr instead of raising.
 `save_store` refuses, with ValueError, any record `load_store` would discard.
 
-Each path segment is made safe on POSIX and Windows (`_segment`), and the root is made
-absolute, so a relative `$TS_SEMANTIC_SYNC_HOME` cannot land in the working tree.
+Each path segment is made safe on POSIX and Windows (`_segment`). A relative
+`$TS_SEMANTIC_SYNC_HOME` is ignored, with a warning, in favour of `~/.claude/semantic-sync`,
+so the store can never land in the working tree (which may be a public repo checkout). A
+`root` argument is the caller's choice and is only made absolute. Neither touches the
+disk, so a bad root (a symlink loop) degrades `load_store` rather than raising.
 """
 from __future__ import annotations
 
@@ -36,19 +39,34 @@ SCHEMA = 1
 ENV_HOME = "TS_SEMANTIC_SYNC_HOME"
 _REQUIRED_KEYS = ("schema", "proposed_tml", "instructions", "identity")
 # Characters no segment may hold: separators, the Windows drive colon, the rest of the
-# characters Windows forbids in a name, and control characters.
-_UNSAFE_CHARS = re.compile(r'[/\\:<>"|?*\x00-\x1f\x7f]')
-# Windows device names, reserved with or without an extension, in any case.
-_RESERVED_NAME = re.compile(r"(CON|PRN|AUX|NUL|COM[1-9]|LPT[1-9])(\..*)?", re.IGNORECASE)
-_MAX_SEGMENT = 100
+# characters Windows forbids in a name, control characters, and lone surrogates (an
+# undecodable argv byte), which cannot be encoded to UTF-8.
+_UNSAFE_CHARS = re.compile(r'[/\\:<>"|?*\x00-\x1f\x7f\ud800-\udfff]')
+# Windows device names, reserved with or without an extension, in any case (Microsoft's
+# "Naming Files, Paths, and Namespaces": COM1-9, COM¹²³, LPT1-9, LPT¹²³; not COM0/LPT0).
+_RESERVED_NAME = re.compile(
+    r"(CON|PRN|AUX|NUL|COM[1-9\u00b9\u00b2\u00b3]|LPT[1-9\u00b9\u00b2\u00b3])(\..*)?",
+    re.IGNORECASE)
+_MAX_SEGMENT_BYTES = 200
 
 
 def default_root() -> Path:
-    """`$TS_SEMANTIC_SYNC_HOME` when set, else `~/.claude/semantic-sync`, as an absolute
-    path."""
+    """`$TS_SEMANTIC_SYNC_HOME` when it is set and absolute (after `~` expansion), else
+    `~/.claude/semantic-sync`. A relative value is ignored with a one-line warning: it
+    would put the store under whatever directory the command runs in."""
+    fallback = Path(os.path.abspath(Path.home() / ".claude" / "semantic-sync"))
     env = os.environ.get(ENV_HOME)
-    root = Path(env) if env else Path.home() / ".claude" / "semantic-sync"
-    return root.expanduser().resolve()
+    if not env:
+        return fallback
+    try:
+        root = Path(env).expanduser()
+    except RuntimeError:  # `~user` naming no user
+        root = Path(env)
+    if root.is_absolute():
+        return Path(os.path.abspath(root))
+    _note(f"semantic-sync: warning: {ENV_HOME}={env!r} is not an absolute path, so it is "
+          f"ignored; using {fallback}.")
+    return fallback
 
 
 def _segment(value: str) -> str:
@@ -59,18 +77,31 @@ def _segment(value: str) -> str:
     - trailing dots and spaces are stripped (Windows drops them);
     - a Windows device name (`CON`, `PRN`, `AUX`, `NUL`, `COM1`-`COM9`, `LPT1`-`LPT9`, with
       or without an extension, any case) gets a leading `-`;
-    - the result is capped at 100 characters, and an empty result becomes `-`.
+    - the result is capped at 200 UTF-8 bytes, cut on a character boundary, and an empty
+      result becomes `-`.
+
+    The cut and the strip come before the reserved-name check, so a long value that cuts
+    down to a device name is still caught.
     """
-    text = _UNSAFE_CHARS.sub("-", str(value)).replace("..", "-").rstrip(". ")
+    text = _UNSAFE_CHARS.sub("-", str(value)).replace("..", "-")
+    text = _cap_bytes(text.rstrip(". "), _MAX_SEGMENT_BYTES).rstrip(". ")
     if _RESERVED_NAME.fullmatch(text):
-        text = "-" + text
-    return text[:_MAX_SEGMENT].rstrip(". ") or "-"
+        # The prefix can push a name at the cap one byte over; cut again. A name starting
+        # with "-" is never reserved, so no second check is needed.
+        text = _cap_bytes("-" + text, _MAX_SEGMENT_BYTES).rstrip(". ")
+    return text or "-"
+
+
+def _cap_bytes(text: str, limit: int) -> str:
+    """`text` cut to at most `limit` UTF-8 bytes, never inside a character."""
+    data = text.encode("utf-8")
+    return text if len(data) <= limit else data[:limit].decode("utf-8", errors="ignore")
 
 
 def store_path(profile: str, org: str, model_guid: str, *, root: Path | None = None) -> Path:
     """The store file for one Model: `{root}/{profile}/{org}/{model_guid}.json`, each
     part one path segment, under an absolute root."""
-    base = Path(root).expanduser().resolve() if root is not None else default_root()
+    base = Path(os.path.abspath(Path(root).expanduser())) if root is not None else default_root()
     return base / _segment(profile) / _segment(org) / f"{_segment(model_guid)}.json"
 
 
@@ -123,7 +154,7 @@ def load_store(path) -> tuple[Bundle, dict] | None:
     try:
         text = path.read_text(encoding="utf-8")
     except FileNotFoundError:
-        _note("semantic-sync: No last-sync record for this Model; the merge is two-way "
+        _note("semantic-sync: no last-sync record for this Model; the merge is two-way "
               f"(looked for {path}).")
         return None
     # An OSError, bytes that are not UTF-8, or a NUL in the path (ValueError): an unreadable
