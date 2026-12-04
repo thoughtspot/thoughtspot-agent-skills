@@ -1549,6 +1549,21 @@ class TestSourceIdentity:
         assert summary["source_identity"] == {"source": "databricks", "formulas": {},
                                               "columns": {"Region": "region"}}
 
+    @pytest.mark.parametrize("with_filter", (True, False), ids=("filter", "no filter"))
+    def test_an_mv_entry_named_like_the_filter_is_refused(self, with_filter):
+        """`__filter__` is the identity's name for the MV filter: an MV entry of that
+        name would share it now, or take over the filter's id in a later sync."""
+        translated_doc = {"translated": [
+            _t("region", "column", "ATTRIBUTE", table="T", column="region"),
+            _t("__filter__", "formula", "MEASURE", ts_expr="sum ( [T::a] )",
+               aggregation="SUM", display_name="Filter Count")],
+            "window_measures": [],
+            "filter": ({"name": "MV Filter", "ts_expr": "[T::status] != 'x'"}
+                       if with_filter else None)}
+        with pytest.raises(ValueError, match="__filter__.*rename"):
+            build_model_tml_dbx(model_name="M", parsed=PARSED_MIN,
+                                translated_doc=translated_doc, tables={"source": "T"})
+
     def test_existing_guid_still_stamps_the_document(self):
         parsed = PARSED_MIN
         doc, _ = build_model_tml_dbx(model_name="M", parsed=parsed,

@@ -425,6 +425,16 @@ def _check_no_column_formula_clash(physical: list[dict],
             f"display_name values in the MV")
 
 
+def _check_no_reserved_source_name(translated: list[dict]) -> None:
+    """Refuse an MV entry named like source_identity's filter name, with or without a
+    filter: it would share that name with the filter, or a later sync's filter would take
+    over its ThoughtSpot id once the entry is gone."""
+    if any(e["name"] == FILTER_SOURCE_NAME for e in translated):
+        raise ValueError(
+            f"the Metric View has a dimension or measure named {FILTER_SOURCE_NAME!r}, "
+            f"the name the build gives the MV filter; rename that MV entry")
+
+
 def _check_no_duplicate_display_names(columns: list[dict]) -> None:
     """Fail loud on display-title collisions across ALL columns[] entries.
 
@@ -452,6 +462,7 @@ def build_model_tml_dbx(*, model_name: str, parsed: dict, translated_doc: dict,
                         spotter_enabled: bool | None = None,
                         existing_guid: str | None = None) -> tuple[dict, dict]:
     filter_entry = translated_doc.get("filter")
+    _check_no_reserved_source_name(translated_doc["translated"])
     identity: dict = {"source": "databricks", "formulas": {}, "columns": {}}
     columns, formulas, rename_map = build_columns_and_formulas(
         translated_doc["translated"], filter_entry, identity)

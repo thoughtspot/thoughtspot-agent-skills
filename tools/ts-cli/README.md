@@ -3797,7 +3797,9 @@ on stderr): `model_name`, `model_file`, `table_files`, `connection`, `tables[]`,
 emitted formula and physical column came from, whatever its display title. Every formula
 in the Model TML is listed once; the MV `filter:` formula is listed as `__filter__`, and a
 duplicate measure promoted to a formula under its own MV name. `ts semantic merge
---identity` reads it, so a formula renamed in the Metric View keeps its ThoughtSpot id.
+--identity` reads it, so a formula renamed in the Metric View keeps its ThoughtSpot id,
+once the previous sync was recorded with `ts semantic record`. An MV dimension or measure
+named `__filter__` is refused: rename it in the Metric View.
 
 TML files are always written to `--output-dir` even when invariant/lint
 findings are non-empty, so the user can inspect what was generated.
