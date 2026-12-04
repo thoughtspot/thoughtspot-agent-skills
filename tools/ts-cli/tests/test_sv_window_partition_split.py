@@ -1,0 +1,104 @@
+"""BL-679: PARTITION BY was split on every comma, so a key containing one
+(`DATE_TRUNC('MONTH', d)`, a quoted name, a literal) was cut into pieces, each
+resolved as a column and reported TRANSLATED. An expression key that survived whole
+(`id + 1`, unqualified `EXCLUDING r`) became a column reference too. Keys now split on
+top-level commas only, and the group_* path refuses anything but plain columns."""
+from __future__ import annotations
+
+import pytest
+
+from ts_cli.formula_common import UntranslatableError
+from ts_cli.sv_window import _parse_window_spec, _translate_window
+
+
+def _tw(spec: str, agg: str = "sum ( [T::x] )") -> str:
+    return _translate_window(agg, _parse_window_spec(spec), lambda c: f"[T::{c}]")
+
+
+# --- the split ----------------------------------------------------------------------
+@pytest.mark.parametrize("spec,keys", [
+    ("PARTITION BY DATE_TRUNC('MONTH', orders.ORDER_DATE)",
+     ["DATE_TRUNC('MONTH', orders.ORDER_DATE)"]),
+    ("PARTITION BY DATE_TRUNC('month', d), region", ["DATE_TRUNC('month', d)", "region"]),
+    ("PARTITION BY COALESCE(a, ','), b", ["COALESCE(a, ',')", "b"]),
+    ('PARTITION BY t."Ship, Mode", r', ['t."Ship, Mode"', "r"]),
+    ("PARTITION BY a , b ,c", ["a", "b", "c"]),
+])
+def test_partition_keys_split_on_top_level_commas_only(spec, keys):
+    assert _parse_window_spec(spec)["partition_by"] == keys
+
+
+def test_order_keys_split_on_top_level_commas_only():
+    order = _parse_window_spec('ORDER BY t."Ship, Mode" ASC, d')["order_by"]
+    assert order == [{"col": 't."Ship, Mode"', "dir": "asc"}, {"col": "d", "dir": "asc"}]
+
+
+# --- the group_* path ----------------------------------------------------------------
+@pytest.mark.parametrize("spec", [
+    "PARTITION BY DATE_TRUNC('MONTH', orders.ORDER_DATE)",
+    "PARTITION BY DATE_TRUNC('month', d), region",
+    "PARTITION BY region, DATE_TRUNC('month', d)",
+    "PARTITION BY id + 1",
+    "PARTITION BY UPPER(r)",
+    "PARTITION BY 'a,b'",
+])
+def test_an_expression_partition_is_refused_by_name(spec):
+    with pytest.raises(UntranslatableError, match="PARTITION BY an expression"):
+        _tw(spec)
+
+
+def test_the_refusal_names_only_the_expression_keys():
+    with pytest.raises(UntranslatableError) as e:
+        _tw("PARTITION BY region, DATE_TRUNC('month', d)")
+    assert "DATE_TRUNC('month', d)" in str(e.value)
+    assert "(region" not in str(e.value)
+
+
+def test_unordered_excluding_is_refused_not_read_as_a_column():
+    with pytest.raises(UntranslatableError, match="BL-260"):
+        _tw("PARTITION BY EXCLUDING r")
+
+
+@pytest.mark.parametrize("spec,ts", [
+    ("PARTITION BY r", "group_sum ( [T::x] , [T::r] )"),
+    ("PARTITION BY r, s", "group_sum ( [T::x] , [T::r] , [T::s] )"),
+    ("PARTITION BY t.r, u.s", "group_sum ( [T::x] , [T::t.r] , [T::u.s] )"),
+    ('PARTITION BY t."Ship, Mode"', 'group_sum ( [T::x] , [T::t."Ship, Mode"] )'),
+    ("", "group_sum ( [T::x] )"),
+])
+def test_plain_column_partitions_still_translate(spec, ts):
+    assert _tw(spec) == ts
+
+
+def test_a_quoted_order_key_with_a_comma_is_a_running_total():
+    # was split at the comma and refused as "ordered by an expression"
+    assert _tw('ORDER BY t."Ship, Mode"') == 'cumulative_sum ( [T::x] , [T::t."Ship, Mode"] )'
+
+
+# --- end to end ----------------------------------------------------------------------
+def _translate(over: str) -> dict:
+    from tests.test_sv_translate import _parsed_window
+    from ts_cli.sv_translate import translate_sv_formulas
+    parsed = _parsed_window()
+    parsed["metrics"] = [dict(parsed["metrics"][0], source_column="M",
+                              expr=f"SUM(orders.AMOUNT) OVER ({over})")]
+    return translate_sv_formulas(parsed)
+
+
+@pytest.mark.parametrize("over", [
+    "PARTITION BY DATE_TRUNC('MONTH', orders.ORDER_DATE)",
+    "PARTITION BY DATE_TRUNC('month', orders.ORDER_DATE), regions.REGION",
+    "PARTITION BY orders.ID + 1",
+    "PARTITION BY EXCLUDING REGION",
+])
+def test_an_expression_partition_is_skipped_not_translated(over):
+    out = _translate(over)
+    assert not [e for e in out["translated"] if e["name"] == "M"]
+    skipped = [e for e in out["skipped"] if e["name"] == "M"]
+    assert len(skipped) == 1 and skipped[0]["reason"]
+
+
+def test_a_plain_multi_column_partition_still_translates_end_to_end():
+    out = _translate("PARTITION BY regions.REGION, orders.ID")
+    m = next(e for e in out["translated"] if e["name"] == "M")
+    assert m["ts_expr"] == "group_sum ( [ORDERS::AMOUNT] , [REGIONS::REGION] , [ORDERS::ID] )"

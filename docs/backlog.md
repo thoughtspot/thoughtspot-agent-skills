@@ -120,7 +120,7 @@ are roughly ordered by value÷effort.
 | ~~BL-677~~ | ~~to-databricks-mv refuses every real `sql_*_op` pass-through (wrong names, one-arg form only); from-MV Models cannot round-trip~~ | DONE (2026-12-04, #786) |
 | BL-676 | MV count or sum of a literal over a partitioned LOD dimension translates and counts groups, not rows | 2026-12-31 |
 | BL-678 | SV direct many-to-many relationships imported as MANY_TO_ONE — left-side measures fan out silently | 2026-12-31 |
-| BL-679 | SV window PARTITION BY split on raw commas — an expression key becomes invented columns, reported TRANSLATED | 2026-12-31 |
+| ~~BL-679~~ | ~~SV window PARTITION BY split on raw commas — an expression key becomes invented columns, reported TRANSLATED~~ | DONE (2026-12-04) |
 
 ### Tier 2 — Schedule soon
 
@@ -20882,13 +20882,15 @@ and test both examples above.
 
 **Do.** When a relationship's `to_cols` are not the to-table's `primary key` or a `unique` set, flag NEEDS REVIEW and emit no join. Document the case in `ts-from-snowflake-rules.md` (join mapping, ~:1000-1041). Unit test that the gate fires.
 
-## BL-679 — SV window PARTITION BY is split on raw commas: an expression key becomes invented columns `Tier 1`
+## BL-679 — SV window PARTITION BY is split on raw commas: an expression key becomes invented columns — DONE `Tier 1`
 
 **Filed:** 2026-12-04. **Source:** `docs/audit/2026-12-03-full.md`, finding 4.1. **Target:** 2026-12-31.
 
 **What.** `sv_window._parse_partition_cols` (:142-144) splits on a raw comma. `SUM(orders.AMOUNT) OVER (PARTITION BY DATE_TRUNC('MONTH', orders.ORDER_DATE))` comes back TRANSLATED as `group_sum ( [ORDERS::AMOUNT] , [ORDERS::DATE_TRUNC('MONTH'] , [ORDERS::ORDER_DATE)] )`, with no review flag. ORDER BY uses a paren-aware splitter and refuses expression keys (#776). `sv_window._split_top_level` (:169) is not quote-aware either, and at least four `_split_top_level` copies (sv_window, snowflake_ops, qlik/functions, databricks/mv_expr) plus `formula_common._split_top_level_args` differ in quote handling (the BL-200 / BL-376 / BL-597 class).
 
 **Do.** Split with a quote- and paren-aware splitter, refuse non-identifier partition items, and test a function-call key and a quoted-literal key. Consolidating the copies onto `formula_common` can follow as its own PR.
+
+**Status:** DONE 2026-12-04 (this PR, branch `fix/bl-679-sv-partition-by-split`; ts-cli 0.230.2). `sv_window._parse_partition_cols` and `_parse_order_cols` split with the shared `formula_common.split_top_level_args` (quote, double-quote and parenthesis aware); the local paren-only `sv_window._split_top_level` is removed. `_translate_window`'s `group_*` path refuses any partition key that is not a plain column, naming the key, and refuses an unordered `PARTITION BY EXCLUDING` with a BL-260 reason (an unqualified `EXCLUDING dim` was emitted as the column `[T::EXCLUDING dim]`). Tests: `tests/test_sv_window_partition_split.py` (19 of its 25 cases fail on the previous code; the other 6 guard plain-column partitions). Not done here, as the item says: consolidating the other `_split_top_level` copies (`snowflake_ops`, `qlik/functions`, `databricks/mv_expr`) onto `formula_common`.
 
 ## BL-680 — `ts alias` builds the Model reference with spaces intact; a spaced Model name is likely a silent no-op `Tier 2`
 

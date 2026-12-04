@@ -16,7 +16,7 @@ from __future__ import annotations
 import re
 from typing import Any, Callable
 
-from ts_cli.formula_common import UntranslatableError
+from ts_cli.formula_common import UntranslatableError, split_top_level_args
 
 # --- window expression handling ----------------------------------------------
 
@@ -140,17 +140,16 @@ def _clause_boundaries(upper: str) -> tuple:
 
 
 def _parse_partition_cols(spec: str, start: int, end: int) -> list[str]:
-    text = spec[start:end].strip()
-    return [c.strip() for c in text.split(",") if c.strip()]
+    """The PARTITION BY keys, split on top-level commas only (BL-679): a comma inside
+    a call (`DATE_TRUNC('MONTH', d)`), a literal or a quoted name is part of its key.
+    An expression key stays whole so the plain-column test can refuse it."""
+    return split_top_level_args(spec[start:end].strip())
 
 
 def _parse_order_cols(spec: str, start: int, end: int) -> list[dict]:
     text = spec[start:end].strip()
     cols: list[dict] = []
-    for part in _split_top_level(text):
-        part = part.strip()
-        if not part:
-            continue
+    for part in split_top_level_args(text):
         m = _ORDER_ITEM_RE.match(part)
         if not m:
             # an expression key (`yr * 100 + mo`, `a || b`) or stray text: kept whole so
@@ -164,22 +163,6 @@ def _parse_order_cols(spec: str, start: int, end: int) -> list[dict]:
 _ORDER_ITEM_RE = re.compile(
     r'^((?:"[^"]+"|[A-Za-z_][\w$]*)(?:\.(?:"[^"]+"|[A-Za-z_][\w$]*))*)'
     r'(?:\s+(ASC|DESC))?(?:\s+NULLS\s+(?:FIRST|LAST))?\s*$', re.IGNORECASE)
-
-
-def _split_top_level(text: str) -> list[str]:
-    parts, depth, cur = [], 0, []
-    for ch in text:
-        if ch == "(":
-            depth += 1
-        elif ch == ")":
-            depth -= 1
-        if ch == "," and not depth:
-            parts.append("".join(cur))
-            cur = []
-        else:
-            cur.append(ch)
-    parts.append("".join(cur))
-    return parts
 
 
 _BOUND_RE = re.compile(r"^(UNBOUNDED|\d+)\s+(PRECEDING|FOLLOWING)$|^CURRENT\s+ROW$")
@@ -284,6 +267,28 @@ def _refuse_unmappable_order(partition: list, order: list) -> None:
 _PLAIN_COL_RE = re.compile(r'^(?:"[^"]+"|[A-Za-z_][\w$]*)(?:\.(?:"[^"]+"|[A-Za-z_][\w$]*))*$')
 
 
+def _refuse_unmappable_partition(partition: list[str]) -> None:
+    """The documented group_* form partitions by dimension columns
+    (thoughtspot-formula-patterns.md, Function Composition Rules); an expression
+    partition is not a documented form, so an unordered window partitioned by
+    anything but plain columns is refused (BL-679). Before this,
+    `PARTITION BY DATE_TRUNC('MONTH', d)` was cut at its inner comma and each half
+    resolved as a column, and `PARTITION BY id + 1` became the column `[T::id + 1]`:
+    both reported TRANSLATED."""
+    if _excluded(partition) is not None:
+        raise UntranslatableError(
+            "PARTITION BY EXCLUDING on a window with no ORDER BY is not translated yet "
+            "(BL-260; it maps to group_aggregate with query_groups() minus the "
+            "excluded columns)")
+    bad = [p for p in partition if not _PLAIN_COL_RE.match(p)]
+    if bad:
+        raise UntranslatableError(
+            f"PARTITION BY an expression ({' ; '.join(bad)}) is not translated: the "
+            f"documented group_* form partitions by columns. Partition by a column "
+            f"that holds the expression's value, or build it as a sql_*_aggregate_op "
+            f"pass-through")
+
+
 def _excluded(partition: list[str]) -> list[str] | None:
     """The column list of `PARTITION BY EXCLUDING a, b`, casefolded; None for any
     other partition."""
@@ -341,6 +346,7 @@ def _translate_window(
             f"window function for '{agg_fn}' not mapped")
     if not partition:
         return f"{group_fn} ( {inner} )"
+    _refuse_unmappable_partition(partition)
     resolved_parts = [resolver(p) for p in partition]
     parts_str = " , ".join(resolved_parts)
     return f"{group_fn} ( {inner} , {parts_str} )"
