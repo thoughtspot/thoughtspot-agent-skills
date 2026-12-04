@@ -129,7 +129,8 @@ run_check "version sync"         "tools/validate/check_version_sync.py --root ."
 run_check "repo hygiene"         "tools/validate/check_repo_hygiene.py --root ."
 
 # Backlog integrity — duplicate BL ids, dangling BL citations, conflict markers;
-# warns, never fails, on OPEN items past or without an ISO-date target (BL-471).
+# warns, never fails, on OPEN items past or without an ISO-date target: one
+# `NOTE ` summary line shown on a pass, the lists when run by hand (BL-471).
 # Runs unconditionally rather than gated to a staged-file pattern: rules 2 and 3
 # are whole-tree queries (`git grep` / `git ls-files`), and the failure it exists
 # to catch arrives via a MERGE, where the staged set is not a reliable signal.
