@@ -1,10 +1,13 @@
+import copy
 import json
+import os
 import stat
 from datetime import datetime, timezone
-from pathlib import Path
+from pathlib import Path, PureWindowsPath
 
 import pytest
 from ts_cli.semantic_sync.bundle import Bundle, bundle_from_tml
+from ts_cli.semantic_sync import store
 from ts_cli.semantic_sync.store import load_store, save_store, store_path
 
 from tests.semantic_sync.fixtures import MODEL_GUID, model_doc
@@ -99,6 +102,36 @@ def test_save_creates_directories_and_mode_0600(tmp_path):
     assert stat.S_IMODE(path.stat().st_mode) == 0o600
 
 
+def test_save_sets_0600_even_under_a_restrictive_umask(tmp_path):
+    # Under umask 0o277 mkstemp's file is 0400, so only the explicit chmod makes it 0600.
+    path = _path(tmp_path)
+    path.parent.mkdir(parents=True)
+    old = os.umask(0o277)
+    try:
+        _save(path)
+    finally:
+        os.umask(old)
+    assert stat.S_IMODE(path.stat().st_mode) == 0o600
+
+
+def test_failed_replace_keeps_the_old_file_and_no_temp(tmp_path, monkeypatch):
+    path = _path(tmp_path)
+    _save(path, instructions=["first"])
+    calls = []
+
+    def boom(src, dst):
+        calls.append(Path(src))
+        assert Path(src).exists()  # the temp file was written before the replace
+        raise OSError("simulated replace failure")
+
+    monkeypatch.setattr(store.os, "replace", boom)
+    with pytest.raises(OSError, match="simulated"):
+        _save(path, instructions=["second"])
+    assert len(calls) == 1
+    assert json.loads(path.read_text(encoding="utf-8"))["instructions"] == ["first"]
+    assert [p.name for p in path.parent.iterdir()] == [path.name]
+
+
 def test_save_overwrites_and_leaves_no_temp_files(tmp_path):
     path = _path(tmp_path)
     _save(path, instructions=["first"])
@@ -160,11 +193,12 @@ def test_round_trip_without_instructions(tmp_path):
     assert base.items["instructions"].raw == {}
 
 
-def test_absent_file_is_a_plain_first_sync_note(tmp_path, capsys):
+def test_absent_file_is_a_plain_note(tmp_path, capsys):
     assert load_store(_path(tmp_path)) is None
     err = capsys.readouterr().err
     assert err.count("\n") == 1
-    assert "first sync" in err
+    assert "No last-sync record for this Model; the merge is two-way" in err
+    assert "first sync" not in err
     assert "warning" not in err.lower() and "error" not in err.lower()
 
 
@@ -240,3 +274,142 @@ def test_package_reexports():
     assert pkg.merge_bundles is merge_bundles
     assert pkg.load_store is load_store
     assert pkg.save_store is save_store
+
+
+# --- fix round 1 --------------------------------------------------------------------
+
+WINDOWS_ROOT = PureWindowsPath(r"C:\Users\u\.claude\semantic-sync")
+
+
+def _windows_join(tmp_path, profile, org, guid) -> PureWindowsPath:
+    """The store path's three segments joined onto a Windows root, as WindowsPath would."""
+    parts = store_path(profile, org, guid, root=tmp_path).relative_to(tmp_path).parts
+    return WINDOWS_ROOT.joinpath(*parts)
+
+
+@pytest.mark.parametrize("profile, org, guid", [
+    ("D:evil", "Primary", MODEL_GUID),
+    ("dev", "A: Sales", MODEL_GUID),
+    ("dev", "Primary", "D:x"),
+    ("CON", "Primary", MODEL_GUID),
+    ("dev", "nul.txt", MODEL_GUID),
+    ("dev", "Primary", "com1"),
+    ("C:\\evil", "\\\\server\\share", "LPT9.json"),
+])
+def test_store_path_stays_under_the_root_on_windows(tmp_path, profile, org, guid):
+    joined = _windows_join(tmp_path, profile, org, guid)
+    assert joined.is_relative_to(WINDOWS_ROOT), joined
+    assert len(joined.relative_to(WINDOWS_ROOT).parts) == 3
+    assert all(":" not in part for part in joined.relative_to(WINDOWS_ROOT).parts)
+
+
+@pytest.mark.parametrize("value, expected", [
+    ("A: Sales", "A- Sales"),
+    ("CON", "-CON"),
+    ("con.txt", "-con.txt"),
+    ("Lpt3", "-Lpt3"),
+    ("CONSOLE", "CONSOLE"),
+    ('a<b>c"d|e?f*g', "a-b-c-d-e-f-g"),
+    ("tab\there\x00nul\x1fend", "tab-here-nul-end"),
+    ("trailing. . ", "trailing"),
+    ("Sales Org", "Sales Org"),
+])
+def test_store_path_segments_are_windows_safe(tmp_path, value, expected):
+    path = store_path(value, "Primary", MODEL_GUID, root=tmp_path)
+    assert path.relative_to(tmp_path).parts[0] == expected
+
+
+def test_store_path_caps_segment_length(tmp_path):
+    parts = store_path("p" * 300, "o" * 300, "g" * 300, root=tmp_path).relative_to(tmp_path).parts
+    assert len(parts[0]) == 100 and len(parts[1]) == 100
+    assert parts[2] == "g" * 100 + ".json"
+
+
+def test_store_path_long_profile_round_trips(tmp_path):
+    path = store_path("p" * 300, "Primary", MODEL_GUID, root=tmp_path)
+    _save(path)
+    assert load_store(path) is not None
+
+
+def test_store_path_relative_env_root_is_made_absolute(tmp_path, monkeypatch):
+    monkeypatch.chdir(tmp_path)
+    monkeypatch.setenv("TS_SEMANTIC_SYNC_HOME", "sync")
+    path = store_path("dev", "Primary", MODEL_GUID)
+    assert path.is_absolute()
+    assert path == tmp_path.resolve() / "sync" / "dev" / "Primary" / f"{MODEL_GUID}.json"
+
+
+def test_store_path_relative_root_argument_is_made_absolute(tmp_path, monkeypatch):
+    monkeypatch.chdir(tmp_path)
+    assert store_path("dev", "Primary", MODEL_GUID, root=Path("rel")).is_absolute()
+
+
+def _malformed_models():
+    base = model_doc()["model"]
+    cases = {}
+
+    def case(label, edit):
+        model = copy.deepcopy(base)
+        edit(model)
+        cases[label] = model
+
+    case("columns: list of str", lambda m: m.update(columns=["Order Id"]))
+    case("columns: object", lambda m: m.update(columns={"Order Id": {}}))
+    case("columns: number", lambda m: m.update(columns=5))
+    case("formulas: [null]", lambda m: m.update(formulas=[None]))
+    case("formula id: list", lambda m: m.update(formulas=[{"id": ["x"], "expr": "1"}]))
+    case("model_tables: list of str", lambda m: m.update(model_tables=["ORDERS"]))
+    case("joins: list of str", lambda m: m["model_tables"][0].update(joins=["x"]))
+    return cases
+
+
+@pytest.mark.parametrize("label", sorted(_malformed_models()))
+def test_malformed_model_inside_valid_envelope_returns_none(tmp_path, capsys, label):
+    path = _path(tmp_path)
+    path.parent.mkdir(parents=True)
+    record = {"schema": 1, "saved_at": "2026-12-05T00:00:00Z",
+              "proposed_tml": {"guid": MODEL_GUID, "model": _malformed_models()[label]},
+              "instructions": None, "identity": {}, "source": {}}
+    path.write_text(json.dumps(record), encoding="utf-8")
+    assert load_store(path) is None
+    err = capsys.readouterr().err
+    assert err.count("\n") == 1 and "warning" in err.lower() and str(path) in err
+
+
+def test_deeply_nested_json_returns_none(tmp_path, capsys):
+    path = _path(tmp_path)
+    path.parent.mkdir(parents=True)
+    path.write_text("[" * 200000 + "]" * 200000, encoding="utf-8")
+    assert load_store(path) is None
+    err = capsys.readouterr().err
+    assert err.count("\n") == 1 and "warning" in err.lower()
+
+
+def test_nul_in_path_returns_none(tmp_path, capsys):
+    path = store_path("a\x00b", "Primary", MODEL_GUID, root=tmp_path)
+    assert load_store(tmp_path / "a\x00b.json") is None
+    assert load_store(path) is None  # the segment rule maps NUL away; absent is a note
+    assert "warning" in capsys.readouterr().err.lower()
+
+
+@pytest.mark.parametrize("kw", [
+    {"identity": {"ACME.order_count": 1}},
+    {"identity": ["formula_Order Count"]},
+    {"instructions": [1]},
+    {"instructions": "text"},
+    {"instructions": ("a tuple",)},
+    {"proposed_tml": ["not", "a", "dict"]},
+])
+def test_save_refuses_what_load_would_discard(tmp_path, kw):
+    path = _path(tmp_path)
+    with pytest.raises(ValueError):
+        _save(path, **kw)
+    assert not path.exists()
+
+
+@pytest.mark.parametrize("label", sorted(_malformed_models()))
+def test_save_refuses_a_malformed_model_with_value_error(tmp_path, label):
+    path = _path(tmp_path)
+    with pytest.raises(ValueError):
+        _save(path, proposed_tml={"guid": MODEL_GUID, "model": _malformed_models()[label]})
+    assert not path.exists()

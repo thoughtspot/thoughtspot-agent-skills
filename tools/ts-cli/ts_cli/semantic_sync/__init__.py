@@ -1,4 +1,5 @@
-"""Semantic sync: a three-way TML merge engine (pure functions, stdlib only).
+"""Semantic sync: a three-way TML merge engine, with no third-party dependencies. The
+merge modules are pure functions; `store.py` reads and writes the local last-sync file.
 
 Design: docs/superpowers/specs/2026-12-04-semantic-sync-design.md.
 """
