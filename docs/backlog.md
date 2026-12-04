@@ -577,6 +577,7 @@ are roughly ordered by value÷effort.
 | BL-691 | Chart-builder skills carry 19 identical lines of sandbox JS | 2027-01-31 |
 | BL-681 | Mapping-row and doc-example gates (disproved functions in any cell, paired `columns[]` in Correct examples, escaped pipes) | 2027-01-31 |
 | BL-688 | Four ts-cli tests assert nothing | 2027-01-31 |
+| BL-693 | Backlog-target warning (W1) follow-ups: eight stale index rows, more deadline phrasings, mutation coverage | 2027-01-31 |
 
 ### Tier 4 — Deferred
 
@@ -20950,3 +20951,16 @@ and test both examples above.
 **What.** `ts-object-answer-chart-builder/helpers/answer-patch.js` and `ts-object-liveboard-chart-builder/scripts/patch.js` share `b64`/`unb64`/`sha256`/`noFqn`, the `stable` fingerprint (:26 / :46), the checksum refusal (:33 / :62), import-status checks, the table-viz scaffold and the `MEASURE` name-prefix regex (:53 / :203). A fix to `stable` in one copy makes the skills disagree on whether a chart changed. The sandbox cannot import, but `liveboard-pack.mjs` already assembles blocks from parts.
 
 **Do.** Prepend a shared prelude in both pack scripts, or add a byte-identity sync check on the shared lines.
+
+## BL-693 — backlog-target warning (W1) follow-ups `Tier 3`
+
+**Filed:** 2026-12-04. **Source:** the pr-ready review and re-review of the PR that landed BL-471's overdue-target slice. **Target:** 2027-01-31.
+
+**What.** The W1 advisory in `tools/validate/check_backlog_integrity.py` shipped with these points left open:
+
+1. **Eight index rows are stale.** W1 reports BL-174, BL-178, BL-179, BL-193, BL-259, BL-373, BL-380 and BL-401 as closed in their section but open in the Priority index. Strike each row, or reopen the section if it is not really closed.
+2. **Some deadline phrasings read as context.** A date after `no later than`, `end of November,`, `Q4 —`, `ship:`, inside `_…_`, or in `(by …)` after other text is listed under "no ISO-date target" rather than overdue. The item is still reported, in the wrong list.
+3. **Mutation coverage is partial.** `tools/validate/tests/w1_mutation_check.py` removes every list entry and applies 29 structural edits, but does not mutate the regex sub-parts or the "in PR #N" closure form.
+4. **The CI annotation is unconfirmed.** Under `GITHUB_ACTIONS` the `::warning` line prints inside a `::group::`; whether GitHub registers an annotation from inside a group has not been checked on a real run.
+
+**Do.** Item 1 is a docs-only edit. Item 4 needs one look at a CI run of the merged PR.
