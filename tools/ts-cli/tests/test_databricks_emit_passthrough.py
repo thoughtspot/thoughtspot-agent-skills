@@ -183,3 +183,118 @@ class TestRoundTripFromDatabricks:
         ts = self._from_dbx("DATE_TRUNC('HOUR', ts)")
         assert ts.startswith("sql_date_time_op"), ts
         assert e(ts) == "DATE_TRUNC('HOUR', source.ts)"
+
+
+class TestBoundArgumentBracketing:
+    """Every non-atomic bound argument is bracketed, unary included (review of 9.1)."""
+
+    def test_unary_minus_argument_is_not_read_as_a_comment(self):
+        # unbracketed: `source.A--source.B`, where `--` starts a Databricks line comment
+        assert e('sql_double_op ( "{0}-{1}" , [FACT::A] , - [FACT::B] )') == (
+            "source.A-(-source.B)")
+
+    def test_not_argument_keeps_its_scope(self):
+        # unbracketed: `NOT source.flag IS NULL`, which SQL reads as NOT (flag IS NULL)
+        assert e('sql_bool_op ( "{0} IS NULL" , not [T::flag] )') == "(NOT source.flag) IS NULL"
+
+
+class TestNotPrecedence:
+    """SQL's NOT binds looser than a comparison, so a `not` operand is bracketed wherever
+    an operator or predicate follows it: the same class as the bound argument."""
+
+    def test_isnull_of_not(self):
+        assert e("isnull ( not [T::flag] )") == "(NOT source.flag) IS NULL"
+
+    def test_not_as_comparison_operand(self):
+        assert e("not [T::flag] = true") == "(NOT source.flag) = TRUE"
+
+    def test_not_beside_and_or_needs_no_brackets(self):
+        assert e("not [T::a] and [T::b]") == "NOT source.a AND source.b"
+        assert e("[T::a] or not [T::b]") == "source.a OR NOT source.b"
+
+    def test_not_of_comparison_unchanged(self):
+        assert e("not ( [T::a] = 1 )") == "NOT (source.a = 1)"
+
+
+class TestBackslashInTemplateLiteral:
+    def test_escaped_quote_inside_a_literal_binds(self):
+        assert bind_passthrough_template(
+            "sql_string_op", "REPLACE({0}, '\\'', '')", ["source.s"]) == (
+            "REPLACE(source.s, '\\'', '')")
+
+    def test_escaped_quote_through_the_parser(self):
+        # ThoughtSpot reads `\\` in a template literal as one backslash
+        assert e('sql_string_op ( "REPLACE({0}, \'\\\\\'\', \'\')" , [T::s] )') == (
+            "REPLACE(source.s, '\\'', '')")
+
+    def test_placeholder_after_an_escaped_quote_is_still_inside_the_literal(self):
+        with pytest.raises(UntranslatableError, match=r"inside a quoted"):
+            bind_passthrough_template("sql_string_op", "CONCAT({0}, 'a\\'{0}\\'b')", ["x"])
+
+
+class TestPlaceholderSpelling:
+    def test_leading_zero_placeholder_is_refused(self):
+        with pytest.raises(UntranslatableError, match=r"not a \{n\} placeholder"):
+            e('sql_string_op ( "UPPER({01})" , [T::s] )')
+
+    def test_multi_digit_placeholder(self):
+        args = " , ".join(f"[T::c{i}]" for i in range(11))
+        template = ", ".join("{%d}" % i for i in range(11))
+        assert e(f'sql_string_op ( "CONCAT({template})" , {args} )') == (
+            "CONCAT(" + ", ".join(f"source.c{i}" for i in range(11)) + ")")
+
+
+def test_formula_translate_catalog_agrees():
+    from ts_cli.formula_translate.catalog import CATALOG, EXTRAS
+    named = {n for n in set(CATALOG) | set(EXTRAS) if re.fullmatch(r"sql_\w+_op", n)}
+    assert named == SCALAR_PASSTHROUGH_OPS | AGGREGATE_PASSTHROUGH_OPS
+
+
+class TestPassthroughWarning:
+    """build-mv copies a template's SQL as written, exact only on a Databricks connection,
+    so every emitted pass-through column carries a warning (review of 9.1)."""
+
+    _TABLES = [{"table": {"name": "FACT", "db": "c", "schema": "s", "db_table": "fact",
+                          "columns": [
+                              {"name": "AMOUNT", "db_column_properties": {"data_type": "DOUBLE"}},
+                              {"name": "A", "db_column_properties": {"data_type": "TIMESTAMP"}},
+                              {"name": "B", "db_column_properties": {"data_type": "TIMESTAMP"}}]}}]
+
+    def _build(self, formulas):
+        from ts_cli.databricks.mv_emit import build_metric_view
+        columns = [{"name": "Amount", "column_id": "FACT::AMOUNT",
+                    "properties": {"column_type": "MEASURE", "aggregation": "SUM"}}]
+        for i, (name, _expr, ctype) in enumerate(formulas):
+            columns.append({"name": name, "formula_id": f"f{i}",
+                            "properties": {"column_type": ctype}})
+        model = {"model_tables": [{"name": "FACT"}], "columns": columns,
+                 "formulas": [{"id": f"f{i}", "name": n, "expr": x}
+                              for i, (n, x, _) in enumerate(formulas)]}
+        return build_metric_view(model, self._TABLES, source_table="FACT",
+                                 catalog="c", schema="s")
+
+    def test_emitted_passthrough_column_is_warned(self):
+        result = self._build([
+            ("Hours", 'sql_int_op ( "DATEDIFF(hour, {0}, {1})" , [FACT::A] , [FACT::B] )',
+             "ATTRIBUTE"),
+            ("Double", "[FACT::AMOUNT] * 2", "ATTRIBUTE"),
+        ])
+        dims = {d["name"]: d["expr"] for d in result["yaml_doc"]["dimensions"]}
+        assert dims["hours"] == "DATEDIFF(hour, source.A, source.B)"
+        warned = [w for w in result["warnings"] if "pass-through SQL copied verbatim" in w]
+        assert warned == ["Hours: pass-through SQL copied verbatim — exact only if the "
+                          "source Model's connection is Databricks; check it"]
+
+    def test_nested_passthrough_in_a_measure_is_warned(self):
+        result = self._build([
+            ("Rounded", 'sum ( sql_double_op ( "bround({0}, 2)" , [FACT::AMOUNT] ) )',
+             "MEASURE"),
+        ])
+        assert any(w.startswith("Rounded: pass-through") for w in result["warnings"])
+
+    def test_skipped_passthrough_column_is_not_warned(self):
+        result = self._build([
+            ("Bad", 'sql_string_op ( "UPPER({0})" , [FACT::A] , [FACT::B] )', "ATTRIBUTE"),
+        ])
+        assert any(s["name"] == "Bad" for s in result["skipped"])
+        assert not any("pass-through SQL copied verbatim" in w for w in result["warnings"])

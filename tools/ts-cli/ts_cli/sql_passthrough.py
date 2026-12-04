@@ -8,8 +8,8 @@ form with nothing bound.
 
 The op names are the ones ``agents/shared/schemas/thoughtspot-formula-patterns.md``
 ("SQL Pass-Through Functions") documents; a test parses that table so the two cannot
-drift. ``sql_number_op`` / ``sql_number_aggregate_op`` were rejected live (BL-335), and
-``sql_str_op`` / ``sql_datetime_op`` are not ThoughtSpot names (audit 2026-12-03, 9.1).
+drift. ``sql_number_op`` / ``sql_number_aggregate_op`` were rejected live (BL-335);
+``sql_str_op`` / ``sql_datetime_op`` are not in the documented catalogue (audit 2026-12-03, 9.1).
 
 Pure functions, stdlib only.
 """
@@ -30,7 +30,8 @@ AGGREGATE_PASSTHROUGH_OPS = frozenset({
     "sql_date_aggregate_op", "sql_date_time_aggregate_op", "sql_bool_aggregate_op",
 })
 
-_PLACEHOLDER = re.compile(r"\{(\d+)\}")
+# no leading zero: how ThoughtSpot reads `{01}` is unverified
+_PLACEHOLDER = re.compile(r"\{(0|[1-9][0-9]*)\}")
 _QUOTES = "'\"`"
 
 
@@ -48,7 +49,8 @@ def bind_passthrough_template(fn: str, template: str, bound: list[str]) -> str:
     * a brace inside a quoted span — whether ThoughtSpot substitutes a placeholder
       inside a SQL literal is unverified, and the from-direction never writes one
       (``sql_passthrough_call`` refuses a brace in a literal);
-    * a brace outside a quoted span that is not a ``{n}`` placeholder;
+    * a brace outside a quoted span that is not a ``{n}`` placeholder (``{01}`` included —
+      how ThoughtSpot reads a leading zero is unverified);
     * a placeholder with no bound argument, or a bound argument no placeholder uses;
     * an unterminated quoted span.
     """

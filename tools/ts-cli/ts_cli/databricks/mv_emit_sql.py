@@ -47,6 +47,10 @@ _PREC = {"or": 1, "and": 2,
          "=": 3, "!=": 3, "<": 3, "<=": 3, ">": 3, ">=": 3,
          "+": 4, "-": 4, "*": 5, "/": 5}
 _UNARY_PREC = 6
+# SQL's NOT binds LOOSER than a comparison (`NOT a = b` is `NOT (a = b)`) and tighter
+# than AND, so a `not` operand of a comparison, IS NULL / IN / BETWEEN or a template
+# placeholder must be bracketed: `isnull ( not [x] )` emitted `NOT x IS NULL` (audit 9.1 review)
+_NOT_PREC = 2.5
 _ATOMIC_PREC = 7  # col/ref/lit/call/ifelse: self-delimiting, never wrapped
 
 
@@ -81,7 +85,7 @@ def _precedence(node: dict) -> int:
     if kind == "binop":
         return _PREC[node["op"]]
     if kind == "unop":
-        return _UNARY_PREC
+        return _UNARY_PREC if node["op"] == "-" else _NOT_PREC
     if kind == "call" and node["fn"] in _UNDELIMITED_CALLS:
         return _OPAQUE_PREC
     return _ATOMIC_PREC  # col, ref, lit, other calls, ifelse are atomic
@@ -220,15 +224,26 @@ def _emit_passthrough(fn: str, args: list, resolver) -> str:
         raise UntranslatableError(
             f"{fn} pass-through expects a string-literal SQL template as its first argument")
     template = _ast_string_text(raw["value"])
-    bound = [_wrap(a, resolver) for a in args[1:]]
+    bound = [_wrap_bound(a, resolver) for a in args[1:]]
     return bind_passthrough_template(fn, template, bound)
+
+
+def _wrap_bound(node: dict, resolver) -> str:
+    """A bound argument's SQL, bracketed unless atomic (column, literal, call, CASE).
+
+    The template places it next to arbitrary SQL, so even a unary operand is bracketed:
+    ``"{0}-{1}"`` over ``- [b]`` would otherwise read ``a--b``, a line comment in
+    Databricks. This is build-mv's rule, not a recorded ThoughtSpot behaviour."""
+    sql = emit_sql(node, resolver)
+    return f"({sql})" if _precedence(node) < _ATOMIC_PREC else sql
 
 
 def _refuse_aggregate_passthrough(fn: str):
     def handler(args: list, resolver) -> str:
         raise UntranslatableError(
-            f"{fn}: aggregate pass-through is not translated by build-mv (PT1 flags "
-            "these for review) — write the measure's Databricks SQL by hand")
+            f"{fn}: aggregate pass-through deliberately not translated by build-mv "
+            "(PT1 would translate it and flag it for review) — write the measure's "
+            "Databricks SQL by hand")
     return handler
 
 
