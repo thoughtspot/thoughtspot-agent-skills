@@ -315,7 +315,7 @@ are roughly ordered by value÷effort.
 | BL-468 | ~~`repo-publisher` still runs the dormant stage sync~~ (DONE 2026-11-08: step removed, CoCo runtime retired); re-check its model pin | 2026-12-31 |
 | BL-469 | `ts dbt create/update` token resolver lacks the derived env-var and Keychain-name fallbacks | 2026-12-31 |
 | BL-470 | Keyring fallbacks swallow backend errors as "no credential" | 2026-12-31 |
-| BL-471 | `check_backlog_integrity`: ISO-date targets, index/section status agreement, deleted-id gate; audit-row routing gate | 2026-11-30 |
+| BL-471 | `check_backlog_integrity`: overdue/no-date target warning landed (#787); remaining: index/section status agreement, deleted-id gate, audit-row routing gate | 2026-12-31 |
 | BL-472 | Seven `ts snowflake` subcommands have no CliRunner tests | 2026-11-30 |
 | BL-473 | Angle 17 delta starts at the last commit touching the previous report, not the one adding it | 2026-12-31 |
 | BL-474 | Model-vs-Worksheet predicate written four ways; two skills contradict | 2026-12-31 |
@@ -578,6 +578,7 @@ are roughly ordered by value÷effort.
 | BL-681 | Mapping-row and doc-example gates (disproved functions in any cell, paired `columns[]` in Correct examples, escaped pipes) | 2027-01-31 |
 | BL-688 | Four ts-cli tests assert nothing | 2027-01-31 |
 | BL-692 | SQL pass-through follow-ups from the 9.1 fix (ThoughtSpot binding probes, Snowflake to-direction binding, PT1 wording, aggregate detection) | 2027-01-31 |
+| BL-693 | Backlog-target warning (W1) follow-ups: eight stale index rows, more deadline phrasings, mutation coverage | 2027-01-31 |
 
 ### Tier 4 — Deferred
 
@@ -16141,7 +16142,9 @@ recommended formula; both are noise questions for roadmap PR 2.3.
 
 **Do.** In `check_backlog_integrity.py`: require an ISO-date target on OPEN items and warn when one has passed; warn when an index row is open but its section says RESOLVED/DONE; with `--base`, fail when an id owning a section at the merge base is missing at HEAD from both `docs/backlog.md` and `docs/backlog-archive.md`. Add a check that every action row of a committed `docs/audit/*-full.md` is routed — a BL id, PR or accepted-gap note — **in its `docs/audit/<date>-routing.md` companion** (never by editing the report: BL-473), within a set number of days. Land after BL-473. Known-bad fixtures for each.
 
-**Target:** 2026-11-30.
+**Status:** PARTIAL. **Landed in #787:** warning W1 in `check_backlog_integrity.py` lists OPEN items whose ISO-date target has passed (id, target, days overdue), OPEN items with no ISO-date target, and, on a separate line, OPEN Tier 4 items that carry only an event trigger, and items whose section says closed while their index row is open. Pre-commit shows its one-line `NOTE` summary and CI a `::warning` annotation. It is advisory, not the "require" above: it never changes the exit code, because many items carry event-style targets by design and a failing gate would block every PR. `--today` fixes the reference date; the module docstring records how OPEN and the target are resolved when the index and the section disagree. **Remaining, not started:** the rest of the index/section status-agreement warning (an index row closed while its section is open), the `--base` deleted-id gate, and the audit-row routing gate (still after BL-473).
+
+**Target:** 2026-12-31 (re-dated from 2026-11-30: overdue-target warning landed via the PR for this slice; remaining parts not started).
 
 ## BL-472 — seven `ts snowflake` subcommands have no CliRunner tests `Tier 2`
 
@@ -20964,3 +20967,16 @@ and test both examples above.
 6. **Smaller items:** the catalogue's EXTRAS list duplicates names held elsewhere; an aggregated argument inside a row-level pass-through is not flagged.
 
 **Do.** Item 1 first (one probe session); then 2 and 3 together, since both touch the shared pass-through rules.
+
+## BL-693 — backlog-target warning (W1) follow-ups `Tier 3`
+
+**Filed:** 2026-12-04. **Source:** the pr-ready review and re-review of the PR that landed BL-471's overdue-target slice. **Target:** 2027-01-31.
+
+**What.** The W1 advisory in `tools/validate/check_backlog_integrity.py` shipped with these points left open:
+
+1. **Eight index rows are stale.** W1 reports BL-174, BL-178, BL-179, BL-193, BL-259, BL-373, BL-380 and BL-401 as closed in their section but open in the Priority index. Strike each row, or reopen the section if it is not really closed.
+2. **Some deadline phrasings read as context.** A date after `no later than`, `end of November,`, `Q4 —`, `ship:`, inside `_…_`, or in `(by …)` after other text is listed under "no ISO-date target" rather than overdue. The item is still reported, in the wrong list.
+3. **Mutation coverage is partial.** `tools/validate/tests/w1_mutation_check.py` removes every list entry and applies 29 structural edits, but does not mutate the regex sub-parts or the "in PR #N" closure form.
+4. **The CI annotation is unconfirmed.** Under `GITHUB_ACTIONS` the `::warning` line prints inside a `::group::`; whether GitHub registers an annotation from inside a group has not been checked on a real run.
+
+**Do.** Item 1 is a docs-only edit. Item 4 needs one look at a CI run of the merged PR.
