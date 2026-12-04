@@ -178,11 +178,73 @@ def test_zero_and_false_are_values(current, proposed):
     assert r.overwrote_thoughtspot
 
 
-def test_default_fills_proposed_before_rules():
-    """An absent hidden flag is the default False, a value, so it is not "no opinion"."""
-    r = resolve_property("properties.is_hidden", mode="b", supplied=True, base=MISSING,
-                         current=True, proposed=MISSING, has_base=False)
-    assert r.value is False
+# --- Defaulted paths: presence is decided on the raw value (ruling 1) ----------------
+
+HIDDEN = "properties.is_hidden"
+
+
+@pytest.mark.parametrize("has_base,base", [(False, MISSING), (True, MISSING), (True, False)])
+def test_absent_default_is_no_opinion_in_b(has_base, base):
+    """An absent hidden flag is "no value", not the default False, so ThoughtSpot's True
+    is kept rather than un-hidden."""
+    r = resolve_property(HIDDEN, mode="b", supplied=True, base=base, current=True,
+                         proposed=MISSING, has_base=has_base)
+    assert r.value is True
+    assert not r.overwrote_thoughtspot
+
+
+@pytest.mark.parametrize("has_base", [False, True])
+def test_mode_c_fills_a_raw_gap(has_base):
+    """ThoughtSpot has no key, so mode c takes the source's value; the default False
+    filled for comparison is not a ThoughtSpot value."""
+    r = resolve_property(HIDDEN, mode="c", supplied=True, base=MISSING, current=MISSING,
+                         proposed=True, has_base=has_base)
+    assert r.value is True
+
+
+def test_explicit_false_is_a_value():
+    r = resolve_property(HIDDEN, mode="b", supplied=True, base=MISSING, current=True,
+                         proposed=False, has_base=False)
+    assert r.value is False and r.overwrote_thoughtspot
+
+
+def test_overwrote_is_false_when_raw_current_absent():
+    r = resolve_property(HIDDEN, mode="b", supplied=True, base=MISSING, current=MISSING,
+                         proposed=True, has_base=False)
+    assert r.value is True and not r.overwrote_thoughtspot
+
+
+def test_mode_b_keeps_ts_aggregation_when_source_has_none():
+    r = resolve_property("properties.aggregation", mode="b", supplied=True, base=MISSING,
+                         current="AVERAGE", proposed=MISSING, has_base=False,
+                         column_type="MEASURE")
+    assert r.value == "AVERAGE"
+
+
+def test_mode_b_keeps_ts_index_type_when_source_has_none():
+    r = resolve_property("properties.index_type", mode="b", supplied=True, base=MISSING,
+                         current="DONT_INDEX", proposed=None, has_base=False)
+    assert r.value == "DONT_INDEX"
+
+
+def test_cleared_defaulted_value_is_missing_not_the_default():
+    """The source set hidden last time and now leaves it out; ThoughtSpot still holds it,
+    so it is cleared. The result is MISSING, never an explicit default key."""
+    r = resolve_property(HIDDEN, mode="b", supplied=True, base=True, current=True,
+                         proposed=MISSING, has_base=True)
+    assert r.value is MISSING
+
+
+def test_unsupplied_mode_a_clears_defaulted_to_missing():
+    r = resolve_property(HIDDEN, mode="a", supplied=False, base=MISSING, current=True,
+                         proposed=MISSING, has_base=False)
+    assert r.value is MISSING
+
+
+def test_winning_value_is_returned_as_written():
+    r = resolve_property("description", mode="b", supplied=True, base=MISSING,
+                         current="ts", proposed="  src  ", has_base=False)
+    assert r.value == "  src  "
 
 
 def test_value_is_normalised():
@@ -208,6 +270,45 @@ ORIGINS = [
 @pytest.mark.parametrize("origin,kw", ORIGINS)
 def test_origin(origin, kw):
     assert _run("b", dict(kw, supplied=True)).origin == origin
+
+
+# --- Origin of an unsupplied property (ruling 3) ------------------------------------
+
+UNSUPPLIED_P = [MISSING, "ts", "src"]
+UNSUPPLIED_BASES = [(False, MISSING), (True, "old"), (True, "ts")]
+
+
+@pytest.mark.parametrize("mode", ["b", "c"])
+@pytest.mark.parametrize("proposed", UNSUPPLIED_P)
+@pytest.mark.parametrize("has_base,base", UNSUPPLIED_BASES)
+def test_unsupplied_origin_unchanged_in_b_and_c(mode, proposed, has_base, base):
+    r = _run(mode, dict(base=base, current="ts", proposed=proposed, has_base=has_base,
+                        supplied=False))
+    assert r.value == "ts" and r.origin == "unchanged"
+
+
+@pytest.mark.parametrize("proposed", UNSUPPLIED_P)
+@pytest.mark.parametrize("has_base,base", UNSUPPLIED_BASES)
+def test_unsupplied_clear_in_a_is_source(proposed, has_base, base):
+    """Includes P equal to C: the value is still cleared and reported as the source's."""
+    r = _run("a", dict(base=base, current="ts", proposed=proposed, has_base=has_base,
+                       supplied=False))
+    assert r.value is MISSING and r.origin == "source"
+
+
+@pytest.mark.parametrize("proposed", UNSUPPLIED_P)
+def test_unsupplied_in_a_with_nothing_to_clear_is_unchanged(proposed):
+    r = _run("a", dict(base="old", current=None, proposed=proposed, has_base=True,
+                       supplied=False))
+    assert r.value is MISSING and r.origin == "unchanged"
+
+
+@pytest.mark.parametrize("mode,origin", [("a", "source"), ("b", "unchanged"),
+                                         ("c", "unchanged")])
+def test_unsupplied_synonyms_origin(mode, origin):
+    r = resolve_synonyms(SYN, mode=mode, supplied=False, base=MISSING, current=["ts"],
+                         proposed=["src"], has_base=False)
+    assert r.origin == origin
 
 
 # --- overwrote_thoughtspot -----------------------------------------------------------

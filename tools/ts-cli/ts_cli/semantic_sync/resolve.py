@@ -2,8 +2,10 @@
 (design: "Master modes" and "What counts as "no value""). Pure functions, stdlib only.
 
 Modes: "a" source master, replace; "b" source master, keep ThoughtSpot extras;
-"c" ThoughtSpot master, augment. B, C and P are normalised first (so a defaulted path's
-absent key reads as its default), and every comparison goes through `same`.
+"c" ThoughtSpot master, augment. Presence is decided on the value as given (an absent
+key is "no value" even where the platform has a default), and every equality test goes
+through `same`, which fills defaults for the comparison only. The result is the winning
+value as given (a list cleaned of blank items), or MISSING; never a filled-in default.
 
 `supplied` says whether the source can express the property at all; a missing P with
 `supplied=True` is "no value", which is "no opinion" in modes b and c unless a base shows
@@ -20,7 +22,7 @@ MODES = ("a", "b", "c")
 
 @dataclass(frozen=True)
 class Resolution:
-    """`value` is normalised (MISSING when the result is no value). `origin` is one of
+    """`value` is the winning value as given (MISSING when the result is no value). `origin` is one of
     "unchanged" (C and P agree), "source", "thoughtspot", "both" or "unknown origin"
     (no base, so who changed what cannot be told). `overwrote_thoughtspot` marks a
     ThoughtSpot value the result replaces that was, or may have been, edited there."""
@@ -44,9 +46,14 @@ class _State:
         return same(self.path, x, y, column_type=self.column_type)
 
 
+def _clean(path: str, v):
+    """MISSING for any missing form; a present value as `normalise` gives it (a list
+    cleaned, anything else unchanged). Never fills a default."""
+    return MISSING if is_missing(v) else normalise(path, v)
+
+
 def _state(path, column_type, base, current, proposed, has_base) -> _State:
-    base, current, proposed = (normalise(path, v, column_type=column_type)
-                               for v in (base, current, proposed))
+    base, current, proposed = (_clean(path, v) for v in (base, current, proposed))
     return _State(path, column_type, base, current, proposed, has_base)
 
 
@@ -55,7 +62,9 @@ def _check_mode(mode: str) -> None:
         raise ValueError(f"unknown master mode {mode!r}; expected one of {MODES}")
 
 
-def _origin(s: _State) -> str:
+def _origin(mode: str, supplied: bool, s: _State, value) -> str:
+    if not supplied:  # P is ignored, so only a mode-a clear of a present value moves
+        return "source" if mode == "a" and _cleared(s, value) else "unchanged"
     if s.same(s.current, s.proposed):
         return "unchanged"
     if not s.has_base:
@@ -65,6 +74,10 @@ def _origin(s: _State) -> str:
     if s.same(s.base, s.proposed):
         return "thoughtspot"
     return "both"
+
+
+def _cleared(s: _State, value) -> bool:
+    return is_missing(value) and not is_missing(s.current)
 
 
 def _overwrote(s: _State, value) -> bool:
@@ -105,9 +118,9 @@ def _scalar(mode: str, supplied: bool, s: _State):
     return _proposed_missing(mode, s)
 
 
-def _finish(s: _State, value, why: str) -> Resolution:
-    value = normalise(s.path, value, column_type=s.column_type)
-    return Resolution(value, _origin(s), _overwrote(s, value), why)
+def _finish(mode: str, supplied: bool, s: _State, value, why: str) -> Resolution:
+    value = _clean(s.path, value)
+    return Resolution(value, _origin(mode, supplied, s, value), _overwrote(s, value), why)
 
 
 def resolve_property(path, *, mode, supplied: bool, base, current, proposed,
@@ -115,7 +128,7 @@ def resolve_property(path, *, mode, supplied: bool, base, current, proposed,
     """Resolve a single-valued property per the mode tables."""
     _check_mode(mode)
     s = _state(path, column_type, base, current, proposed, has_base)
-    return _finish(s, *_scalar(mode, supplied, s))
+    return _finish(mode, supplied, s, *_scalar(mode, supplied, s))
 
 
 def _items(v) -> list:
@@ -148,4 +161,4 @@ def resolve_synonyms(path, *, mode, supplied: bool, base, current, proposed,
     added in ThoughtSpot). The value is a list, or MISSING when nothing is left."""
     _check_mode(mode)
     s = _state(path, column_type, base, current, proposed, has_base)
-    return _finish(s, *_synonyms(mode, supplied, s))
+    return _finish(mode, supplied, s, *_synonyms(mode, supplied, s))
