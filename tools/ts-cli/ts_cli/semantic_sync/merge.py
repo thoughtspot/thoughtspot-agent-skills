@@ -13,17 +13,17 @@ last sync, its formula ids already those ThoughtSpot holds, so base items match 
    `formula_column` item is ThoughtSpot-only by construction: kept verbatim in every mode
    unless its formula leaves the Model.
 3. **Properties** resolve through `resolve.py`, `properties.column_type` first, so the
-   rest are judged on the merged column's type; synonyms and the Model's `filters` have
-   their own resolvers. The merged entry starts as ThoughtSpot's and a property is written
-   only when the result differs from ThoughtSpot's under `same`, so anything unchanged
-   stays as exported. Expressions compare with string literals kept verbatim (`expr.py`).
-   Mode a lists, and keeps until `confirm_clear`, a value it clears because the source
-   does not supply it. A column-only property is never written to a formula no column
-   surfaces; it gets a row instead.
+   rest are judged on the merged column's type; synonyms have their own resolver, and the
+   Model's `filters` list resolves as one value compared on its canonical form (`same`).
+   The merged entry starts as ThoughtSpot's and a property is written only when the
+   result differs from ThoughtSpot's under `same`, so anything unchanged stays as
+   exported. Expressions compare with string literals kept verbatim (`expr.py`). Mode a
+   lists, and keeps until `confirm_clear`, a value it clears because the source does not
+   supply it. A column-only property is never written to a formula no column surfaces; it
+   gets a row instead.
 4. **Needs a decision:** removals, items only in ThoughtSpot when there is no base,
-   "deleted in ThoughtSpot" rows, formula `expr` rows (R1), a mode-b change to the
-   Model's filters, overwritten ThoughtSpot values and pending mode-a clears. Overrides
-   apply after.
+   "deleted in ThoughtSpot" rows, formula `expr` rows (R1), overwritten ThoughtSpot values
+   and pending mode-a clears. Overrides apply after.
 5. **Rebuild** (`rebuild.py`) from current; mode a drops a table nothing uses, reported
    as a `table:{key}` row. A shared display name or a filter naming no column raises
    MergeError; a `[formula_x]` reference to no formula is a report error.
@@ -36,7 +36,7 @@ from dataclasses import dataclass, field
 from .bundle import FORMULA_ENTRY_PATHS, Bundle, Item, build_bundle, get_path, set_path, table_key
 from .expr import normalise_formula_expr
 from .formula_ids import match_formulas, rewrite_formula_ids
-from .missing import FILTERS, MISSING, same
+from .missing import MISSING, same
 from .rebuild import (
     MergeError,
     check_collisions,
@@ -46,7 +46,7 @@ from .rebuild import (
     tables_of,
 )
 from .report import ABSENT, ITEM, PRESENT, Report, Row
-from .resolve import MODES, Resolution, resolve_filters, resolve_property, resolve_synonyms
+from .resolve import MODES, Resolution, resolve_property, resolve_synonyms
 from .supplies import ITEM_PROPERTIES, SUPPLIES
 
 # MergeError and rewrite_formula_ids live in rebuild.py and formula_ids.py; callers import
@@ -58,7 +58,7 @@ TAKES = ("current", "proposed")
 COLUMN_TYPE = "properties.column_type"
 SYNONYMS = "properties.synonyms"
 TABLE_PREFIX = "table:"
-_RESOLVERS = {SYNONYMS: resolve_synonyms, FILTERS: resolve_filters}
+_RESOLVERS = {SYNONYMS: resolve_synonyms}
 _UNSURFACED_WHY = "no column surfaces this formula, so this property cannot go on it; not written"
 _TABLE_WHY = "a: nothing in the merged Model uses this table; removed"
 
@@ -183,12 +183,6 @@ def _resolve(ctx: _Ctx, path: str, supplied: bool, base, current, proposed,
                     proposed=proposed, has_base=ctx.has_base, column_type=column_type)
 
 
-def _always_decides(ctx: _Ctx, path: str) -> bool:
-    """A row that needs a decision whatever its origin: a formula's expression (R1), and in
-    mode b the Model's filters, which decide every number the Model returns (finding C1)."""
-    return path == "expr" or (path == FILTERS and ctx.mode == "b")
-
-
 def _resolve_path(ctx: _Ctx, entry: _Entry, path: str, column_type) -> None:
     base = entry.base.props[path] if entry.base is not None else MISSING
     current, proposed = entry.current.props[path], entry.proposed.props[path]
@@ -198,7 +192,7 @@ def _resolve_path(ctx: _Ctx, entry: _Entry, path: str, column_type) -> None:
     if not changes and (not supplied or res.origin == "unchanged"):
         return
     row = Row(entry.key, entry.name, path, base, current, proposed, current, res.origin,
-              res.why, needs_decision=_always_decides(ctx, path))
+              res.why, needs_decision=path == "expr")  # R1: every expr row
     ctx.rows.append(row)
     if changes:
         _write(ctx, entry, row, res, supplied)

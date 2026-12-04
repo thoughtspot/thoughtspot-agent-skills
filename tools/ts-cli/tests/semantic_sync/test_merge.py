@@ -672,15 +672,16 @@ def _with_filter(doc, column_name="MV Filter", values=("true",)):
     return doc
 
 
-def test_filter_added_by_the_source_is_merged_and_needs_decision_in_b():
-    # review probe1 P1: the Metric View gained a filter since the last sync
+def test_filter_added_by_the_source_is_merged_in_b():
+    # review probe1 P1: the Metric View gained a filter since the last sync. ThoughtSpot
+    # had none, so nothing of ThoughtSpot's is replaced: a change, not a decision
     proposed_doc = _with_filter(model_doc(
         guid=None, description="Synthetic sales model MV Filter applied automatically."))
     merged, report, _ = merge_bundles(proposed=_source(proposed_doc), current=_current(),
                                       base=_source(), mode="b", source=SOURCE)
     assert merged.model["model"]["filters"] == MV_FILTER
     row = _row(report, "model", "filters")
-    assert row.needs_decision and row.origin == "source" and row.result == MV_FILTER
+    assert row.origin == "source" and row.result == MV_FILTER and not row.needs_decision
     assert row.current is MISSING
     assert {(r.item_key, r.property) for r in report.rows} == {
         ("formula:formula_MV Filter", "item"), ("model", "description"), ("model", "filters")}
@@ -751,19 +752,45 @@ def test_filter_naming_no_merged_column_raises():
                       overrides=overrides)
 
 
-def test_filter_column_renamed_by_the_source_in_c_raises_until_overridden():
-    # mode c takes the source's rename (ThoughtSpot still holds the last-synced name) but
-    # keeps ThoughtSpot's filter, so the filter would dangle; taking the source's filter
-    # row settles it
+def test_filter_column_renamed_by_the_source_is_followed_in_c():
+    # ThoughtSpot still holds the last-synced name and filter, so mode c takes the source's
+    # rename of both and the filter keeps naming its column (review concern 1)
     base_doc = _with_filter(model_doc(guid=None))
     proposed_doc = _with_filter(model_doc(guid=None), "Open Orders")
-    args = dict(proposed=_source(proposed_doc), current=_current(_with_filter(model_doc())),
-                base=_source(base_doc), mode="c", source=SOURCE)
-    with pytest.raises(MergeError, match="MV Filter"):
-        merge_bundles(**args)
-    merged, _, _ = merge_bundles(**args, overrides=[
-        {"item_key": "model", "property": "filters", "take": "proposed"}])
-    assert merged.model["model"]["filters"][0]["column"] == ["Open Orders"]
+    merged, report, _ = merge_bundles(
+        proposed=_source(proposed_doc), current=_current(_with_filter(model_doc())),
+        base=_source(base_doc), mode="c", source=SOURCE)
+    assert merged.model["model"]["filters"] == [
+        {"column": ["Open Orders"], "oper": "in", "values": ["true"]}]
+    assert formula_by_id(merged, "formula_MV Filter")["name"] == "Open Orders"
+    row = _row(report, "model", "filters")
+    assert row.origin == "source" and not row.needs_decision
+
+
+@pytest.mark.parametrize("mode,with_base,ts_edited,kept", [
+    ("b", True, False, False),   # ThoughtSpot still holds the last-synced list: cleared
+    ("b", True, True, True),     # ThoughtSpot changed it: kept
+    ("b", False, False, True),   # no base: no opinion, kept
+    ("a", True, True, False),    # mode a clears it, flagged as replacing an edit
+], ids=["b-base-last-synced", "b-base-ts-edited", "b-no-base", "a-base-ts-edited"])
+def test_source_with_no_filters(mode, with_base, ts_edited, kept):
+    current_doc = _with_filter(model_doc(), values=("true", "unknown") if ts_edited else
+                               ("true",))
+    if not ts_edited:  # the last-synced list, spelt differently
+        current_doc["model"]["filters"][0]["oper"] = "IN"
+    proposed_doc = _with_filter(model_doc(guid=None))
+    del proposed_doc["model"]["filters"]
+    base = _source(_with_filter(model_doc(guid=None))) if with_base else None
+    merged, report, _ = merge_bundles(proposed=_source(proposed_doc),
+                                      current=_current(current_doc), base=base, mode=mode,
+                                      source=SOURCE)
+    row = _row(report, "model", "filters")
+    if kept:
+        assert merged.model["model"]["filters"] == current_doc["model"]["filters"]
+        assert row.result == current_doc["model"]["filters"] and not row.needs_decision
+    else:
+        assert "filters" not in merged.model["model"]
+        assert row.result is MISSING and row.needs_decision is (mode == "a")
 
 
 # --- fix round 1: string literals (C2) --------------------------------------------------

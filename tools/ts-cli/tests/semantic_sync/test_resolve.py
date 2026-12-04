@@ -3,12 +3,7 @@ value""). One parametrised test per row of the rules table, run for modes a, b a
 with and without a base. Values are synthetic."""
 import pytest
 from ts_cli.semantic_sync.missing import MISSING
-from ts_cli.semantic_sync.resolve import (
-    Resolution,
-    resolve_filters,
-    resolve_property,
-    resolve_synonyms,
-)
+from ts_cli.semantic_sync.resolve import Resolution, resolve_property, resolve_synonyms
 
 MODES = ("a", "b", "c")
 PATH = "description"
@@ -435,35 +430,54 @@ def test_unknown_mode_rejected():
                        supplied=True))
 
 
-# --- a Model's filters (review finding C1) ---------------------------------------------
+# --- a Model's filters (review finding C1, corrected ruling): the same table as every
+# other supplied property, compared on `same`'s canonical form ---------------------------
 
 F_SRC = [{"column": ["MV Filter"], "oper": "in", "values": ["true"]}]
 F_TS = [{"column": ["MV Filter"], "oper": "in", "values": ["true", "unknown"]}]
+# F_SRC again, spelt differently: the canonical form treats the two as the same list
+F_SRC_RESPELT = [{"column": ["MV Filter"], "oper": "IN", "values": [" true "]}]
 
 
 def _filters(mode, **kw):
     kw.setdefault("supplied", True)
-    kw.setdefault("has_base", not (kw.get("base", MISSING) is MISSING))
     kw.setdefault("base", MISSING)
-    return resolve_filters("filters", mode=mode, **kw)
+    kw.setdefault("has_base", kw["base"] is not MISSING)
+    return resolve_property("filters", mode=mode, **kw)
 
 
-@pytest.mark.parametrize("mode", ("a", "b"))
-def test_filters_a_and_b_take_the_source_list(mode):
-    assert _filters(mode, base=F_SRC, current=F_TS, proposed=F_SRC).value == F_SRC
-    assert _filters(mode, current=F_TS, proposed=F_SRC).value == F_SRC
-    # no filters in the source removes ThoughtSpot's, whatever the base says
-    assert _filters(mode, current=F_TS, proposed=MISSING).value is MISSING
+def test_filters_a_takes_the_source_list_even_none():
+    assert _filters("a", base=F_SRC, current=F_TS, proposed=F_SRC).value == F_SRC
+    r = _filters("a", base=F_SRC, current=F_TS, proposed=MISSING)
+    assert r.value is MISSING and r.overwrote_thoughtspot
 
 
-def test_filters_c_keeps_thoughtspot_list_when_it_has_one():
-    # unlike resolve_property, not even when ThoughtSpot still holds the last-synced list
-    r = _filters("c", base=F_TS, current=F_TS, proposed=F_SRC)
-    assert r.value == F_TS and r.origin == "source"
+def test_filters_b_source_has_none_clears_only_the_last_synced_list():
+    r = _filters("b", base=F_SRC, current=F_SRC_RESPELT, proposed=MISSING)
+    assert r.value is MISSING and not r.overwrote_thoughtspot
+    r = _filters("b", base=F_SRC, current=F_TS, proposed=MISSING)
+    assert r.value == F_TS and r.origin == "both"
+    r = _filters("b", current=F_TS, proposed=MISSING)  # no base: no opinion
+    assert r.value == F_TS and r.origin == "unknown origin"
+
+
+def test_filters_c_follows_the_source_while_ts_holds_the_last_synced_list():
+    r = _filters("c", base=F_SRC_RESPELT, current=F_SRC, proposed=F_TS)
+    assert r.value == F_TS and r.origin == "source" and not r.overwrote_thoughtspot
+    assert _filters("c", base=F_SRC, current=F_TS, proposed=F_SRC_RESPELT).value == F_TS
     assert _filters("c", current=MISSING, proposed=F_SRC).value == F_SRC
 
 
+@pytest.mark.parametrize("flag,kw", [
+    (True, dict(base=F_SRC, current=F_TS, proposed=F_SRC)),   # ThoughtSpot's edit replaced
+    (True, dict(current=F_TS, proposed=F_SRC)),               # no base: any list replaced
+    (False, dict(base=F_TS, current=F_TS, proposed=F_SRC)),   # the last-synced list
+    (False, dict(current=MISSING, proposed=F_SRC)),           # nothing to replace
+])
+def test_filters_flag_a_replaced_ts_list_that_differs_from_the_base(flag, kw):
+    assert _filters("b", **kw).overwrote_thoughtspot is flag
+
+
 def test_filters_compare_canonically():
-    reordered = [{"column": ["MV Filter"], "oper": "IN", "values": ["unknown", "true"]}]
-    r = _filters("b", base=F_TS, current=reordered, proposed=F_TS)
-    assert r.origin == "unchanged"
+    assert _filters("b", base=F_SRC, current=F_SRC_RESPELT, proposed=F_SRC).origin == (
+        "unchanged")
