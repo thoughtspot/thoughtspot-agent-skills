@@ -111,7 +111,7 @@ are roughly ordered by value÷effort.
 | ~~BL-448~~ | ~~Renamed pass-through Snowflake SV fact takes the wrong aggregation (sums customer ids where Cortex Analyst counts distinct)~~ | DONE (2026-11-08) |
 | BL-449 | `thoughtspot-chart-types.md` treats the new charts library as phase 1 and defaults to Legacy; live-verify the 26.10 enum, then schema + generator + lint | PARTIAL — enum read live on a dev build, schema and generator classification done 2026-11-08 (ts-cli v0.209.0); lint unchanged pending a render check; flipping the default library open; remaining half 2026-12-31 |
 | ~~BL-450~~ | ~~Snowflake spec carry-overs from 2026-09-22: Complete Schema vs live YAML spec (BL-031's emission spec), five mapping findings, `sample_values` forbidden~~ | DONE (2026-11-08) |
-| BL-451 | Smoke-test ALLOWLIST cites closed or unrelated BL items and `check_smoke_tests` passes | 2026-11-15 |
+| ~~BL-451~~ | ~~Smoke-test ALLOWLIST cites closed or unrelated BL items and `check_smoke_tests` passes~~ | DONE (2026-12-04) |
 | BL-460 | Tableau: unknown functions pass through verbatim and are dropped unreported — generic survivor catch | PARTIAL — catch + UNION done 2026-11-08 (ts-cli 0.211.0); remains: mappings after a live check, wrong-arity and nested-LOD survivors, RANK_*/RUNNING_* conversion, 2026-12-31 |
 | ~~BL-545~~ | ~~from-powerbi / from-qlik run `ts tml lint` and `ts tml import` with positional files, which both commands reject, so neither converter has a working lint gate~~ | DONE (2026-11-08) |
 | BL-599 | Qlik `Count(DISTINCT …)` inside a larger expression is emitted untranslated, marked Migrated | 2026-11-30 |
@@ -15838,13 +15838,15 @@ Follow-ups found here and **not filed** (reported for triage):
 
 **Target:** 2026-11-15.
 
-## BL-451 — the smoke-test ALLOWLIST cites closed or unrelated BL items and the gate passes `Tier 1`
+## BL-451 — the smoke-test ALLOWLIST cites closed or unrelated BL items and the gate passes — DONE `Tier 1`
 
 **Filed:** 2026-10-29. **Source:** `docs/audit/2026-10-29-full.md`, finding 6.1; carry-over of `docs/audit/2026-09-22-full.md` finding 6.5 (predicted this, never routed).
 
-**What.** `check_smoke_tests.py`'s ALLOWLIST exempts skills by citing BL items, and `_BL_REF_RE` checks only that a BL-shaped string is present. Sisense cites BL-118 (DONE, AgentQL) where the real item is BL-119; Power BI cites BL-076 (no Power BI content, target passed).
+**What.** `check_smoke_tests.py`'s ALLOWLIST exempts skills by citing BL items, and `_BL_REF_RE` checks only that a BL-shaped string is present. When filed, Sisense cited BL-118 (DONE, AgentQL) where the real item was BL-119, and Power BI cited BL-076, which then had no Power BI content. Both have since moved: Sisense has a smoke test (`tools/smoke-tests/smoke_ts_convert_from_sisense.py`, #672) and is no longer allowlisted, and the 2026-12-03 full audit (finding 6.2) added Power BI to BL-076's scope. The comments also carried inline target dates that went stale: BL-076's said 2026-09-30 after it was re-dated to 2026-12-15.
 
 **Do.** Resolve each cited BL against `docs/backlog.md`: it must exist, be OPEN, name the skill and carry a future ISO date. Fix the two citations (Power BI may need its own item) and give BL-119 an ISO-date target, or the repointed citation fails the new rule. Known-bad fixtures for each failure.
+
+**Status:** DONE 2026-12-04 (branch `fix/smoke-allowlist-citations`). `check_allowlist_bl_references` resolves every BL a non-credential ALLOWLIST entry cites, reading the backlog with `check_backlog_integrity.item_status` (W1's reading, factored out so the two validators cannot disagree). It FAILS when the item has no `## BL-NNN` section, is closed (struck index row, a closure phrase in its index Target cell, or, with no index row, its section), says closed in its section while its index row is open, names the skill's exact directory name in neither its section nor its index row, or has no ISO-date target. One change from the Do: a target whose latest date has passed is a WARN, advisory with exit code unchanged, not a failure, so a date lapsing never turns CI red by itself. The inline dates are gone from the ALLOWLIST comments, so the backlog is the only copy. Pre-commit now also runs the check when `docs/backlog.md` is staged, since closing a cited item breaks its exemption. The two citations needed no fix (see What), and BL-119 needed no date because nothing cites it now. Known-bad fixtures for each failure, the WARN and the pass are in `tools/validate/tests/test_check_smoke_tests.py`.
 
 **Target:** 2026-11-15.
 
