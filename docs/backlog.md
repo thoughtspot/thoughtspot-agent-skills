@@ -63,7 +63,7 @@ are roughly ordered by value÷effort.
 
 | Item | Summary | Target |
 |---|---|---|
-| BL-178 | from-Snowflake identifier resolution: 3-defect regression, every metric formula dangles | immediate |
+| ~~BL-178~~ | ~~from-Snowflake identifier resolution: 3-defect regression, every metric formula dangles~~ | RESOLVED (2026-07-30) |
 | BL-649 | Tableau, Sisense and Qlik conditionals (the BL-632 class): direct shapes fixed 2026-11-27; still open — Tableau later-pass splices (`ZN(IIF)+1`, `RADIANS`, `MID`), right operands, string concat | 2026-12-15 |
 | ~~BL-632~~ | ~~COALESCE / CASE / IF emitted unbracketed; ThoughtSpot's greedy `else` inverted MV `COALESCE(is_deleted, false) = false` filters~~ | DONE (2026-11-26) |
 | ~~BL-364~~ | ~~ThoughtSpot trigonometry is in radians; the Tableau translator and four maps converted by `180 / π`~~ | DONE (2026-10-07) |
@@ -79,7 +79,7 @@ are roughly ordered by value÷effort.
 | BL-277 | a join whose two sides live in different collections (Custom SQL view ↔ physical table) is dropped by both `model_tables` builders, so a correctly extracted join never reaches the Model TML | with the next Tableau build-layer pass |
 | BL-275 | `_extract_joins` drops joins with a nested equality expression or a Custom-SQL join side — extraction fixed; a Custom-SQL-to-physical-table join is still dropped by both `model_tables` builders, so no join reaches the TML | PARTIAL — see BL-277 |
 | BL-183 | Validator: dangling `[formula_X]` refs in `ts tml lint` + CA-JSON table refs | with BL-178 |
-| BL-174 | from-Databricks forward leg: `INNER` join type, dropped `format:`, stamped `cardinality:` | next DBX pass |
+| ~~BL-174~~ | ~~from-Databricks forward leg: `INNER` join type, dropped `format:`, stamped `cardinality:`~~ | RESOLVED (2026-07-31) |
 | ~~BL-180~~ | ~~from-Snowflake translator ignores `\|\|`→`concat` and NULL-preserving division~~ | DONE (2026-10-07 — the `\|\|` fold and NULL-preserving division, ts-cli v0.163.0) |
 | BL-172 | `check_formula_catalog.py` skips most data rows | 2026-12-31 |
 | ~~BL-171~~ | ~~Five ts-cli emitters still emit the six non-existent string functions~~ | DONE (2026-07-30) |
@@ -145,7 +145,7 @@ are roughly ordered by value÷effort.
 | ~~BL-187~~ | ~~Live-verify the two contested OSSIE product-gap claims (G7, G13)~~ | DONE (2026-07-30) |
 | ~~BL-276~~ | ~~`_extract_joins` has no filter for object-graph-cached join duplicates~~ | DONE (2026-09-28, ts-cli v0.152.0) — fixed as a value dedup; the subtree exclusion this item proposed was disproven |
 | BL-184 | Worked-example reproducibility test (ground truth is never re-run) | after BL-178 |
-| BL-179 | from-Snowflake promotes the first synonym over the logical identifier | with BL-166 |
+| ~~BL-179~~ | ~~from-Snowflake promotes the first synonym over the logical identifier~~ | RESOLVED (2026-07-31) |
 | ~~BL-181~~ | ~~from-Snowflake classifies every fact `ATTRIBUTE` (no MEASURE branch)~~ | DONE (2026-07-31, ts-cli v0.128.0) — re-confirmed live 3× on 2026-09-08; coverage-matrix row 16 corrected then |
 | BL-182 | from-Snowflake reverse leg: date-suffix override + fabricated CA table `field` | next SF pass |
 | BL-176 | File-only path Table TML gaps in both from-directions | next converter pass |
@@ -261,7 +261,7 @@ are roughly ordered by value÷effort.
 | ~~BL-370~~ | ~~`COT(0)` (Tableau, Snowflake, Databricks) is `1 / tan ( 0 )` = NULL in ThoughtSpot, where the source errors or returns infinity — an undocumented divergence~~ | DONE (2026-10-07 — documented + non-downgrading trap, ts-cli v0.169.0) |
 | BL-371 | Upstream apache/ossie `reverse.py:273` renders `safe_divide` as `COALESCE(a / NULLIF(b, 0), 0)`, 0 on a NULL operand — the upstream copy of BL-366. HELD (all upstream Ossie work is on hold) | when upstream work resumes |
 | ~~BL-372~~ | ~~Excel / Sheets translator returns `COT` as NEEDS_REVIEW while the Excel map row says direct~~ | RESOLVED (2026-10-07 — reciprocal trig translated + translator-declines gate, ts-cli v0.172.0) |
-| BL-373 | Exact non-Monday week truncation: where the source week start is known, emit `add_days ( start_of_week ( add_days ( d , k ) ) , -k )` instead of downgrading (BL-334 item 2 follow-up; needs a live probe) | 2026-11-30 |
+| ~~BL-373~~ | ~~Exact non-Monday week truncation: where the source week start is known, emit `add_days ( start_of_week ( add_days ( d , k ) ) , -k )` instead of downgrading (BL-334 item 2 follow-up; needs a live probe)~~ | RESOLVED (2026-10-07) |
 | ~~BL-374~~ | ~~From-direction recognition of `CASE WHEN b = 0 THEN 0 ELSE a / NULLIF(b, 0) END` back to `safe_divide ( a , b )`, so TS → SQL → TS round trips keep the idiom (the value is already exact)~~ | DONE (2026-10-07 — ts-cli v0.173.0) |
 | ~~BL-375~~ | ~~DAX keywords (`NOT`, `RETURN`, …) read as table names: `NOT [Flag]` → `[formula_Flag]`, the boolean flipped~~ | DONE (2026-10-07 — ts-cli v0.171.0) |
 | ~~BL-376~~ | ~~Qlik Set Analysis splits element values on commas inside quotes: `{'A, B'}` read as two values~~ | DONE (2026-10-07 — ts-cli v0.171.0) |
@@ -276,7 +276,7 @@ are roughly ordered by value÷effort.
 | ~~BL-398~~ | ~~Sisense picks each join's direction by a tie-broken sort over a `set`: the emitted join graph varies by hash seed, so I17 passes or fails between runs~~ | DONE (2026-10-21 — ts-cli v0.179.0) |
 | ~~BL-399~~ | ~~ts-audit's assessment profile (Spotter-ready / General) is asked for, stored and never used: every check runs fixed thresholds~~ | DONE (2026-10-22 — ts-cli v0.181.0, ts-audit 2.6.0) |
 | BL-400 | Customer-name check: no CI backstop now that the private list stays local, so binary/UTF-16 blobs and accented spellings of a listed name go unchecked | 2026-12-31 |
-| BL-401 | `ts-dependency-cleanup` (closed PR #505): what a resubmission must fix before a cascade-delete skill can merge | On resubmission |
+| ~~BL-401~~ | ~~`ts-dependency-cleanup` (closed PR #505): what a resubmission must fix before a cascade-delete skill can merge~~ | RESOLVED (2026-10-30) |
 | BL-402 | pre-commit's staged-file gates: ~~`echo \| grep -q` under pipefail skips on a large staged set~~ (gap 1 fixed 2026-10-28), quoted paths and a rename's old path never match, quest's JS/CSS runs no quest tests, ossie-roundtrip never runs | 2026-12-31 |
 | BL-403 | pre-commit runs all seven unit-test suites on any staged `.py` (about 150 s against a 15 s budget); a hand-written suite-selection map failed three reviews | 2027-01-31 |
 | BL-404 | `check_open_items` has no in-tree uniqueness rule: two different items numbered alike pass once a branch updates from main | 2026-12-31 |
@@ -403,8 +403,8 @@ are roughly ordered by value÷effort.
 
 | Item | Summary | Target |
 |---|---|---|
-| BL-193 | Worktree `git commit` runs the MAIN checkout's pre-commit script — local gates are the wrong branch's | opportunistic |
-| BL-380 | Tableau `DATEPART('week')` → `week_number_of_year`: unprobed year-boundary difference (Tableau week 1 contains Jan 1; ThoughtSpot uses Thursday/ISO-style logic) — needs a live probe | 2026-11-30 |
+| ~~BL-193~~ | ~~Worktree `git commit` runs the MAIN checkout's pre-commit script — local gates are the wrong branch's~~ | RESOLVED (2026-10-08) |
+| ~~BL-380~~ | ~~Tableau `DATEPART('week')` → `week_number_of_year`: unprobed year-boundary difference (Tableau week 1 contains Jan 1; ThoughtSpot uses Thursday/ISO-style logic) — needs a live probe~~ | RESOLVED (2026-10-07) |
 | BL-363 | the M2 Databricks oracle runs case SQL as a service principal that owns the `agent_skills` catalog — confine it to a scratch-schema-only principal before any third-party SQL corpus runs on Databricks | 2026-11-15, and before any third-party Databricks corpus |
 | ~~BL-362~~ | ~~from-Databricks coverage: 17 common forms declined (NVL, NVL2, 3-arg COALESCE, try_divide, nullifzero, zeroifnull, concat_ws, `\|\|`, `%`, LIKE / ILIKE / RLIKE, INSTR, trunc, last_day, bround, to_date(column)) — loud, never wrong (fidelity M2)~~ | DONE (2026-10-07 — all 17 forms, ts-cli v0.163.0) |
 | ~~BL-356~~ | ~~the M1 cross-check agrees at 1e-9 while cases score at 1e-12 — a last-digit oracle disagreement is run and scored, not quarantined~~ | RESOLVED (2026-10-07 — cross-check at the case's own tolerance; the case is ORACLE_DISPUTED) |
@@ -447,7 +447,7 @@ are roughly ordered by value÷effort.
 | BL-256 | per-column descriptions lost on the return leg; Model-level description survives | next SF converter pass |
 | BL-257 | `build-sv` has no `facts()` emitter — a fact block cannot survive a round trip | with BL-031 |
 | BL-258 | two `parse-sv` defects on the hand-written-DDL path (implicit `references T`; comment-preceded metric) | with BL-248 and BL-255 |
-| BL-259 | `sv_build_model.py:43` stamps `aggregation: SUM` on an already-aggregated formula — **question unresolved** | next SF converter pass |
+| ~~BL-259~~ | ~~`sv_build_model.py:43` stamps `aggregation: SUM` on an already-aggregated formula — **question unresolved**~~ | RESOLVED (2026-09-08) |
 | BL-260 | `PARTITION BY EXCLUDING` maps to nothing on a qualified reference; `LAG`/`LEAD` unrecorded | next formula pass, with BL-242 |
 | BL-269 | `build_blend_plan` disagrees with its own previous run on identical input — weakens the corpus-diff regression instrument | next Tableau converter pass |
 | BL-271 | table-calc warnings name entries that are not in the output they describe (last-wins keys vs per-occurrence warnings) | next Tableau converter pass |
@@ -1942,7 +1942,7 @@ funnel drop-off, parameters for A/B date ranges, etc.).
 - The `nimrodfisher` repo is MIT-licensed generic markdown — patterns are common analytical
   knowledge, not proprietary. The value-add is the ThoughtSpot-native implementation.
 
-**Target:** Assess feasibility by 2026-09-30; ship first recipe by 2026-12-31.
+**Target:** demand-driven (Tier 4), no date. *(2026-12-04: the earlier dates, assess by 2026-09-30 and ship by 2026-12-31, contradicted the Tier 4 placement and were dropped.)*
 
 ---
 
@@ -20979,4 +20979,4 @@ and test both examples above.
 3. **Mutation coverage is partial.** `tools/validate/tests/w1_mutation_check.py` removes every list entry and applies 29 structural edits, but does not mutate the regex sub-parts or the "in PR #N" closure form.
 4. **The CI annotation is unconfirmed.** Under `GITHUB_ACTIONS` the `::warning` line prints inside a `::group::`; whether GitHub registers an annotation from inside a group has not been checked on a real run.
 
-**Do.** Item 1 is a docs-only edit. Item 4 needs one look at a CI run of the merged PR.
+**Do.** Item 1 is done (2026-12-04): the eight rows are struck, each section having recorded its resolution. Item 4 needs one look at a CI run of a merged PR.
