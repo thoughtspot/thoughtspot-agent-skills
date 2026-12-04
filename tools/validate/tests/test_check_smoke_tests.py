@@ -260,6 +260,69 @@ def test_neighbouring_id_of_the_right_item_fails():
     assert not failures, failures
 
 
+def test_smoke_in_the_target_cell_does_not_make_a_smoke_item():
+    # Re-review input 1: only the Summary cell is read, so a Target note that mentions
+    # the smoke test fixture says nothing about what the item is.
+    backlog = _backlog(
+        index_rows=(f"| {BL_A} | {SKILL}: LOD formulas mistranslated | "
+                    f"2027-01-31 (land with the smoke test fixture) |\n"),
+        sections=_section(title=f"`{SKILL}`: LOD formulas mistranslated"),
+    )
+    failures, info, _ = _check(_entry(), backlog)
+
+    assert not info
+    assert len(failures) == 1
+    assert NOT_SMOKE_ITEM in failures[0]
+
+
+def test_smoke_inside_a_file_name_is_not_smoke_test():
+    # Re-review input 2: "smoke" as a substring of `smoke_ts_audit.py` is not the
+    # words "smoke test".
+    title = f"{SKILL}: parse crash on a .twbx with no extract (see smoke_ts_audit.py notes)"
+    backlog = _backlog(index_rows=f"| {BL_A} | {title} | 2027-01-31 |\n",
+                       sections=_section(title=title))
+    failures, info, _ = _check(_entry(), backlog)
+
+    assert not info
+    assert len(failures) == 1
+    assert NOT_SMOKE_ITEM in failures[0]
+
+
+def test_smoke_tested_is_not_smoke_test():
+    title = f"{SKILL} output is smoke-tested only by hand"
+    backlog = _backlog(index_rows=f"| {BL_A} | {title} | 2027-01-31 |\n",
+                       sections=_section(title=title))
+    failures, _, _ = _check(_entry(), backlog)
+
+    assert len(failures) == 1
+    assert NOT_SMOKE_ITEM in failures[0]
+
+
+def test_smoke_tests_plural_and_hyphenated_are_smoke_test():
+    for title in (f"Smoke tests for `{SKILL}`", f"Smoke-test backfills: `{SKILL}`"):
+        backlog = _backlog(index_rows=f"| {BL_A} | {title} | 2027-01-31 |\n",
+                           sections=_section(title="Backfills"))
+        failures, info, _ = _check(_entry(), backlog)
+        assert not failures, (title, failures)
+        assert f"{BL_A} OPEN" in info[0]
+
+
+def test_known_limitation_another_skills_smoke_item_naming_this_skill_passes():
+    """KNOWN LIMITATION, pinned (module docstring): another skill's smoke-test item that
+    names this skill in passing still carries this skill's exemption. Re-review input 3.
+    If a stricter rule lands, this test should flip to expect a failure."""
+    title = (f"Write a smoke test for ts-convert-from-qlik, reusing `{SKILL}`'s parse "
+             f"fixture loader")
+    backlog = _backlog(
+        index_rows=f"| {BL_A} | Smoke test for ts-convert-from-qlik | 2027-01-31 |\n",
+        sections=_section(title=title),
+    )
+    failures, info, _ = _check(_entry(), backlog)
+
+    assert not failures, failures
+    assert f"{BL_A} OPEN, target 2027-01-31" in info[0]
+
+
 def test_skill_named_only_in_the_index_row_passes():
     backlog = _backlog(
         index_rows=f"| {BL_A} | Smoke test for {SKILL} | 2027-01-31 |\n",
@@ -433,3 +496,17 @@ def test_main_annotates_lapses_under_github_actions(capsys, monkeypatch):
     out = capsys.readouterr().out.splitlines()
     assert exit_code == 0
     assert any(ln.startswith("::warning title=Smoke-test exemptions (advisory)::") for ln in out)
+
+
+def test_a_failing_lapse_printer_never_changes_the_exit_code(capsys, monkeypatch):
+    """The lapse warning is advisory and date-triggered: a bug in it must not turn the
+    gate red on the day a date lapses (guarded as W1's emit_target_warnings is)."""
+    def boom(*a, **k):
+        raise RuntimeError("bug")
+    monkeypatch.setattr(check_smoke_tests, "lapse_warning_lines", boom)
+    monkeypatch.setattr(check_smoke_tests, "_today", lambda: datetime.date(2099, 1, 1))
+    exit_code = _run_main()
+
+    out = capsys.readouterr().out.splitlines()
+    assert exit_code == 0
+    assert "NOTE  smoke-test exemption warning could not run: RuntimeError" in out

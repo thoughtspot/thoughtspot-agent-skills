@@ -22,14 +22,27 @@ so the two validators agree on OPEN/closed, the deadlines and overdue). FAIL whe
 item has no `## BL-NNN` section; is closed (struck index row, a closure phrase in its
 index Target cell, or, with no index row, its section); says closed in its section
 while its index row is open; is not a smoke-test item for the skill, i.e. neither its
-`## BL-NNN` heading nor its index row both names the skill's exact directory name and
-says "smoke" (the section body does not count: an OPEN item about something else
-mentions the skill often enough); or has no ISO-date target. WARN, advisory and never
-a failure, when the item is overdue by W1's rule (its earliest deadline has passed): a
-date lapsing must not turn CI red by itself. The warning prints a `NOTE  ` line, which
-pre-commit shows on a pass, and a `::warning` annotation under GitHub Actions, as W1
-does. The target date lives only in the backlog; the ALLOWLIST comment carries the
-citation and the reason.
+`## BL-NNN` heading nor its index row's Summary cell both names the skill's exact
+directory name and says "smoke test", "smoke-test" or "smoke tests" as words (the
+section body, the rest of the row and a substring such as `smoke_x.py` do not count:
+an OPEN item about something else mentions the skill often enough); or has no
+ISO-date target. WARN, advisory and never a failure, when the item is overdue by W1's
+rule (its earliest deadline has passed): a date lapsing must not turn CI red by itself.
+The warning prints a `NOTE  ` line, which pre-commit shows on a pass and pr-ready shows
+on its console and in its evidence block, and, under GitHub Actions, a `::warning`
+annotation; CI also prints the check's whole output in its folded group. The target
+date lives only in the backlog; the ALLOWLIST comment carries the citation and the
+reason.
+
+KNOWN LIMITATION (tested; do not assume otherwise). Another skill's smoke-test item
+that names this skill in passing still carries this skill's exemption: a heading such
+as "Write a smoke test for ts-convert-from-qlik, reusing ts-convert-from-tableau's
+parse fixture loader" both names `ts-convert-from-tableau` and says "smoke test". No
+free-text rule over a heading tells "the smoke test for X" from "a smoke test that
+mentions X"; closing it needs an anchored Summary form (`Smoke test(s) for <skill>[ +
+<skill>...]`) or an explicit field on the item. Accepted for now: none of the shapes
+is on the backlog, and the citation is reviewed when it is written. Pinned by
+`test_known_limitation_another_skills_smoke_item_naming_this_skill_passes`.
 
 Reverse direction: every tools/smoke-tests/smoke_*.py file must resolve back to either
 an existing skill directory (by the naming convention above) or a NAME_ALIASES target.
@@ -70,7 +83,8 @@ _CLI_SKILL_PREFIXES = tuple(f"{p}/" for p in ALL_RUNTIME_PATHS)
 #
 # Two-bucket rule (audit 6.3): a non-credential-setup exemption is a deferral, not a
 # permanent pass — it MUST cite an OPEN, dated smoke-test backlog item (`BL-NNN`) whose
-# heading or index row names the skill and says "smoke", in its trailing comment. Do not
+# heading or index Summary cell names the skill's exact directory name and says "smoke
+# test" (or "smoke-test", "smoke tests"), in its trailing comment. Do not
 # copy the item's target date into the comment: the backlog is the only copy, and inline
 # dates went stale (BL-451). To close a cited item, strike its index row (`~~BL-NNN~~`):
 # that is the closure this check reads reliably. A closure worded outside W1's
@@ -171,7 +185,9 @@ def _today() -> datetime.date:
     return datetime.date.today()
 
 
-_SMOKE_RE = re.compile(r"smoke", re.I)
+# "smoke test", "smoke-test" or "smoke tests" as words: not "smoke" inside a file name
+# (`smoke_ts_audit.py`) or a longer word ("smoke-tested").
+_SMOKE_RE = re.compile(r"(?<![\w-])smoke[- ]tests?(?![\w-])", re.I)
 
 
 def _names_skill(text: str, skill_name: str) -> bool:
@@ -182,9 +198,18 @@ def _names_skill(text: str, skill_name: str) -> bool:
 
 
 def _is_smoke_item_for(text: str, skill_name: str) -> bool:
-    """One line (a `## BL-NNN` heading or an index row) that names the skill AND says
-    "smoke": the item is about this skill's smoke test, not merely about the skill."""
+    """One piece of text (a `## BL-NNN` heading or an index row's Summary cell) that
+    names the skill AND says "smoke test": the item is about this skill's smoke test,
+    not merely about the skill. See the module docstring's KNOWN LIMITATION."""
     return _names_skill(text, skill_name) and _SMOKE_RE.search(text) is not None
+
+
+def _summary_cell(row_line: str) -> str:
+    """An index row's Summary cell, the second column (`| Item | Summary | Target |`;
+    Tier 4's last column is a Trigger). The Target cell is not read: a date note such as
+    "(land with the smoke fixture)" says nothing about what the item is."""
+    cells = [c.strip() for c in row_line.strip().strip("|").split("|")]
+    return cells[1] if len(cells) >= 3 else ""
 
 
 def _citation_problems(bl_id: str, skill_name: str, sections: dict[str, str],
@@ -204,11 +229,12 @@ def _citation_problems(bl_id: str, skill_name: str, sections: dict[str, str],
         problems.append(f"{bl_id}'s section says closed while its index row is open; "
                         f"settle that in {cbi.BACKLOG_REL} first")
     heading = sections[bl_id].split("\n", 1)[0]
-    row_line = index.get(bl_id, {}).get("line", "")
-    if not (_is_smoke_item_for(heading, skill_name) or _is_smoke_item_for(row_line, skill_name)):
+    summary = _summary_cell(index.get(bl_id, {}).get("line", ""))
+    if not (_is_smoke_item_for(heading, skill_name) or _is_smoke_item_for(summary, skill_name)):
         problems.append(f"{bl_id} is not a smoke-test item for {skill_name!r}: neither its "
-                        f"heading nor its index row names the skill and says 'smoke', so it "
-                        f"is not the item that ends this exemption")
+                        f"heading nor its index Summary cell names the skill's exact "
+                        f"directory name and says 'smoke test', so it is not the item "
+                        f"that ends this exemption")
     if not status.deadlines:
         problems.append(f"{bl_id} has no ISO-date target (an event-style target is never "
                         f"checked)")
@@ -259,8 +285,10 @@ def check_allowlist_bl_references(
             failures.append(
                 f"FAIL  ALLOWLIST entry {skill_name!r} (line {line_no}) has no dated "
                 f"backlog reference in its trailing comment. Non-credential-setup "
-                f"exemptions must cite an OPEN, dated BL-NNN backlog item that names "
-                f"the skill (audit 6.3 two-bucket rule) — e.g. '# deferred — BL-123'."
+                f"exemptions must cite an OPEN, dated smoke-test backlog item whose "
+                f"heading or index Summary names the skill's exact directory name and "
+                f"says 'smoke test' (audit 6.3 two-bucket rule) — e.g. "
+                f"'# deferred — BL-123'."
             )
             continue
 
@@ -271,8 +299,8 @@ def check_allowlist_bl_references(
                 failures.append(
                     f"FAIL  ALLOWLIST entry {skill_name!r} (line {line_no}) cites {bl_id}, "
                     f"which cannot carry the exemption: " + "; ".join(problems) + ". "
-                    f"Cite the OPEN, dated item that will end this exemption, or file one "
-                    f"(BL-451)."
+                    f"Cite the OPEN, dated smoke-test item for this skill that will end "
+                    f"the exemption, or file one (BL-451)."
                 )
                 continue
             targets = ", ".join(sorted({d.isoformat() for d in deadlines}))
@@ -288,10 +316,13 @@ def check_allowlist_bl_references(
 
 def lapse_warning_lines(lapses: list[Lapse], today: datetime.date,
                         github_actions: bool = False) -> list[str]:
-    """The lapsed-target warning, ASCII only, visible on every runner the way W1's is:
-    check_backlog_integrity.advisory_summary_lines gives the `NOTE  ` line pre-commit
-    shows on a pass and, under GitHub Actions, the `::warning` annotation; one `WARN`
-    line per lapse follows for a direct run."""
+    """The lapsed-target warning, ASCII only, shown the way W1's is.
+    check_backlog_integrity.advisory_summary_lines gives the `NOTE  ` line, which
+    pre-commit shows on a pass and pr-ready shows on its console and in its evidence
+    block (run_checks.pass_notes), and, under GitHub Actions, the `::warning`
+    annotation; CI also prints the check's whole output in its folded group. Whether
+    GitHub registers an annotation printed inside a group is BL-693's open question.
+    One `WARN` line per lapse follows, for a direct run."""
     if not lapses:
         return []
     entries = ", ".join(f"{lp.skill} -> {lp.bl_id} (target {lp.due.isoformat()})"
@@ -307,6 +338,22 @@ def lapse_warning_lines(lapses: list[Lapse], today: datetime.date,
         f"not a failure). Land the smoke test or re-date {lp.bl_id} in {cbi.BACKLOG_REL}."
         for lp in lapses)
     return out
+
+
+def _emit_lapse_warnings(lapses: list[Lapse], today: datetime.date) -> None:
+    """Print the lapsed-target warning. Never raises: a date-triggered path must not be
+    able to change the exit code (as check_backlog_integrity.emit_target_warnings)."""
+    try:
+        lines = lapse_warning_lines(
+            lapses, today, github_actions=bool(os.environ.get("GITHUB_ACTIONS")))
+        if lines:
+            print()
+            print("\n".join(lines))
+    except Exception as exc:  # noqa: BLE001 - advisory output must never fail the gate
+        try:
+            print(f"NOTE  smoke-test exemption warning could not run: {type(exc).__name__}")
+        except Exception:  # noqa: BLE001
+            pass
 
 
 def _get_tracked_paths(repo_root: Path) -> set[str]:
@@ -542,11 +589,7 @@ def main() -> int:
 
     for msg in info:
         print(msg)
-    warn_lines = lapse_warning_lines(
-        lapses, today, github_actions=bool(os.environ.get("GITHUB_ACTIONS")))
-    if warn_lines:
-        print()
-        print("\n".join(warn_lines))
+    _emit_lapse_warnings(lapses, today)
 
     if failures:
         print()
@@ -555,8 +598,8 @@ def main() -> int:
         print()
         print(f"{len(failures)} problem(s): skills missing a smoke test, smoke tests "
               f"resolving to no skill (orphaned), and/or ALLOWLIST entries whose BL-NNN "
-              f"citation is missing or does not resolve to an OPEN, dated item naming "
-              f"the skill.")
+              f"citation is missing or does not resolve to an OPEN, dated smoke-test "
+              f"item for the skill.")
         print()
         print("To fix:")
         print("  1. Create tools/smoke-tests/smoke_<skill_name>.py")
@@ -566,13 +609,14 @@ def main() -> int:
         print("If the skill genuinely cannot be smoke-tested (interactive setup, etc.),")
         print("add it to ALLOWLIST in this file with a justification comment. Non-")
         print("credential-setup exemptions must also cite an OPEN, dated BL-NNN backlog")
-        print("item that names the skill.")
+        print("item whose heading or index Summary names the skill's exact directory")
+        print("name and says \"smoke test\".")
         return 1
 
     print()
     print("All skills have smoke tests (or are on the allowlist), and all "
           "non-credential-setup ALLOWLIST entries cite an OPEN, dated BL-NNN reference "
-          "that names the skill.")
+          "to a smoke-test item for the skill.")
     return 0
 
 
