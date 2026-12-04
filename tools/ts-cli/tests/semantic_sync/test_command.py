@@ -1,0 +1,492 @@
+"""`ts semantic merge` and `ts semantic record` through the CLI (Typer's CliRunner; no
+network). Every fixture is synthetic: ACME_SALES over ORDERS and CUSTOMERS. The store root
+is a tmp directory, set through TS_SEMANTIC_SYNC_HOME, so no test touches ~/.claude.
+
+`runner` keeps stdout apart for the JSON; `msg_runner` mixes in stderr for messages
+(tests/runners.py says why no test asserts both)."""
+from __future__ import annotations
+
+import copy
+import json
+import re
+from pathlib import Path
+
+import pytest
+import yaml
+from ts_cli.cli import app
+from ts_cli.semantic_sync.store import ENV_HOME, store_path
+from ts_cli.tml_common import dump_tml_yaml
+
+from runners import msg_runner, runner  # noqa: E402  (BL-139: one definition, see runners.py)
+from tests.semantic_sync.fixtures import MODEL_GUID, export_items, model_doc, table_doc
+
+OTHER_GUID = "00000000-0000-4000-8000-00000000a999"
+SOURCE_NAME = "acme.sales.orders_mv"
+PROFILE = ("--profile", "dev", "--org", "Primary")
+AMOUNT = "column:ORDERS::AMOUNT"
+COUNT_ID = "formula_Order Count"
+PER_ORDER_ID = "formula_Amount per Order"
+OUTPUTS = ("merged.model.tml", "merged-instructions.json", "merge-report.json",
+           "merged-identity.json", "next-base.json")
+F = {"column": ["MV Filter"], "oper": "in", "values": ["true"]}
+SCOPED = dict(F, apply_on_tables=["ORDERS"])  # ThoughtSpot scoped the source's filter
+
+
+@pytest.fixture(autouse=True)
+def store_root(tmp_path, monkeypatch):
+    root = tmp_path / "store"
+    monkeypatch.setenv(ENV_HOME, str(root))
+    return root
+
+
+# --- synthetic inputs ----------------------------------------------------------------------
+
+def _source_doc(count_title: str = "Order Count") -> dict:
+    """A build-model Model (no guid): Order Count, and Amount per Order, which references
+    it by id. Formula ids follow the display titles, as the Databricks build names them."""
+    count_id = f"formula_{count_title}"
+    doc = model_doc(guid=None)
+    model = doc["model"]
+    model["formulas"] = [
+        {"id": count_id, "name": count_title, "expr": "unique count ( [ORDERS::ORDER_ID] )"},
+        {"id": PER_ORDER_ID, "name": "Amount per Order",
+         "expr": f"sum ( [ORDERS::AMOUNT] ) / [{count_id}]"},
+    ]
+    for column in model["columns"]:
+        if column.get("formula_id") == COUNT_ID:
+            column.update(name=count_title, formula_id=count_id)
+    model["columns"].append({"name": "Amount per Order", "formula_id": PER_ORDER_ID,
+                             "properties": {"column_type": "MEASURE"}})
+    return doc
+
+
+def _identity(count_title: str = "Order Count") -> dict:
+    return {"source": "databricks",
+            "formulas": {f"formula_{count_title}": "order_count", PER_ORDER_ID: "amount_per_order"},
+            "columns": {"Amount": "amount"}}
+
+
+def _summary(identity: dict) -> dict:
+    """A build-model summary JSON: the merge reads its source_identity."""
+    return {"model_name": "ACME_SALES", "import_status": "not_requested",
+            "source_identity": copy.deepcopy(identity)}
+
+
+def _imported(doc: dict) -> dict:
+    """ThoughtSpot's copy of a source Model after an import: the same Model, with a guid."""
+    return {"guid": MODEL_GUID, **copy.deepcopy(doc)}
+
+
+def _filter_doc(doc: dict, filters: list) -> dict:
+    doc["model"]["formulas"].append({"id": "formula_MV Filter", "name": "MV Filter",
+                                     "expr": "[ORDERS::STATUS] = 'OPEN'"})
+    doc["model"]["columns"].append({"name": "MV Filter", "formula_id": "formula_MV Filter",
+                                    "properties": {"column_type": "ATTRIBUTE"}})
+    doc["model"]["filters"] = copy.deepcopy(filters)
+    return doc
+
+
+def _formula_doc(formulas: list, *, guid=MODEL_GUID) -> dict:
+    columns = [{"name": "Order Id", "column_id": "ORDERS::ORDER_ID",
+                "properties": {"column_type": "ATTRIBUTE"}}]
+    columns += [{"name": f["name"], "formula_id": f["id"],
+                 "properties": {"column_type": "MEASURE"}} for f in formulas]
+    return model_doc(columns=columns, formulas=formulas, guid=guid)
+
+
+def _reversed(value):
+    """Every mapping with its keys in reverse order; lists keep theirs."""
+    if isinstance(value, dict):
+        return {key: _reversed(value[key]) for key in reversed(list(value))}
+    if isinstance(value, list):
+        return [_reversed(v) for v in value]
+    return value
+
+
+def _reexport(merged_tml: Path) -> dict:
+    """What ThoughtSpot's export returns once `merged_tml` is imported: the same Model, its
+    keys in another order, its expressions re-spaced, a default written out, and its YAML
+    quoted another way (Review Focus 2)."""
+    doc = yaml.safe_load(merged_tml.read_text(encoding="utf-8"))
+    for formula in doc["model"]["formulas"]:  # a space doubled outside each [reference]
+        formula["expr"] = re.sub(r"(\[[^\]]*\])| ", lambda m: m.group(1) or "  ",
+                                 formula["expr"])
+    for column in doc["model"]["columns"]:
+        column.setdefault("properties", {})["is_hidden"] = False
+    return yaml.safe_load(yaml.safe_dump(_reversed(doc), default_style="'", sort_keys=False))
+
+
+# --- running the commands ------------------------------------------------------------------
+
+def _json(path: Path, data) -> Path:
+    path.parent.mkdir(parents=True, exist_ok=True)
+    path.write_text(json.dumps(data), encoding="utf-8")
+    return path
+
+
+def _tml(path: Path, doc: dict) -> Path:
+    path.parent.mkdir(parents=True, exist_ok=True)
+    path.write_text(dump_tml_yaml(doc), encoding="utf-8")
+    return path
+
+
+def _merge(tmp: Path, proposed: dict, current: dict, *extra, identity=None, mode="b",
+           out="merged", run=runner, summary=True):
+    """Run `ts semantic merge` on these documents; the result and the output directory."""
+    identity = _identity() if identity is None else identity
+    inputs = tmp / f"{out}-in"
+    args = ["semantic", "merge",
+            "--proposed", str(_tml(inputs / "ACME_SALES.model.tml", proposed)),
+            "--identity", str(_json(inputs / "summary.json",
+                                    _summary(identity) if summary else identity)),
+            "--current", str(_json(inputs / "current.json",
+                                   export_items(current, (table_doc("ORDERS"),
+                                                          table_doc("CUSTOMERS"))))),
+            "--source", "databricks", "--mode", mode, "--output-dir", str(tmp / out), *extra]
+    return run.invoke(app, args), tmp / out
+
+
+def _record_create(tmp: Path, proposed: dict, *, identity=None, guid=MODEL_GUID, run=runner):
+    inputs = tmp / f"create-{guid}"
+    args = ["semantic", "record",
+            "--proposed", str(_tml(inputs / "ACME_SALES.model.tml", proposed)),
+            "--identity", str(_json(inputs / "summary.json",
+                                    _summary(_identity() if identity is None else identity))),
+            "--model-guid", guid, *PROFILE, "--source-name", SOURCE_NAME]
+    return run.invoke(app, args)
+
+
+def _record_next(next_base: Path, *, guid=MODEL_GUID, run=runner):
+    return run.invoke(app, ["semantic", "record", "--next-base", str(next_base),
+                            "--model-guid", guid, *PROFILE, "--source-name", SOURCE_NAME])
+
+
+def _ok(result) -> dict:
+    assert result.exit_code == 0, result.output
+    return json.loads(result.stdout)
+
+
+def _read(out: Path, name: str):
+    return json.loads((out / name).read_text(encoding="utf-8"))
+
+
+def _rows(report: dict) -> list[dict]:
+    return report["needs_decision"] + report["changes"]
+
+
+def _row(report: dict, key: str, prop: str) -> dict | None:
+    rows = [r for r in _rows(report) if r["item_key"] == key and r["property"] == prop]
+    assert len(rows) <= 1
+    return rows[0] if rows else None
+
+
+def _column(doc: dict, column_id: str) -> dict:
+    return next(c for c in doc["model"]["columns"] if c.get("column_id") == column_id)
+
+
+def _assert_no_rows(report: dict) -> None:
+    assert _rows(report) == [], _rows(report)
+    assert report["removals"] == [] and report["errors"] == []
+    assert report["pending_clears"] == []
+    assert report["summary"] == {"needs_decision": 0, "changes": 0, "removals": 0, "errors": 0}
+
+
+# --- merge: outputs ------------------------------------------------------------------------
+
+@pytest.mark.parametrize("summary", (True, False), ids=("build summary", "bare identity"))
+def test_merge_writes_every_file_and_prints_the_report(tmp_path, summary):
+    proposed = _source_doc()
+    proposed["model"]["columns"].append({"name": "Discount", "column_id": "ORDERS::DISCOUNT",
+                                         "properties": {"column_type": "MEASURE"}})
+    result, out = _merge(tmp_path, proposed, _imported(_source_doc()), summary=summary)
+    report = _ok(result)
+
+    assert report == _read(out, "merge-report.json")
+    assert sorted(p.name for p in out.iterdir()) == sorted(OUTPUTS)
+    assert report["has_base"] is False and report["mode"] == "b"
+    assert report["pending_clears"] == []
+    assert _row(report, "column:ORDERS::DISCOUNT", "item")["result"] == "present"
+    merged = yaml.safe_load((out / "merged.model.tml").read_text(encoding="utf-8"))
+    assert merged["guid"] == MODEL_GUID
+    assert _column(merged, "ORDERS::DISCOUNT")["name"] == "Discount"
+    assert _read(out, "merged-instructions.json") is None
+    assert _read(out, "merged-identity.json") == {"order_count": COUNT_ID,
+                                                  "amount_per_order": PER_ORDER_ID}
+    next_base = _read(out, "next-base.json")
+    assert set(next_base) == {"schema", "source", "proposed_tml", "instructions", "identity"}
+    assert (next_base["schema"], next_base["source"]) == (1, "databricks")
+    assert next_base["instructions"] is None
+    assert next_base["identity"] == _read(out, "merged-identity.json")
+    assert next_base["proposed_tml"]["guid"] == MODEL_GUID  # the Model it is the base for
+    assert next_base["proposed_tml"]["model"] == proposed["model"]  # the source's, not merged
+
+
+def test_merge_passes_instructions_through(tmp_path):
+    inputs = tmp_path / "instructions"
+    current_lines = _json(inputs / "current.json", ["Use the fiscal calendar."])
+    proposed_lines = _json(inputs / "proposed.json", ["From the source."])
+    result, out = _merge(tmp_path, _source_doc(), _imported(_source_doc()),
+                         "--instructions-current", str(current_lines),
+                         "--instructions-proposed", str(proposed_lines))
+    _ok(result)
+    # Databricks supplies no instructions, so mode b keeps ThoughtSpot's
+    assert _read(out, "merged-instructions.json") == ["Use the fiscal calendar."]
+    assert _read(out, "next-base.json")["instructions"] == ["From the source."]
+
+
+def test_missing_store_means_no_base(tmp_path, store_root):
+    result, _ = _merge(tmp_path, _source_doc(), _imported(_source_doc()), *PROFILE)
+    assert _ok(result)["has_base"] is False
+    assert not store_root.exists()  # a merge never writes the store
+
+
+def test_missing_store_says_the_merge_is_two_way(tmp_path):
+    result, _ = _merge(tmp_path, _source_doc(), _imported(_source_doc()), *PROFILE,
+                       run=msg_runner)
+    assert result.exit_code == 0, result.output
+    assert "two-way" in result.output
+
+
+# --- merge: exit codes ---------------------------------------------------------------------
+
+def test_merge_error_exits_1_with_one_line_and_writes_nothing(tmp_path):
+    # the source renames Customer Name to a display name Amount already has
+    proposed = _source_doc()
+    next(c for c in proposed["model"]["columns"]
+         if c.get("column_id") == "CUSTOMERS::NAME")["name"] = "Amount"
+    result, out = _merge(tmp_path, proposed, _imported(_source_doc()), run=msg_runner)
+    assert result.exit_code == 1
+    assert "Traceback" not in result.output
+    lines = [line for line in result.output.splitlines() if line.strip()]
+    assert len(lines) == 1 and "display name" in lines[0] and "'Amount'" in lines[0]
+    assert not out.exists()
+
+
+def test_an_unknown_source_exits_1_naming_the_accepted_sources(tmp_path):
+    # checked before any file is read: these paths do not exist
+    args = ["semantic", "merge", "--proposed", "x.tml", "--identity", "s.json",
+            "--current", "c.json", "--source", "snowflake", "--output-dir", str(tmp_path / "o")]
+    result = msg_runner.invoke(app, args)
+    assert result.exit_code == 1
+    assert "'snowflake'" in result.output and "databricks" in result.output
+    assert "Traceback" not in result.output and not (tmp_path / "o").exists()
+
+
+def test_an_unknown_mode_exits_1(tmp_path):
+    result, _ = _merge(tmp_path, _source_doc(), _imported(_source_doc()), mode="d",
+                       run=msg_runner)
+    assert result.exit_code == 1
+    assert "'d'" in result.output and "a, b, c" in result.output
+
+
+def test_unreadable_inputs_exit_1_without_a_traceback(tmp_path):
+    good = ["--proposed", str(_tml(tmp_path / "p.model.tml", _source_doc())),
+            "--identity", str(_json(tmp_path / "s.json", _summary(_identity()))),
+            "--current", str(_json(tmp_path / "c.json", export_items(_imported(_source_doc()))))]
+    bad = {
+        "--proposed": str(_json(tmp_path / "not-a-model.json", {"table": {}})),
+        "--identity": str(_json(tmp_path / "old-summary.json", {"model_name": "ACME_SALES"})),
+        "--current": str(tmp_path / "missing.json"),
+    }
+    for flag, path in bad.items():
+        args = list(good)
+        args[args.index(flag) + 1] = path
+        result = msg_runner.invoke(app, ["semantic", "merge", *args, "--source", "databricks",
+                                         "--output-dir", str(tmp_path / "o")])
+        assert result.exit_code == 1, (flag, result.output)
+        assert flag in result.output and "Traceback" not in result.output
+
+
+def test_an_identity_naming_a_formula_the_model_lacks_exits_1(tmp_path):
+    identity = _identity()
+    identity["formulas"]["formula_Gone"] = "gone"
+    result, _ = _merge(tmp_path, _source_doc(), _imported(_source_doc()), identity=identity,
+                       run=msg_runner)
+    assert result.exit_code == 1
+    assert "formula_Gone" in result.output
+
+
+def test_profile_and_base_must_be_given_correctly(tmp_path):
+    for extra in (("--profile", "dev"), ("--org", "Primary"),
+                  (*PROFILE, "--base", str(tmp_path / "store.json"))):
+        result, _ = _merge(tmp_path, _source_doc(), _imported(_source_doc()), *extra,
+                           run=msg_runner)
+        assert result.exit_code == 1, (extra, result.output)
+        assert "--profile" in result.output
+
+
+def test_report_errors_exit_2_after_writing_every_file(tmp_path):
+    # Revenue was deleted in ThoughtSpot, so mode b does not re-add it, but the source's new
+    # Share formula references it
+    revenue = {"id": "formula_Revenue", "name": "Revenue", "expr": "sum ( [ORDERS::AMOUNT] )"}
+    share = {"id": "formula_Share", "name": "Share", "expr": "[formula_Revenue] / 100"}
+    identity = {"source": "databricks", "formulas": {"formula_Revenue": "revenue"}}
+    _ok(_record_create(tmp_path, _formula_doc([revenue], guid=None), identity=identity))
+    identity["formulas"]["formula_Share"] = "share"
+    result, out = _merge(tmp_path, _formula_doc([revenue, share], guid=None),
+                         _formula_doc([]), *PROFILE, identity=identity)
+
+    assert result.exit_code == 2
+    report = json.loads(result.stdout)
+    assert report["has_base"] is True
+    assert len(report["errors"]) == 1 and "formula_Revenue" in report["errors"][0]
+    assert sorted(p.name for p in out.iterdir()) == sorted(OUTPUTS)
+    assert _read(out, "merge-report.json") == report
+
+
+# --- merge: the base -----------------------------------------------------------------------
+
+def test_a_base_for_another_model_is_ignored_with_a_warning(tmp_path):
+    _ok(_record_create(tmp_path, _source_doc(), guid=OTHER_GUID))
+    stored = store_path("dev", "Primary", OTHER_GUID)
+    assert stored.is_file()
+    result, out = _merge(tmp_path, _source_doc(), _imported(_source_doc()),
+                         "--base", str(stored), run=msg_runner)
+    assert result.exit_code == 0, result.output
+    warnings = [line for line in result.output.splitlines() if OTHER_GUID in line]
+    assert len(warnings) == 1 and MODEL_GUID in warnings[0] and "two-way" in warnings[0]
+    assert _read(out, "merge-report.json")["has_base"] is False
+
+
+def test_base_file_is_used_when_it_is_for_this_model(tmp_path):
+    _ok(_record_create(tmp_path, _source_doc()))
+    result, _ = _merge(tmp_path, _source_doc(), _imported(_source_doc()),
+                       "--base", str(store_path("dev", "Primary", MODEL_GUID)))
+    assert _ok(result)["has_base"] is True
+
+
+# --- record, then merge --------------------------------------------------------------------
+
+def test_record_from_the_create_path_then_an_unchanged_merge_has_no_rows(tmp_path):
+    out = _ok(_record_create(tmp_path, _source_doc()))
+    stored = store_path("dev", "Primary", MODEL_GUID)
+    assert out == {"store": str(stored)}
+    record = json.loads(stored.read_text(encoding="utf-8"))
+    assert record["identity"] == {"order_count": COUNT_ID, "amount_per_order": PER_ORDER_ID}
+    assert record["source"] == {"source": "databricks", "name": SOURCE_NAME}
+    assert record["proposed_tml"]["guid"] == MODEL_GUID
+    assert record["instructions"] is None
+
+    result, _ = _merge(tmp_path, _source_doc(), _imported(_source_doc()), *PROFILE)
+    report = _ok(result)
+    assert report["has_base"] is True
+    _assert_no_rows(report)
+
+
+def test_record_next_base_then_merge_against_a_reexport_has_no_rows(tmp_path):
+    # Review Focus 2. The first sync created the Model; the source then renamed Order Count
+    # to Orders, so its id is now formula_Orders, while ThoughtSpot keeps formula_Order Count
+    _ok(_record_create(tmp_path, _source_doc()))
+    renamed, identity = _source_doc("Orders"), _identity("Orders")
+    result, out = _merge(tmp_path, renamed, _imported(_source_doc()), *PROFILE,
+                         identity=identity)
+    report = _ok(result)
+    assert report["has_base"] is True
+    assert _row(report, f"formula:{COUNT_ID}", "name")["result"] == "Orders"
+    merged_tml = out / "merged.model.tml"
+    merged = yaml.safe_load(merged_tml.read_text(encoding="utf-8"))
+    assert {f["id"] for f in merged["model"]["formulas"]} == {COUNT_ID, PER_ORDER_ID}
+
+    next_base = _read(out, "next-base.json")
+    formulas = {f["id"]: f for f in next_base["proposed_tml"]["model"]["formulas"]}
+    assert formulas[COUNT_ID]["name"] == "Orders"  # the source's text, ThoughtSpot's id
+    assert formulas[PER_ORDER_ID]["expr"] == f"sum ( [ORDERS::AMOUNT] ) / [{COUNT_ID}]"
+    assert "formula_Orders" not in json.dumps(next_base["proposed_tml"])
+    assert next_base["identity"] == {"order_count": COUNT_ID, "amount_per_order": PER_ORDER_ID}
+
+    _ok(_record_next(out / "next-base.json"))
+    result, _ = _merge(tmp_path, renamed, _reexport(merged_tml), *PROFILE, identity=identity,
+                       out="second")
+    report = _ok(result)
+    assert report["has_base"] is True
+    _assert_no_rows(report)
+
+
+@pytest.mark.parametrize("mode", ("b", "c"))
+def test_a_thoughtspot_description_edit_is_reported_in_b_and_kept_in_c(tmp_path, mode):
+    # C1: the base is the source's last bundle, so the edit is seen as ThoughtSpot's. A base
+    # taken from ThoughtSpot would hold the edit, and both modes would revert it silently.
+    _ok(_record_create(tmp_path, _source_doc()))
+    current = _imported(_source_doc())
+    _column(current, "ORDERS::AMOUNT")["description"] = "Edited in TS"
+    result, out = _merge(tmp_path, _source_doc(), current, *PROFILE, mode=mode)
+    report = _ok(result)
+    merged = yaml.safe_load((out / "merged.model.tml").read_text(encoding="utf-8"))
+    row = _row(report, AMOUNT, "description")
+    assert (row["origin"], row["current"]) == ("thoughtspot", "Edited in TS")
+    if mode == "b":  # the source's text wins, and the overwritten edit needs a decision
+        assert _column(merged, "ORDERS::AMOUNT")["description"] == "Order amount in USD"
+        assert row in report["needs_decision"] and row["result"] == "Order amount in USD"
+    else:  # the edit is kept, reported as a change
+        assert _column(merged, "ORDERS::AMOUNT")["description"] == "Edited in TS"
+        assert row in report["changes"] and row["result"] == "Edited in TS"
+
+
+# --- mode a: pending clears ----------------------------------------------------------------
+
+def _mode_a(tmp_path, *extra, out="merged"):
+    current = _filter_doc(_imported(_source_doc()), [SCOPED])
+    _column(current, "ORDERS::AMOUNT").setdefault("properties", {})["ai_context"] = "ctx"
+    result, _ = _merge(tmp_path, _filter_doc(_source_doc(), [F]), current, *extra, mode="a",
+                       out=out)
+    return _ok(result)
+
+
+def test_mode_a_lists_pending_clears(tmp_path):
+    report = _mode_a(tmp_path)
+    pending = report["pending_clears"]
+    assert all(set(p) == {"item_key", "property"} for p in pending)
+    keys = {(p["item_key"], p["property"]) for p in pending}
+    # an unsupplied property, the filter scope only ThoughtSpot sets, and the Spotter setting
+    assert keys == {(AMOUNT, "properties.ai_context"), ("model", "filters"),
+                    ("model", "properties.spotter_config")}
+    assert all(_row(report, *key) in report["needs_decision"] for key in keys)
+
+
+def test_confirm_clear_and_overrides_leave_nothing_pending(tmp_path):
+    assert _mode_a(tmp_path, "--confirm-clear", out="confirmed")["pending_clears"] == []
+    overrides = _json(tmp_path / "overrides.json", [
+        {"item_key": AMOUNT, "property": "properties.ai_context", "take": "current"}])
+    report = _mode_a(tmp_path, "--overrides", str(overrides), out="overridden")
+    keys = {(p["item_key"], p["property"]) for p in report["pending_clears"]}
+    assert (AMOUNT, "properties.ai_context") not in keys and ("model", "filters") in keys
+
+
+# --- record: inputs ------------------------------------------------------------------------
+
+def test_record_takes_one_of_next_base_or_proposed(tmp_path):
+    common = ["--model-guid", MODEL_GUID, *PROFILE, "--source-name", SOURCE_NAME]
+    model = str(_tml(tmp_path / "p.model.tml", _source_doc()))
+    summary = str(_json(tmp_path / "s.json", _summary(_identity())))
+    for args in ([], ["--next-base", "n.json", "--proposed", model, "--identity", summary],
+                 ["--proposed", model], ["--next-base", "n.json", "--identity", summary]):
+        result = msg_runner.invoke(app, ["semantic", "record", *args, *common])
+        assert result.exit_code == 1, (args, result.output)
+        assert "--next-base" in result.output or "--identity" in result.output
+
+
+def test_record_refuses_a_next_base_for_another_model(tmp_path, store_root):
+    result, out = _merge(tmp_path, _source_doc(), _imported(_source_doc()))
+    _ok(result)
+    result = _record_next(out / "next-base.json", guid=OTHER_GUID, run=msg_runner)
+    assert result.exit_code == 1
+    assert OTHER_GUID in result.output and MODEL_GUID in result.output
+    assert not store_root.exists()
+
+
+def test_record_reports_a_record_the_store_would_discard(tmp_path, store_root):
+    result, out = _merge(tmp_path, _source_doc(), _imported(_source_doc()))
+    _ok(result)
+    next_base = _read(out, "next-base.json")
+    next_base["identity"] = {"order_count": 1}
+    result = _record_next(_json(tmp_path / "bad.json", next_base), run=msg_runner)
+    assert result.exit_code == 1
+    assert "identity" in result.output and "Traceback" not in result.output
+    assert not store_root.exists()
+
+
+def test_record_rejects_a_file_that_is_not_a_next_base(tmp_path):
+    result = _record_next(_json(tmp_path / "summary.json", _summary(_identity())),
+                          run=msg_runner)
+    assert result.exit_code == 1
+    assert "--next-base" in result.output

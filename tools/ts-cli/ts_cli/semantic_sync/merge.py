@@ -19,9 +19,10 @@ last sync, its formula ids already those ThoughtSpot holds, so base items match 
    The merged entry starts as ThoughtSpot's and a property is written only when the
    result differs from ThoughtSpot's under `same`, so anything unchanged stays as
    exported. Expressions compare with string literals kept verbatim (`expr.py`). Mode a
-   lists, and keeps until `confirm_clear`, a value it clears because the source does not
-   supply it. A column-only property is never written to a formula no column surfaces; it
-   gets a row instead.
+   lists (`Row.pending_clear`), and keeps until `confirm_clear`, a value it clears because
+   the source does not supply it, and ThoughtSpot's filter settings (`filters.py`). A
+   column-only property is never written to a formula no column surfaces; it gets a row
+   instead.
 4. **Needs a decision:** removals, items only in ThoughtSpot when there is no base,
    "deleted in ThoughtSpot" rows, formula `expr` rows (R1), every change to the Model's
    `filters` whatever its origin (rule B), overwritten ThoughtSpot values and pending
@@ -211,7 +212,7 @@ def _resolve_path(ctx: _Ctx, entry: _Entry, path: str, column_type) -> None:
     # R1: every expr row; rule B: every filters row that changes the merged list
     needs = path == "expr" or (path == FILTERS and (changes or pending))
     row = Row(entry.key, entry.name, path, base, current, proposed, current, res.origin,
-              res.why, needs_decision=needs)
+              res.why, needs_decision=needs, pending_clear=pending)
     ctx.rows.append(row)
     if changes:
         _write(ctx, entry, row, res, supplied)
@@ -224,7 +225,7 @@ def _write(ctx: _Ctx, entry: _Entry, row: Row, res: Resolution, supplied: bool) 
         row.why = _UNSURFACED_WHY
         return
     if not supplied and not ctx.confirm_clear:
-        row.why, row.needs_decision = PENDING_CLEAR, True
+        row.why, row.needs_decision, row.pending_clear = PENDING_CLEAR, True, True
         return
     set_path(entry.raw, path, copy.deepcopy(res.value))
     row.result = res.value
@@ -276,7 +277,7 @@ def _apply_overrides(ctx: _Ctx, entries: dict, overrides: list[dict] | None) -> 
             set_path(entry.raw, path, value)
             row.result = value
         row.why = f"{row.why}; override: took the {take} value"
-        row.needs_decision = False
+        row.needs_decision = row.pending_clear = False
 
 
 def _drop_orphan_formula_columns(ctx: _Ctx, entries: dict) -> None:

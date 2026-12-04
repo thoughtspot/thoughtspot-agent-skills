@@ -151,6 +151,19 @@ ts_cli/
     events.py           — anchor day per built-in retail event (Black Friday, Cyber Monday, Christmas, Boxing Day, Easter)
     windows.py          — PlanSpec → PlanResult: event and comparison windows per year, clash detection and --on-clash, unfinished-year dropping, custom date files (load_custom_windows); PlanError messages reach end users
     emit.py             — reusable Set (cohort) TML, bucket and measure formulas, and the Answer TML from templates/answer.yaml; the 300-windows-per-group cap
+  semantic_sync/
+    (the three-way merge engine behind `ts semantic merge`/`record`: a re-conversion's proposed bundle merged into ThoughtSpot's current Model against the last-sync base, under master mode a, b or c; design in docs/superpowers/specs/2026-12-04-semantic-sync-design.md. Pure functions, stdlib only, except store.py)
+    missing.py          — what counts as "no value" (MISSING, is_missing), defaults filled for comparison only, and `same`, which every comparison goes through (never ==); the Model filter list's canonical form
+    supplies.py         — ITEM_PROPERTIES (property paths per item kind) and SUPPLIES (what each source can express; a property a source does not supply stays ThoughtSpot's in modes b and c)
+    bundle.py           — Bundle/Item: a Model TML indexed by stable item key (column:, formula:, formula_column:, join:, model, instructions), from an export (bundle_from_export) or a build (bundle_from_tml); get_path/set_path; split_formula
+    resolve.py          — one property, three versions, one mode -> value, origin and overwrote_thoughtspot (the spec's mode tables); resolve_synonyms
+    formula_ids.py      — match_formulas (source identity, then the same id, then an equal expression only without a base) and rewrite_formula_ids (ids and `[formula_x]` references)
+    expr.py             — expression comparison that keeps single-quoted literals exact (normalise_formula_expr)
+    filters.py          — the filter settings only ThoughtSpot sets (apply_on_tables, is_single_value): carried in modes b and c; in mode a cleared only with confirm_clear
+    merge.py            — merge_bundles: items added, kept or removed per mode, properties resolved, overrides applied, pending clears flagged (Row.pending_clear); re-exports MergeError and rewrite_formula_ids
+    rebuild.py          — the merged Model rebuilt from current; MergeError on a shared display name or a filter naming no column; a dangling `[formula_x]` is a report error
+    report.py           — Report/Row: "Needs a decision" first, the JSON and console layouts, pending_clears
+    store.py            — the last-sync store, the package's one I/O module: `{root}/{profile}/{org}/{model_guid}.json`, mode 0600, written atomically; the base is the source's last proposed bundle, never an export; an unusable record degrades the merge to two-way, never blocks it
   commands/
     auth.py       — ts auth (whoami, logout)
     profiles.py   — ts profiles (list, add, update, remove, sync-env) — thoughtspot/snowflake/databricks/tableau/dbt-cloud. dbt-cloud (--auth-type token) persists dbt_url/account_id/project_id/dbt_env_id/project_name as plain fields, read directly by ts-convert-from-dbt (not resolved through a ts command's own auth path like the other platforms) so its Discovery API calls (Steps 5/10.3) don't need these re-entered every session — ThoughtSpot's own dbt/search response never echoes them back after connection creation. Logic in profile_ops.py (pure functions: slug/env-var/keychain-command derivation, no I/O)
@@ -185,6 +198,7 @@ ts_cli/
     aggregate.py  — ts aggregate (signatures, recommend, profile, history, generate) — aggregate-model advisor engine
     aggregate_rls.py — RLS command-layer wiring for `ts aggregate` (Task 23): _attach_rls_conflicts (recommend advisory surfacing) + _propagate_rls_or_fail_closed (generate security gate — fails closed on incomplete tables-dir or grain missing an RLS filter column) over the pure aggregate/rls.py engine; split out of aggregate.py to stay under the file-size gate, imported lazily from recommend/generate
     recipe.py     — ts recipe period-comparison — offline: builds every document before writing any file, writes <name>.answer.tml (and <set name>.cohort.tml), prints the plan as JSON; exit 2 with no files when a clash needs --on-clash (I/O only; logic in ts_cli/period_comparison/)
+    semantic.py   — ts semantic merge / record: the semantic_sync engine behind two offline commands (no ThoughtSpot call, no import). merge reads the build's .model.tml, its source identity (the build summary's source_identity, or the bare object) and a `ts tml export --parse` current; takes the base from the store (--profile/--org with the current guid, or --base; a record stamped with another Model's guid is ignored with a warning); writes merged.model.tml, merged-instructions.json, merge-report.json, merged-identity.json and next-base.json; exit 1 writes nothing, exit 2 means written but report.errors is non-empty. record saves the source's proposed bundle (next-base.json, or the create path's --proposed with --identity), stamped with --model-guid, never an export (I/O only; logic in semantic_sync/)
   audit/
     __init__.py       — run_audit(): selects catalog rules by category/profile, fetches what they declare, runs the engine; build_corpus; REPORT_NEEDS
     catalog/          — THE RULES: categories.yaml, profiles.yaml, rules/*.yaml (one entry per rule; edit thresholds/severities/wording here)

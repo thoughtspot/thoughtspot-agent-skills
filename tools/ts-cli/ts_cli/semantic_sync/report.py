@@ -32,11 +32,15 @@ class Row:
     origin: str
     why: str
     needs_decision: bool
+    # Mode a keeps this value until confirm_clear (merge.py); the report lists these rows
+    # once, as Report.pending_clears, so the row's JSON leaves the flag out.
+    pending_clear: bool = False
 
     def to_json(self) -> dict:
-        """Every field, with MISSING as None, deep-copied so it shares nothing with the
-        bundles."""
-        return {f.name: _json_value(getattr(self, f.name)) for f in fields(self)}
+        """Every field but `pending_clear`, with MISSING as None, deep-copied so it shares
+        nothing with the bundles."""
+        return {f.name: _json_value(getattr(self, f.name)) for f in fields(self)
+                if f.name != "pending_clear"}
 
 
 @dataclass
@@ -53,6 +57,11 @@ class Report:
 
     def changes(self) -> list[Row]:
         return [r for r in self.rows if not r.needs_decision]
+
+    def pending_clears(self) -> list[dict]:
+        """`{item_key, property}` for each value mode a keeps until confirm_clear."""
+        return [{"item_key": r.item_key, "property": r.property}
+                for r in self.rows if r.pending_clear]
 
     def to_json(self) -> dict:
         decisions, changes = self.needs_decision(), self.changes()
