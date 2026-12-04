@@ -180,7 +180,8 @@ A property the source cannot express is never touched in modes b and c, whatever
 | Display name, description, synonyms | Yes | Yes | Yes | Yes |
 | `ai_context` | No | No | Yes (`ts_ai_context`) | Yes |
 | Spotter instructions | Yes (`ai_sql_generation`) | No | No | Yes |
-| Hidden, format, currency, index type | No | No | Yes (`ts_*` tags) | No |
+| Hidden, format, index type | No | No | Yes (`ts_*` tags) | No |
+| Currency, on measures | No | Yes (`format: currency`) | Yes (`ts_*` tags) | No |
 | RLS rules | No | No | Yes (`ts_rls_rules`) | No |
 | Spotter enabled, reference questions | No | No | No | No |
 
@@ -259,11 +260,14 @@ It replaces the profile set-up built into `ts-convert-from-dbt`.
 
 ## Phases
 
-1. **Merge engine, supplies lists, last-sync store; Snowflake update mode on it, fixing BL-319.**
-2. **Assessment and the capability matrix** for all three sources, after value checks for the Databricks and Snowflake runs of F01 to F10.
-3. **Databricks and dbt resync on the engine (with the post-import step for dbt); `ts-profile-dbt`.**
-4. **Link update mode (BL-318); dbt link** once dbt's server is ready.
-5. Later: reverse sync; converting definitions from dbt's next semantic layer.
+The sources go in this order: Databricks, then Snowflake, then dbt (decided 2026-12-04).
+
+1. **Merge engine, supplies lists, last-sync store; a Databricks update mode on it.**
+2. **Snowflake update mode on the engine, fixing BL-319; Spotter instructions get and set.**
+3. **dbt resync on the engine, with Table merging and the post-import step; `ts-profile-dbt`.**
+4. **Assessment and the capability matrix** for all three sources, after value checks for the Databricks and Snowflake runs of F01 to F10.
+5. **Link update mode (BL-318); dbt link** once dbt's server is ready.
+6. Later: reverse sync; converting definitions from dbt's next semantic layer.
 
 Each phase is its own pull request and leaves the skills working.
 
@@ -271,7 +275,7 @@ Each phase is its own pull request and leaves the skills working.
 
 - **Offline:** engine tests from small TML fixtures, one scenario per row of the two mode tables, each run in all three modes, with and without a base. I.e. a Model with a renamed column, an added synonym, an `ai_context`, and a ThoughtSpot-only formula, resynced from a source that changed one description and removed one column.
 - **Missing values:** each of the four missing forms (null, empty string, empty list, absent key) on each side, plus zero, `false` and a default-valued property, which must not count as missing.
-- **The oracle is this document's mode tables, not today's code.** Today's Snowflake update mode overwrites (BL-319), and its existing test `test_with_existing_guid` pins that; phase 1 replaces it.
+- **The oracle is this document's mode tables, not today's code.** Today's Snowflake update mode overwrites (BL-319); phase 2 moves it off `build-model --existing-guid`. The test `test_with_existing_guid` stays, because `build-model` still stamps the guid.
 - **Live:** one resync per source on a test cluster, in each mode, checking that every property the mode keeps survived.
 
 ## Left to the builder
