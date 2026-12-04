@@ -196,7 +196,14 @@ Status: VERIFIED 2026-07-18 — resolved by Task 18's live fidelity matrix.
 
 ---
 
-## #7 — 2-argument `{0}`-template SQL pass-through form is not implemented — OPEN (known limitation)
+## #7 — 2-argument `{0}`-template SQL pass-through form is not implemented — RESOLVED 2026-12-04 (ts-cli 0.230.1)
+
+**Resolution:** `_emit_passthrough` now binds each `{n}` to argument `n`'s SQL through
+`ts_cli/sql_passthrough.py` (`bind_passthrough_template`), and accepts only the
+pass-through names thoughtspot-formula-patterns.md documents (audit 2026-12-03, finding
+9.1). Unit-tested, including a round trip of the pass-throughs `ts databricks
+translate-formulas` writes; not yet run against a live Databricks workspace. The
+original write-up follows.
 
 `mv_emit_sql._emit_passthrough` accepts exactly one argument — a single string
 literal that is unwrapped and emitted as raw SQL

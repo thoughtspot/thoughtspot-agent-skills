@@ -677,6 +677,13 @@ the Step 10 review. `skipped[]` and `warnings[]` are shared across the whole mod
   trailing/leading window) that are not simply duplicates of a `skipped[]` reason —
   the CLI itself de-dupes these on stderr; treat the stdout summary's `warnings[]`
   the same way when presenting to the user.
+- **`warnings[]` → pass-through SQL to check.** An entry
+  `<column>: pass-through SQL copied verbatim — exact only if the source Model's connection
+  is Databricks; check it` marks a column whose formula holds a `sql_*_op` template.
+  `build-mv` copies the template's SQL unchanged and cannot see the Model's connection, so
+  the column is exact only when that connection is Databricks; a Model converted from a
+  Snowflake Semantic View carries Snowflake SQL, which can parse here and return a different
+  number.
 
 **5. Handle a non-zero exit.** `build-mv` exits 1 (with a message on stderr) when:
 - no fact table can be detected — ask the user to supply `--source-table` explicitly
@@ -739,6 +746,9 @@ Include only sections that have entries. Common sections:
 - SQL Views resolved or skipped (from Step 4's manual classification — `build-mv` does
   not see these; they were excluded from `tables_export.json` before Step 5 ran)
 - Filter-classification / sparse-data-risk confirmations (from `warnings[]`)
+- Pass-through SQL copied verbatim (from `warnings[]`, one line per column): ask the user to
+  confirm the source Model's connection is Databricks; if it is another warehouse, each listed
+  column's SQL must be checked or rewritten for Databricks before YES
 - Other dropped properties
 
 ---
@@ -976,6 +986,7 @@ If no (or no more models remain): the session is complete. No token cleanup need
 
 | Version | Date | Summary |
 |---|---|---|
+| 1.4.9 | 2026-12-04 | **`sql_*_op` pass-throughs convert in their `{n}` template form (ts-cli 0.230.1, audit 2026-12-03 finding 9.1).** `sql_string_op ( "UPPER({0})" , [T::region] )`, the form the from-converters write, raised "expects exactly one argument"; each `{n}` is now replaced by its argument's SQL, bracketed unless atomic. The template SQL is copied verbatim, so every emitted pass-through column gets a `warnings[]` entry asking to check that the source Model's connection is Databricks (Step 10); a pass-through in a join `on` clause is refused. The accepted names are the six row-level ones in thoughtspot-formula-patterns.md: `sql_double_op` and `sql_date_time_op` were refused, and `sql_str_op`, `sql_number_op` and `sql_datetime_op`, none of them in the documented catalogue (only `sql_number_op` has been rejected live, BL-335), were accepted. A template with a brace inside a quoted SQL literal, an unbound placeholder or an unused argument is refused, as is a `sql_*_aggregate_op` (deliberately; PT1's translate-and-flag is a from-direction rule). Coverage-matrix rows 63/64/64a and L5, open-item #7 and the shared mapping's pass-through section updated |
 | 1.4.8 | 2026-10-07 | **`safe_divide` is exact on NULL (ts-cli v0.167.0, BL-366).** It was emitted as `COALESCE(a / NULLIF(b, 0), 0)`, which is 0 on a NULL operand where `safe_divide` is NULL; it is now `CASE WHEN b = 0 THEN 0 ELSE a / NULLIF(b, 0) END`, what ThoughtSpot itself compiles `safe_divide` to (0 on a zero divisor even over a NULL dividend). A compound divisor is bracketed identically in both places. A `sql_*_op` pass-through or an `isnull`/`in`/`between` operand is now bracketed wherever it sits beside an operator (`safe_divide ( sql_number_op ( 'x + y' ) , b )` had emitted `x + y / NULLIF(b, 0)`), as is `round`'s non-literal increment. The Dunder worked example's `category_contribution_ratio` changes accordingly |
 | 1.4.7 | 2026-10-07 | **String literals are written as Databricks reads them (ts-cli v0.165.0, BL-365).** A ThoughtSpot `'it''s'` (two quotes in ThoughtSpot) was copied as `'it''s'`, which Databricks reads as `its`; a quote is now `\'`, and a double-quoted ThoughtSpot literal parses |
 | 1.4.6 | 2026-10-06 | **Shared mapping rows corrected** (BL-340, BL-342): `substr(s, start, len)` is `SUBSTRING(s, start + 1, len)` (ThoughtSpot's start is zero-based), and `diff_months` is no longer rowed as `MONTHS_BETWEEN`. The code emitter is unchanged — it already refuses `substr` |

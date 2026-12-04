@@ -29,8 +29,9 @@ from ts_cli.databricks.mv_emit_joins import build_joins
 # mv_emit_classify.py under the file-size gate; re-exported below.
 from ts_cli.databricks.mv_emit_classify import (
     classify_column, emit_dimension, emit_measure, emit_filter, emit_lod_dimension,
-    _find_formula, _formula_expr, _child_nodes, _is_boolean_top,
+    _find_formula, _formula_expr, _child_nodes, _is_boolean_top, _contains_call,
     _finalize_column, _raise_unresolved_ref, _IF_FAMILY_FNS, _LOD_FNS)
+from ts_cli.databricks.mv_emit_sql import PASSTHROUGH_FN
 # Window-measure emission (Task 9) lives in mv_emit_window.py -- split out
 # under the file-size gate (tools/validate/check_file_size.py). Re-exported
 # here so existing callers/tests keep importing from mv_emit; that module
@@ -204,6 +205,33 @@ def _record_skip(skipped: list, warnings: list, name, role: str, reason: str) ->
     """
     skipped.append({"name": name, "role": role, "reason": reason})
     warnings.append(f"skipped {role} column {name!r}: {reason}")
+
+
+PASSTHROUGH_WARNING = ("{name}: pass-through SQL copied verbatim — exact only if the "
+                       "source Model's connection is Databricks; check it")
+
+
+def _warn_passthroughs(classified: list[tuple[dict, dict]], model: dict,
+                       skipped: list, warnings: list) -> None:
+    """One warning per emitted column whose formula holds a `sql_*_op` pass-through.
+
+    build-mv copies the template's SQL as written, so a Model whose connection is not
+    Databricks (one from ts-convert-from-snowflake-sv carries Snowflake SQL, e.g.
+    `DATEDIFF(hour, ...)`, which counts differently on Databricks) can emit a valid
+    Metric View that returns a different number. A reference to another column
+    resolves to MEASURE()/ANY_VALUE() of it, never inlines it, so only a formula's own
+    calls need checking."""
+    skipped_names = {s.get("name") for s in skipped}
+    for col, _result in classified:
+        name = col.get("name")
+        if not col.get("formula_id") or name in skipped_names:
+            continue
+        try:
+            ast = parse_formula(_formula_expr(col, model))
+        except UntranslatableError:
+            continue
+        if _contains_call(ast, PASSTHROUGH_FN):
+            warnings.append(PASSTHROUGH_WARNING.format(name=name))
 
 
 def _route_filter(col: dict, model: dict, col_resolver, ref_resolver,
@@ -443,6 +471,7 @@ def build_metric_view(model: dict, tables: list[dict], source_table: str, *,
 
     _cascade_skip_dangling_refs(dimensions, measures, skipped, warnings)
     _check_duplicate_names(dimensions, measures)
+    _warn_passthroughs(classified, model, skipped, warnings)
 
     yaml_doc: dict = {"version": "1.1"}
     comment = model.get("description")
