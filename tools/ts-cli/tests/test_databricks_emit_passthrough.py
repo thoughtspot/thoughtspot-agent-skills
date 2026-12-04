@@ -1,11 +1,12 @@
 """ThoughtSpot `sql_*_op` pass-throughs -> Databricks SQL (`ts databricks build-mv`).
 
-Audit finding 9.1 (2026-12-03): the emitter accepted three names ThoughtSpot does not
-have (`sql_str_op`, `sql_number_op`, `sql_datetime_op`), missed two it does
-(`sql_double_op`, `sql_date_time_op`), and refused the `{n}` template form every
-from-converter emits (`sql_string_op ( "UPPER({0})" , [T::region] )`, invariant PT2) —
-so a Model built by ts-convert-from-databricks-mv carrying a pass-through could not
-round-trip to a Metric View.
+Audit finding 9.1 (2026-12-03): the emitter accepted three names that are not in the
+documented catalogue (`sql_str_op`, `sql_number_op`, `sql_datetime_op`; only
+`sql_number_op` has been rejected live), missed two that are (`sql_double_op`,
+`sql_date_time_op`), and refused the `{n}` template form the from-converters write
+(`sql_string_op ( "UPPER({0})" , [T::region] )`, invariant PT2), so a Model built by
+ts-convert-from-databricks-mv carrying a pass-through could not round-trip to a
+Metric View.
 """
 import re
 from pathlib import Path
@@ -52,7 +53,7 @@ class TestNamesMatchTheReference:
         assert AGGREGATE_PASSTHROUGH_OPS == documented
 
     @pytest.mark.parametrize("fn", ["sql_str_op", "sql_number_op", "sql_datetime_op"])
-    def test_names_thoughtspot_does_not_have_are_refused(self, fn):
+    def test_names_outside_the_documented_catalogue_are_refused(self, fn):
         with pytest.raises(UntranslatableError, match=r"no Databricks translation"):
             e(f"{fn} ( \"UPPER({{0}})\" , [T::s] )")
 
@@ -227,6 +228,9 @@ class TestBackslashInTemplateLiteral:
         assert e('sql_string_op ( "REPLACE({0}, \'\\\\\'\', \'\')" , [T::s] )') == (
             "REPLACE(source.s, '\\'', '')")
 
+    def test_backslash_is_literal_inside_backticks(self):
+        assert bind_passthrough_template("sql_bool_op", "`a\\` = {0}", ["x"]) == "`a\\` = x"
+
     def test_placeholder_after_an_escaped_quote_is_still_inside_the_literal(self):
         with pytest.raises(UntranslatableError, match=r"inside a quoted"):
             bind_passthrough_template("sql_string_op", "CONCAT({0}, 'a\\'{0}\\'b')", ["x"])
@@ -298,3 +302,36 @@ class TestPassthroughWarning:
         ])
         assert any(s["name"] == "Bad" for s in result["skipped"])
         assert not any("pass-through SQL copied verbatim" in w for w in result["warnings"])
+
+
+class TestPassthroughInJoinOn:
+    """A join `on` has no warnings[] channel, so a pass-through there is refused
+    rather than copied verbatim the way a column's is (re-review of audit 9.1)."""
+
+    @staticmethod
+    def _joins(on):
+        from ts_cli.databricks.mv_emit import build_joins
+        model = {"name": "M",
+                 "model_tables": [
+                     {"name": "FACT", "joins": [
+                         {"with": "DIM", "on": on, "type": "INNER",
+                          "cardinality": "MANY_TO_ONE"}]},
+                     {"name": "DIM"}],
+                 "columns": [], "formulas": []}
+        tables = [
+            {"table": {"name": "FACT", "db": "c", "schema": "s", "db_table": "fact", "columns": []}},
+            {"table": {"name": "DIM", "db": "c", "schema": "s", "db_table": "dim", "columns": []}}]
+        return build_joins(model, tables, source_table="FACT")
+
+    @pytest.mark.parametrize("on", [
+        '[FACT::CODE] = sql_string_op ( "UPPER({0})" , [DIM::CODE] )',
+        '[FACT::ID] = [DIM::ID] and sql_bool_op ( "{0} > 0" , [DIM::QTY] )',
+        '[FACT::N] = sql_int_aggregate_op ( "count({0})" , [DIM::ID] )',
+    ])
+    def test_passthrough_in_join_on_is_refused_naming_the_join(self, on):
+        with pytest.raises(UntranslatableError, match=r"join with 'DIM'.*pass-through"):
+            self._joins(on)
+
+    def test_plain_join_on_still_translates(self):
+        joins, _ = self._joins("[FACT::CODE] = [DIM::CODE]")
+        assert joins[0]["on"] == "source.CODE = dim.CODE"

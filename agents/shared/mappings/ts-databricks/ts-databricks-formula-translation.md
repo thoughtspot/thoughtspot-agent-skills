@@ -269,10 +269,10 @@ was rejected live (BL-335).
 
 | ThoughtSpot | Databricks SQL | Notes |
 |---|---|---|
-| `sql_string_op("UPPER({0})", [T::s])` | `UPPER(source.s)` | Each `{n}` is replaced by argument `n` translated as any other expression: a column becomes its Metric View path, a string literal is written as Databricks reads it (`"it's"` → `'it\'s'`), and every argument that is not atomic (a column, literal, call or CASE) is bracketed, a unary one included (`[a] + [b]` → `(source.a + source.b)`, `- [b]` → `(-source.b)`, `not [f]` → `(NOT source.f)`). That bracketing is `build-mv`'s own rule, not a recorded ThoughtSpot behaviour: it keeps the argument's meaning whatever SQL the template puts beside it (an unbracketed `-x` after a template's `-` reads as `--`, a line comment) |
+| `sql_string_op("UPPER({0})", [T::s])` | `UPPER(source.s)` | Each `{n}` is replaced by argument `n` translated as any other expression: a column becomes its Metric View path, a string literal is written as Databricks reads it (`"it's"` → `'it\'s'`), and every argument that is not atomic (a column, literal, CASE, or a call other than a pass-through or `isnull`/`in`/`between`) is bracketed, a unary one included (`[a] + [b]` → `(source.a + source.b)`, `- [b]` → `(-source.b)`, `not [f]` → `(NOT source.f)`). That bracketing is `build-mv`'s own rule, not a recorded ThoughtSpot behaviour: it keeps the argument's meaning whatever SQL the template puts beside it (an unbracketed `-x` after a template's `-` reads as `--`, a line comment) |
 | `sql_int_op`, `sql_double_op`, `sql_bool_op`, `sql_date_op`, `sql_date_time_op` | same | Same rule; the op name only sets ThoughtSpot's return type |
 | `sql_double_op("PI()")`, `sql_int_op('x + y')` | `PI()`, `x + y` | No bound arguments: the template is emitted as written |
-| `sql_*_aggregate_op(...)` | — | **Refused** by `ts databricks build-mv`, deliberately; the measure lands in `skipped[]`. This diverges from PT1, which prescribes translating an aggregate pass-through and flagging it for review, and from the Snowflake to-direction, whose mapping translates `sql_*_aggregate_op` as a metric. Not yet built here: a Metric View measure needs its aggregate detected for `wrap_measure_if_needed`, which a template like `listagg(…)` defeats |
+| `sql_*_aggregate_op(...)` | — | **Refused** by `ts databricks build-mv`, deliberately; the measure lands in `skipped[]`. PT1, a from-direction rule, translates aggregate pass-throughs and flags them for review, and the Snowflake to-direction's mapping translates `sql_*_aggregate_op` as a metric. `build-mv` refuses them because a Metric View measure needs its aggregate detected for `wrap_measure_if_needed`, which a template like `listagg(…)` defeats |
 
 **The template is copied verbatim, so the result is exact only when the source Model's
 connection is Databricks.** A Model on another warehouse carries that warehouse's SQL: one
@@ -283,7 +283,8 @@ View is valid and returns a different number. `build-mv` cannot see the connecti
 adds one `warnings[]` entry per emitted column holding a pass-through
 (`<column>: pass-through SQL copied verbatim — exact only if the source Model's connection
 is Databricks; check it`), which the skill's Step 10 review surfaces. The emitted SQL is
-bracketed wherever it sits beside an operator.
+bracketed wherever it sits beside an operator. The warning covers columns; a
+pass-through in a join's `on` clause is refused instead, naming the join.
 
 `ts databricks build-mv` refuses, rather than guesses, a template with a brace inside a
 quoted SQL literal or identifier (whether ThoughtSpot substitutes a placeholder there is

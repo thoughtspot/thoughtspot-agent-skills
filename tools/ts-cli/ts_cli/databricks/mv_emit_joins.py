@@ -19,6 +19,10 @@ from collections import deque
 from ts_cli.databricks.mv_emit_expr import parse_formula, UntranslatableError
 from ts_cli.databricks.mv_emit_sql import emit_sql
 from ts_cli.databricks.mv_emit_base import to_snake, make_col_resolver
+from ts_cli.databricks.mv_emit_classify import _contains_call
+from ts_cli.sql_passthrough import AGGREGATE_PASSTHROUGH_OPS, SCALAR_PASSTHROUGH_OPS
+
+_PASSTHROUGH_OPS = SCALAR_PASSTHROUGH_OPS | AGGREGATE_PASSTHROUGH_OPS
 
 
 def _collect_col_cids(node: dict, out: set) -> None:
@@ -41,7 +45,8 @@ def _collect_col_cids(node: dict, out: set) -> None:
             _collect_col_cids(val, out)
 
 
-def _translate_join_on(on_str: str, source_table: str, alias_by_table: dict[str, str]) -> str:
+def _translate_join_on(on_str: str, source_table: str, alias_by_table: dict[str, str],
+                       join_label: str | None = None) -> str:
     """Parse a model join's inline `on` string and emit it as local-scope SQL.
 
     `[FACT::DIM_ID] = [DIM::ID]` -> `source.DIM_ID = dim.ID`. Per the Metric View
@@ -49,8 +54,16 @@ def _translate_join_on(on_str: str, source_table: str, alias_by_table: dict[str,
     **immediate parent join's own (single-segment) alias** — never a fully
     dotted nested path — so this resolves against `alias_by_table` (bare
     aliases), not the full `dot_path_by_table` returned to the caller.
+
+    A `sql_*_op` pass-through in an `on` is refused: a column's pass-through is
+    emitted with a warnings[] entry (its SQL is copied verbatim, exact only on a
+    Databricks source connection), and a join carries no such channel.
     """
     ast = parse_formula(on_str)
+    if _contains_call(ast, _PASSTHROUGH_OPS):
+        raise UntranslatableError(
+            f"join with {join_label or '?'!r}: a sql_*_op pass-through in a join 'on' "
+            f"clause is not translated ({on_str!r}) — rewrite the join on plain columns")
     cids: set = set()
     _collect_col_cids(ast, cids)
     join_col_index = {cid: {} for cid in cids}
@@ -210,7 +223,7 @@ def build_joins(model: dict, tables: list[dict], source_table: str) -> tuple[lis
                 phys_by_id.get(current, current): alias_by_table.get(current, "source"),
                 phys: alias,
             }
-            on_sql = _translate_join_on(on_str, source_table, on_scope)
+            on_sql = _translate_join_on(on_str, source_table, on_scope, join_label=target)
 
             join_node = {
                 "name": alias,

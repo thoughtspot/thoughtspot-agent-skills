@@ -41,7 +41,8 @@ def bind_passthrough_template(fn: str, template: str, bound: list[str]) -> str:
     ``template`` is the text ThoughtSpot reads from the template literal. The scan is
     quote aware: text inside a ``'…'``, ``"…"`` or backtick span is copied unchanged
     (a backslash escapes the next character inside ``'…'`` and ``"…"``, as Databricks
-    and Snowflake read it), and a bound argument is inserted verbatim, never re-scanned,
+    reads its string literals; inside backticks it is literal), and a bound argument is
+    inserted verbatim, never re-scanned,
     so an argument holding a comma or a ``{1}`` stays as written.
 
     Refused (UntranslatableError) rather than guessed:

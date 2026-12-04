@@ -242,8 +242,8 @@ def _refuse_aggregate_passthrough(fn: str):
     def handler(args: list, resolver) -> str:
         raise UntranslatableError(
             f"{fn}: aggregate pass-through deliberately not translated by build-mv "
-            "(PT1 would translate it and flag it for review) — write the measure's "
-            "Databricks SQL by hand")
+            "(PT1, a from-direction rule, translates and flags these) — write the "
+            "measure's Databricks SQL by hand")
     return handler
 
 
