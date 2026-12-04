@@ -168,7 +168,29 @@ else "25+"
 
 ---
 
-## 6. LookML `filters:` on Measures → `count_if` / `average_if`
+## 6. LookML `filters:` on Measures → the matching `*_if` aggregate
+
+The filtered measure keeps its own aggregation; only the filter moves into the condition.
+Pick the `*_if` variant that matches the measure's `type:`:
+
+| LookML `type:` with `filters:` | ThoughtSpot formula |
+|---|---|
+| `count_distinct` | `unique_count_if ( cond , [T::COL] )` |
+| `count` | `count_if ( cond , [T::COL] )` |
+| `sum` | `sum_if ( cond , [T::COL] )` |
+| `average` | `average_if ( cond , [T::COL] )` |
+
+**A filtered `count_distinct` is `unique_count_if`, never `count_if`.** Looker generates
+`COUNT(DISTINCT CASE WHEN cond THEN col END)`; `count_if` counts every matching row, so on
+a key that repeats (an order id on an order-line table, a session id on an event table) the
+result is too high, silently (BL-553). `unique_count_if` counts each distinct value once
+and, like the source, ignores NULL. It is in
+[thoughtspot-formula-patterns.md](../../schemas/thoughtspot-formula-patterns.md)
+"Conditional Aggregates", and was live-probed on 2026-10-08 (it returns what
+`unique count ( if … else null )` returns; see
+[powerbi-formula-translation.md](../powerbi/powerbi-formula-translation.md)) and on
+2026-11-18 (`ts-recipe-answer-period-comparison` open item #4). The name has an
+underscore; plain `unique count` has a space.
 
 LookML:
 ```ruby
@@ -179,9 +201,9 @@ measure: completed_orders {
 }
 ```
 
-ThoughtSpot — use `count_if`:
+ThoughtSpot — use `unique_count_if`:
 ```
-count_if ( [ORDER_FACT::ORDER_STATUS] = 'Complete' , [ORDER_FACT::ORDER_ID] )
+unique_count_if ( [ORDER_FACT::ORDER_STATUS] = 'Complete' , [ORDER_FACT::ORDER_ID] )
 ```
 
 For filtered sums, use `if...then...else` inside `sum`:
@@ -191,7 +213,7 @@ sum ( if [ORDER_FACT::ORDER_STATUS] = 'Complete' then [ORDER_FACT::NET_REVENUE] 
 
 ---
 
-## 6a. Null Checks in `count_if` / `sum_if` Conditions
+## 6a. Null Checks in `*_if` Conditions
 
 LookML filtered measures sometimes check for non-null values using SQL `IS NOT NULL`.
 
@@ -218,14 +240,14 @@ measure: count_sessions_event1 {
 }
 ```
 
-ThoughtSpot:
+ThoughtSpot (a filtered `count_distinct`, so `unique_count_if` — see §6):
 ```
-count_if ( [EVENT_SESSION_FUNNEL::Event1 Time] != null , [EVENT_SESSION_FUNNEL::Session Id] )
+unique_count_if ( [EVENT_SESSION_FUNNEL::Event1 Time] != null , [EVENT_SESSION_FUNNEL::Session Id] )
 ```
 
 Multi-condition (funnel step 1 → 2 in order):
 ```
-count_if (
+unique_count_if (
   [EVENT_SESSION_FUNNEL::Event1 Time] != null
   and [EVENT_SESSION_FUNNEL::Event2 Time] != null
   and [EVENT_SESSION_FUNNEL::Event1 Time] < [EVENT_SESSION_FUNNEL::Event2 Time]

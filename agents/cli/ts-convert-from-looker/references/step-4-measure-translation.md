@@ -63,9 +63,16 @@ measure: complete_orders {
 
 ThoughtSpot:
 ```
-count_if ( [ORDER_FACT::ORDER_STATUS] = 'Complete' , [ORDER_FACT::ORDER_ID] )
+unique_count_if ( [ORDER_FACT::ORDER_STATUS] = 'Complete' , [ORDER_FACT::ORDER_ID] )
 → column_type: MEASURE, index_type: DONT_INDEX
 ```
+
+The measure keeps its own aggregation; use the `*_if` variant that matches its `type:`:
+`count_distinct` → `unique_count_if`, `count` → `count_if`, `sum` → `sum_if`,
+`average` → `average_if`. **A filtered `count_distinct` is never `count_if`:** that counts
+matching rows, not distinct values, so on a key that repeats per row the number comes out
+too high with no error (BL-553). Source and verification of `unique_count_if`:
+[lookml-to-ts-formula-translation.md](../../../shared/mappings/looker/lookml-to-ts-formula-translation.md) §6.
 
 For `filters:` with multiple conditions: AND them together:
 ```

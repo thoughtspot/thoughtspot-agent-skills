@@ -75,7 +75,7 @@ Use this as the canonical limitations reference for audit reports and migration 
 
 | # | LookML pattern | ThoughtSpot formula |
 |---|---|---|
-| 45 | `filters: [field: "value"]` on `count_distinct` | `count_if ( [T::FIELD] = 'value' , [T::COL] )` |
+| 45 | `filters: [field: "value"]` on `count_distinct` | `unique_count_if ( [T::FIELD] = 'value' , [T::COL] )` — never `count_if`, which counts rows, not distinct values (BL-553) |
 | 46 | `filters: [field: "value"]` on `sum` | `sum_if ( [T::FIELD] = 'value' , [T::COL] )` |
 | 47 | `filters: [field: "value"]` on `average` | `average_if ( [T::FIELD] = 'value' , [T::COL] )` |
 | 48 | Multiple filter conditions | AND-ed together in the condition |

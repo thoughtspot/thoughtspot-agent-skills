@@ -24,7 +24,7 @@ Total fields:   {n}
   Formula translation:     {n} ({pct}%)
     - count_distinct → unique count()
     - type: number with SQL → inline + translate
-    - filtered measures → count_if / sum_if
+    - filtered measures → unique_count_if / count_if / sum_if / average_if
   Approximate / review:    {n} ({pct}%)
     - complex SQL with no direct TS equivalent
     - tier dimensions
@@ -165,7 +165,7 @@ Table 2 — Fields:
 | COUNT measures | {n} | |
 | COUNT DISTINCT measures | {n} | Converted to unique count formula |
 | AVERAGE / MAX / MIN measures | {n} | |
-| Filtered measures | {n} | Converted to count_if / sum_if |
+| Filtered measures | {n} | Converted to the matching `*_if` aggregate (`unique_count_if` for `count_distinct`) |
 | Derived (calculated) measures | {n} | SQL translated to ThoughtSpot formula |
 
 Table 3 — Dashboard tiles (only if dashboards found):
