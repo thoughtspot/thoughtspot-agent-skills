@@ -117,6 +117,34 @@ def _in_measure(col: str, lb_cols: set, scope: Scope) -> bool:
     return col in lb_cols or scope.ignore_all or "[" + col + "]" in scope.ignore_cols
 
 
+def _one_filter(sf: dict, norm: dict, lb_cols: set, scope: Scope, search: list,
+                notes: list) -> bool:
+    """Route one widget filter (see ``build_scope``). Returns False when it is not applied."""
+    col = _resolve(_leaf(sf.get("dim")), norm)
+    if not col:
+        notes.append(f"widget filter on {sf.get('dim')} not applied: column not in Model")
+        return False
+    in_measure = _in_measure(col, lb_cols, scope)
+    ok = _tile_filter(sf, col, in_measure, scope, search, notes)
+    ref = "[" + col + "]"
+    if in_measure and ref in scope.conds and col in lb_cols and not scope.ignore_all:
+        if ref not in scope.ignore_cols:
+            scope.ignore_cols.append(ref)
+        notes.append(f"widget filter on {ref} applied inside the measures, which drop the "
+                     "Liveboard filter on that column: in Sisense the widget's own filter wins")
+    return ok
+
+
+def _ignore_note(ignore_all: bool, ignore_cols: list) -> list:
+    if ignore_all:
+        return ["widget ignores every dashboard filter: measures use group_aggregate "
+                "with no query filters"]
+    if ignore_cols:
+        return ["widget ignores the dashboard filter on " + ", ".join(ignore_cols)
+                + ": measures drop it via group_aggregate"]
+    return []
+
+
 def build_scope(widget: dict, dash_filters: list, norm: dict, lb_cols: set,
                 has_measures: bool = True) -> tuple:
     """-> (Scope, search tokens, notes, ok). ``ok`` False = a filter was not applied."""
@@ -126,32 +154,13 @@ def build_scope(widget: dict, dash_filters: list, norm: dict, lb_cols: set,
                   ignore_cols=list(ignore_cols), ignore_all=ignore_all)
     search, notes, ok = [], [], True
     for sf in widget.get("filters") or []:
-        if sf.get("kind") in ("top_n", "all"):
-            continue
-        col = _resolve(_leaf(sf.get("dim")), norm)
-        if not col:
-            notes.append(f"widget filter on {sf.get('dim')} not applied: column not in Model")
-            ok = False
-            continue
-        in_measure = _in_measure(col, lb_cols, scope)
-        ok = _tile_filter(sf, col, in_measure, scope, search, notes) and ok
-        ref = "[" + col + "]"
-        if in_measure and ref in scope.conds and col in lb_cols and not scope.ignore_all:
-            if ref not in scope.ignore_cols:
-                scope.ignore_cols.append(ref)
-            notes.append(f"widget filter on {ref} applied inside the measures, which drop the "
-                         "Liveboard filter on that column: in Sisense the widget's own filter wins")
+        if sf.get("kind") not in ("top_n", "all"):
+            ok = _one_filter(sf, norm, lb_cols, scope, search, notes) and ok
     if scope.conds and not has_measures:
         notes.append("widget filter on " + ", ".join(sorted(scope.conds)) + " not applied: "
                      "it needs a measure to carry it and the widget has none")
         ok = False
-    if ignore_all:
-        notes.append("widget ignores every dashboard filter: measures use group_aggregate "
-                     "with no query filters")
-    elif ignore_cols:
-        notes.append("widget ignores the dashboard filter on " + ", ".join(ignore_cols)
-                     + ": measures drop it via group_aggregate")
-    return scope, search, notes, ok
+    return scope, search, notes + _ignore_note(ignore_all, ignore_cols), ok
 
 
 # --------------------------------------------------------------------------- #
@@ -232,6 +241,23 @@ def _members_for(widget: dict, dim) -> list:
     return []
 
 
+def _member_measures(members: list, conds: list, formulas: list, plain: list,
+                     norm: dict) -> list:
+    """One conditional measure per (Columns member, value), each aggregate restricted to the
+    member, inside any ``group_aggregate`` the value already carries."""
+    values = [(f["name"], f["expr"]) for f in formulas] + [(c, f"sum ( [{c}] )") for c in plain]
+    taken = set(norm)
+    out = []
+    for m, (cond, _) in zip(members, conds):
+        for vname, vexpr in values:
+            label = str(m) if len(values) == 1 else f"{m} {vname}"
+            name = _unique_name(label, taken)
+            expr = map_agg_calls(vexpr, lambda n, a, c=cond: _conditional_call(n, a, c),
+                                 into_group_aggregate=True)
+            out.append({"id": f"formula_{name}", "name": name, "expr": expr})
+    return out
+
+
 def flatten_pivot(widget: dict, dims: list, formulas: list, plain: list, norm: dict) -> tuple:
     """-> (ts_chart, dims, formulas, plain, note). See module docstring."""
     col_dims = [d for d in dims if d["role"] == "Columns"]
@@ -253,16 +279,7 @@ def flatten_pivot(widget: dict, dims: list, formulas: list, plain: list, norm: d
         return "PIVOT_TABLE", dims, formulas, plain, (
             f"pivot kept, not flattened: {err}; if its rows are high-cardinality PIVOT_TABLE "
             "fails with too many results")
-    values = [(f["name"], f["expr"]) for f in formulas] + [(c, f"sum ( [{c}] )") for c in plain]
-    taken = set(norm)
-    out = []
-    for m, (cond, _) in zip(members, conds):
-        for vname, vexpr in values:
-            label = str(m) if len(values) == 1 else f"{m} {vname}"
-            name = _unique_name(label, taken)
-            expr = map_agg_calls(vexpr, lambda n, a, c=cond: _conditional_call(n, a, c),
-                                 into_group_aggregate=True)
-            out.append({"id": f"formula_{name}", "name": name, "expr": expr})
+    out = _member_measures(members, conds, formulas, plain, norm)
     rest = [d for d in dims if d is not col_dims[0]]
     return "GRID_TABLE", rest, out, [], (
         f"pivot flattened to a GRID_TABLE: one conditional measure per {ref} value "
