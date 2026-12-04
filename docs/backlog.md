@@ -117,7 +117,7 @@ are roughly ordered by value÷effort.
 | BL-599 | Qlik `Count(DISTINCT …)` inside a larger expression is emitted untranslated, marked Migrated | 2027-01-15 |
 | BL-553 | Looker filtered `count_distinct` maps to `count_if` (counts rows, not distinct values) | 2026-12-31 |
 | BL-554 | Snowflake SV parser drops every dimension when a view has a root-level LOD fact | 2026-12-31 |
-| BL-677 | to-databricks-mv refuses every real `sql_*_op` pass-through (wrong names, one-arg form only); from-MV Models cannot round-trip | 2026-12-18 |
+| ~~BL-677~~ | ~~to-databricks-mv refuses every real `sql_*_op` pass-through (wrong names, one-arg form only); from-MV Models cannot round-trip~~ | DONE (2026-12-04, #786) |
 | BL-676 | MV count or sum of a literal over a partitioned LOD dimension translates and counts groups, not rows | 2026-12-31 |
 | BL-678 | SV direct many-to-many relationships imported as MANY_TO_ONE — left-side measures fan out silently | 2026-12-31 |
 | BL-679 | SV window PARTITION BY split on raw commas — an expression key becomes invented columns, reported TRANSLATED | 2026-12-31 |
@@ -573,6 +573,7 @@ are roughly ordered by value÷effort.
 | BL-692 | SQL pass-through follow-ups from the 9.1 fix (ThoughtSpot binding probes, Snowflake to-direction binding, PT1 wording, aggregate detection) | 2027-01-31 |
 | BL-693 | Backlog-target warning (W1) follow-ups: eight stale index rows, more deadline phrasings, mutation coverage | 2027-01-31 |
 | BL-694 | Backlog-citation readers: closure words outside W1's vocabulary, suffixed ids, the coverage-matrix exemption rule | 2027-01-31 |
+| BL-696 | Databricks round-trip leftovers from closing BL-677: a stale routing row, pass-through version wording, a catalogue-parser gap, typed date literals read as columns, dimension formula refs in `build-mv` | 2027-01-15 |
 
 ### Tier 4 — Deferred
 
@@ -20867,11 +20868,11 @@ and test both examples above.
 
 ## BL-677 — ts-convert-to-databricks-mv refuses every real `sql_*_op` pass-through `Tier 1`
 
-**Filed:** 2026-12-04. **Source:** `docs/audit/2026-12-03-full.md`, finding 9.1 (High). **Target:** 2026-12-18.
+**Filed:** 2026-12-04. **Source:** `docs/audit/2026-12-03-full.md`, finding 9.1 (High). **Status:** DONE (2026-12-04) in #786: the set matches the `sql_*_op` names in `thoughtspot-formula-patterns.md` (a test checks it), `{n}` binds to arguments, the mapping doc is corrected, and round-trip tests cover the from-translator's output. Follow-ups are BL-692. **Target:** 2026-12-18 (met).
 
 **What.** `databricks/mv_emit_sql.py:28` `PASSTHROUGH_FN` lists `sql_str_op`, `sql_number_op` and `sql_datetime_op`, which do not exist, and lacks `sql_double_op` and `sql_date_time_op`. (`sql_time_op` is named only in `ts-model-conversion-invariants.md:991`, not in `thoughtspot-formula-patterns.md`, the catalogue the test below reads; settle which document is the source before relying on it.) `_emit_passthrough` accepts exactly one argument, while every from-converter emits the template form with bound arguments (PT2). So a Model from `ts-convert-from-databricks-mv` with a pass-through cannot round-trip: each such column goes to the Unmapped report. `ts-databricks-formula-translation.md:91-96` calls the template form "auto-translated", and :264-271 lists the same wrong names.
 
-**Do.** Fix the set and bind `{n}` to arguments as the Snowflake to-direction does; correct the mapping doc; add a test that the set equals the `sql_*_op` names in `thoughtspot-formula-patterns.md`, and a round-trip test from the from-translator's output. In progress on branch `fix/mv-emit-passthrough` (2026-12-04).
+**Do.** Fix the set and bind `{n}` to arguments as the Snowflake to-direction does; correct the mapping doc; add a test that the set equals the `sql_*_op` names in `thoughtspot-formula-patterns.md`, and a round-trip test from the from-translator's output.
 
 ## BL-678 — Snowflake SV direct many-to-many relationships are imported as MANY_TO_ONE and fan out silently `Tier 1`
 
@@ -21047,3 +21048,17 @@ and test both examples above.
 3. **`docs/ossie/ts-ossie-function-mapping.md:5` and `docs/ossie/ts-ossie-construct-mapping.md:5`** still say publication is "held pending legal review". The hold was lifted on 2026-12-04; update both with the upstream PR for BL-332, BL-335, BL-367 and BL-371.
 
 **Do.** Item 2 is a ten-minute docs PR; item 3 rides with the upstream PR.
+
+## BL-696 — Databricks round-trip leftovers from closing BL-677 `Tier 3`
+
+**Filed:** 2026-12-04. **Source:** the pr-ready review of the PR that closed BL-677 (Nits; items 4 and 5 are older defects found while testing #786). **Target:** 2027-01-15.
+
+**What.**
+
+1. **`docs/audit/2026-12-03-routing.md:19`** still says BL-677 is "in progress, branch fix/mv-emit-passthrough". It merged in #786; drop the parenthesis.
+2. **`agents/shared/mappings/ts-databricks/ts-databricks-formula-translation.md:143`, `:144` and `:161`** (`MINUTE`, `SECOND`, `DATE_FORMAT` pass-throughs) still say "Auto-translated pass-through (ts-cli v0.50.0)". ThoughtSpot → Databricks has translated them only since ts-cli 0.230.1; give the version per direction, as #786 did at :91-92.
+3. **`tools/ts-cli/tests/test_databricks_emit_passthrough.py:41`** parses only catalogue rows written `` `sql_x_op( ``. A row in the spaced style (`` `sql_time_op ( template , args... )` ``) is skipped, and the set-equality test passes while the doc names an op the code lacks. Match `sql_\w+_op\s*\(`, or assert every `sql_*_op` token in the first column was parsed. Do it before BL-692 item 3 adds `sql_time_op`.
+4. **`tools/ts-cli/ts_cli/databricks/mv_sql.py:269-273` turns a typed date or timestamp literal into a column reference.** `DATE '2024-01-01'` becomes `[T::DATE] to_date ( '2024-01-01' , 'yyyy-MM-dd' )` and `TIMESTAMP '…'` becomes `[T::TIMESTAMP] '…'`, anywhere in an expression, pass-through arguments included. `translate-formulas` reports every formula translated and `build-model` exits 0 with a formula naming a column that does not exist (the lint does not check `[TABLE::COL]` inside `formulas[].expr`). Translate the literal as a literal, or refuse it. Nearest neighbour: BL-662 item 3.
+5. **`tools/ts-cli/ts_cli/databricks/mv_emit.py:146`: `build-mv` resolves a formula reference only to a measure or an LOD dimension.** `ts-convert-from-databricks-mv` writes `[formula_<dimension>]` when one dimension names another (BL-629), so `` CONCAT(`Region Plain`, name) `` lands in `skipped[]` on the way back. Loud, but unrecorded: add a coverage-matrix L-row (Cross-Measure / Cross-Dimension References, rows 58-60) and resolve dimension formulas.
+
+**Do.** Items 1-3 are one small PR. Items 4 and 5 are converter fixes, each its own PR with a regression test.
