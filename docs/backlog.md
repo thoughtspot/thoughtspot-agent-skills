@@ -579,6 +579,7 @@ are roughly ordered by value÷effort.
 | BL-688 | Four ts-cli tests assert nothing | 2027-01-31 |
 | BL-692 | SQL pass-through follow-ups from the 9.1 fix (ThoughtSpot binding probes, Snowflake to-direction binding, PT1 wording, aggregate detection) | 2027-01-31 |
 | BL-693 | Backlog-target warning (W1) follow-ups: eight stale index rows, more deadline phrasings, mutation coverage | 2027-01-31 |
+| BL-694 | Backlog-citation readers: closure words outside W1's vocabulary, suffixed ids, the coverage-matrix exemption rule | 2027-01-31 |
 
 ### Tier 4 — Deferred
 
@@ -20982,3 +20983,15 @@ and test both examples above.
 4. **The CI annotation is unconfirmed.** Under `GITHUB_ACTIONS` the `::warning` line prints inside a `::group::`; whether GitHub registers an annotation from inside a group has not been checked on a real run.
 
 **Do.** Item 1 is a docs-only edit. Item 4 needs one look at a CI run of the merged PR.
+
+## BL-694 — backlog-citation readers: closure words, suffixed ids, the coverage-matrix exemption rule `Tier 3`
+
+**Filed:** 2026-12-04. **Source:** the pr-ready review of the PR that closed BL-451 (Nits left out of its single purpose). **Target:** 2027-01-31.
+
+**What.** Three gaps in how validators read a cited backlog item:
+
+1. **Closure words outside W1's vocabulary read OPEN.** An unstruck index cell saying "SUPERSEDED by BL-N" or "CLOSED as a duplicate of BL-N", a title-case "Done", or "WONTFIX" leaves the item OPEN to `check_backlog_integrity.item_status`, so a smoke-test exemption citing it still passes. The live backlog uses none of these today: struck rows say DONE, RESOLVED, RETIRED, CLOSED or MERGED. Either widen the vocabulary or fail on an unrecognised closure-like cell.
+2. **Suffixed ids are truncated.** `check_smoke_tests.py`'s `BL-\d+` reads a citation of `BL-9000b` as `BL-9000`. The backlog has no suffixed ids today.
+3. **`check_coverage_matrix.py`'s `BACKLOG` exemption is the old rule.** It accepts any `BL-\d+`, `#\d+` or ISO date without resolving it (`:52-63`). The dict is empty today; give it the same resolution the smoke gate now does before it gains an entry.
+
+**Do.** Item 3 first, reusing `item_status`; items 1 and 2 together in `check_backlog_integrity.py`.
