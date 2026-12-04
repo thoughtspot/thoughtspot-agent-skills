@@ -257,7 +257,7 @@ are roughly ordered by value÷effort.
 | ~~BL-368~~ | ~~Qlik converter path (`qlik.functions.translate`, no adapter): a double-quoted field name `Sum("Sales Amount")` is emitted as `sum("Sales Amount")` — now a ThoughtSpot string literal, not a column~~ | DONE (2026-10-07 — ts-cli v0.169.0) |
 | ~~BL-369~~ | ~~Power BI: a quoted table name with an apostrophe, `'Bob''s Sales'[x]`, is mangled to `'Bob'[T::X]`~~ | DONE (2026-10-07 — ts-cli v0.169.0) |
 | ~~BL-370~~ | ~~`COT(0)` (Tableau, Snowflake, Databricks) is `1 / tan ( 0 )` = NULL in ThoughtSpot, where the source errors or returns infinity — an undocumented divergence~~ | DONE (2026-10-07 — documented + non-downgrading trap, ts-cli v0.169.0) |
-| BL-371 | Upstream apache/ossie `reverse.py:273` renders `safe_divide` as `COALESCE(a / NULLIF(b, 0), 0)`, 0 on a NULL operand — the upstream copy of BL-366. HELD (all upstream Ossie work is on hold) | when upstream work resumes |
+| BL-371 | Upstream apache/ossie `reverse.py:273` renders `safe_divide` as `COALESCE(a / NULLIF(b, 0), 0)`, 0 on a NULL operand — the upstream copy of BL-366. upstream path now `apache/ossie-converters` `thoughtspot/` | 2027-01-31 |
 | ~~BL-372~~ | ~~Excel / Sheets translator returns `COT` as NEEDS_REVIEW while the Excel map row says direct~~ | RESOLVED (2026-10-07 — reciprocal trig translated + translator-declines gate, ts-cli v0.172.0) |
 | ~~BL-373~~ | ~~Exact non-Monday week truncation: where the source week start is known, emit `add_days ( start_of_week ( add_days ( d , k ) ) , -k )` instead of downgrading (BL-334 item 2 follow-up; needs a live probe)~~ | RESOLVED (2026-10-07) |
 | ~~BL-374~~ | ~~From-direction recognition of `CASE WHEN b = 0 THEN 0 ELSE a / NULLIF(b, 0) END` back to `safe_divide ( a , b )`, so TS → SQL → TS round trips keep the idiom (the value is already exact)~~ | DONE (2026-10-07 — ts-cli v0.173.0) |
@@ -288,7 +288,7 @@ are roughly ordered by value÷effort.
 | BL-416 | Agent review of someone else's branch, locally or in CI: the dedicated design spec §5 C2 defers to, against the requirements recorded there; the C7 backtest and any CI review job wait for it | 2026-12-31 |
 | BL-418 | `check_secrets.py` passes identifier-shaped quoted secrets (`ghp_…`, `sk_live_…`, a plain password): its exemption for a variable name also covers a quoted literal | 2027-01-15 |
 | BL-419 | In CI a required check that prints `SKIP` stays SKIP and passes the run, though CI installs every tool, so a broken install or import reads green; pr-ready already promotes it to FAIL | 2027-01-15 |
-| BL-421 | Eight validators fail open on bad input: an empty `--file ""` falls through to another mode (`check_tml`, `check_sv_yaml`), and a missing own input prints "Nothing to check" and exits 0 (converter parity, coverage matrix, mapping/code sync, runtime coverage, skill naming, internal imports) | 2027-01-31 |
+| BL-421 | Seven validators fail open on bad input: an empty `--file ""` falls through to another mode (`check_tml`, `check_sv_yaml`), and a missing own input prints "Nothing to check" and exits 0 (converter parity, coverage matrix, mapping/code sync, skill naming, internal imports) | 2027-01-31 |
 | BL-426 | Spec C5: number collisions — CHANGELOG fragments folded by a maintainer step, backlog ids unique at PR open (`BL-<pr>.<n>`), `check_backlog_integrity` Rule 2 scope widened to `docs/`/CHANGELOG/CLAUDE.md/`.claude/`, and a the rebump script for ts-cli version collisions | 2026-12-15 |
 | BL-427 | Spec C3 remainder: every gate proven to fire (extend `test_known_bad_fixtures.py` to all gates CI runs, with a meta-check), ratchets compared by value against base instead of by key, and a warning when a PR changes a gate and product code together | 2026-12-31 |
 | BL-429 | Spec C7 remainder (the contributor guide is `.github/CONTRIBUTING.md`): a design-issue template (new skill, new runtime dependency, rule exception), and the step-9 re-measure against the baseline at the window's end (90 days or 15 external PRs); the backtest waits for BL-416 | 2027-01-31 |
@@ -414,7 +414,7 @@ are roughly ordered by value÷effort.
 | BL-188 | Generate the persona/routing docs from `SKILL.md` frontmatter | opportunistic |
 | BL-167 | Record (or change) the to-direction's never-hard-error-on-loss posture | opportunistic |
 | BL-169 | Vendor-neutral TPC-DS fixture corpus (Phase-3-coupled) | Phase-3 test PR |
-| ~~BL-034~~ | ~~tools/ & ts-cli quality polish~~ | MERGED into BL-086 (2026-12-04) |
+| BL-034 | ts-cli defects left from the 2026-06 polish list: `import_tml` GUID back-fill names, `report` multi-part names | 2027-01-31 |
 | BL-128 | Skill-size audit: extract detail from heavy converter skills | opportunistic |
 | ~~BL-066~~ | ~~Codify formula promotion as `ts model promote-formula`~~ | DONE (2026-07-13) |
 | ~~BL-080~~ | ~~`ts metadata permissions` + answer-promote pre-flight~~ | DONE (2026-08-27) |
@@ -569,6 +569,7 @@ are roughly ordered by value÷effort.
 | BL-691 | Chart-builder skills carry 19 identical lines of sandbox JS | 2027-01-31 |
 | BL-681 | Mapping-row and doc-example gates (disproved functions in any cell, paired `columns[]` in Correct examples, escaped pipes) | 2027-01-31 |
 | BL-688 | Four ts-cli tests assert nothing | 2027-01-31 |
+| BL-695 | Backlog triage leftovers: 49 index/heading tier mismatches, the BL-434 doc fix, the `docs/ossie` hold wording | 2027-01-31 |
 | BL-692 | SQL pass-through follow-ups from the 9.1 fix (ThoughtSpot binding probes, Snowflake to-direction binding, PT1 wording, aggregate detection) | 2027-01-31 |
 | BL-693 | Backlog-target warning (W1) follow-ups: eight stale index rows, more deadline phrasings, mutation coverage | 2027-01-31 |
 
@@ -1786,7 +1787,10 @@ unpinned tooling (`pip install pytest pyyaml`).
 ## BL-034 — tools/ & ts-cli quality polish `Tier 3`
 
 **Source:** full audit sweep 2026-06-17 (angles 4, 5, 14), findings across tools-quality / ts-cli-gaps / performance.
-**Status:** MERGED into BL-086 (2026-12-04 backlog triage). The live remainder is model-coach's: the inline corpus scan (`ts-object-model-coach/SKILL.md:470-554`, the `ts tml export-corpus` case below) and the feedback export that calls `ts tml export` once per GUID (`SKILL.md:235-247`). The Databricks `RUNNING` poll is fixed: `commands/load_databricks.py` polls to a terminal state. The rest is small, unverified polish; re-file an item if someone hits it.
+**Status:** OPEN, re-scoped 2026-12-04. The model-coach parts (the inline corpus scan and the one-GUID-per-call feedback export) moved to BL-086. The Databricks `RUNNING` poll and the `report` deep-probe error swallowing are fixed. Still live, checked against the code on 2026-12-04:
+1. **`ts tml import` GUID back-fill can attach another object's GUID, unflagged.** `commands/tml.py:629` takes the first `^\s*name:` line as the object's name, but `dump_tml_yaml` (`tml_common.py:58-64`) sorts keys, so `columns:` comes first and that line is a column's name. When an import response carries no GUID, the back-fill searches for the column's name and writes the first exact match's GUID. Take the name from the parsed document's root `table`/`model` key, and add a test. (BL-546 scopes the same loop by kind and connection; it does not cover the name.)
+2. **`ts metadata report` cannot resolve the multi-part names it documents.** `report/resolver.py:164` keeps a hit only when `metadata_name` equals the whole input, so `DB.SCHEMA.TABLE` and `DB.SCHEMA.TABLE.COLUMN` never match, though `tools/ts-cli/README.md:371` and the command's `--help` use them. Fails loudly.
+3. Small: the `report` walker re-queries Answer and Liveboard dependents (`report/walker.py:82`, `:99-102`); model-coach's changelog row 2.2.0 names `ts tml export --type FEEDBACK`, which the CLI refuses; the stale `.gitignore` entries are unchecked.
 
 ### Problem
 
@@ -1837,7 +1841,7 @@ fan-out, per-future stderr classification by substring match on "FORBIDDEN" / "U
 and progress printing every 25 completions. Every one of those has a wrong-but-plausible
 variant and none of them is a judgment call.
 
-**Target:** 2026-10-31.
+**Target:** 2027-01-31, item 1 first. *(Re-dated 2026-12-04: a merge into BL-086 proposed in the backlog triage was withdrawn after review, because items 1 and 2 are live and no other item tracks them.)*
 
 ---
 
@@ -3122,7 +3126,7 @@ rules being re-executed by an LLM each run. Recorded here so the next sweep does
 as new findings. (The corpus-scan half of this item's list is tracked separately under
 BL-034 — see the 2026-08-26 note there.)
 
-**Absorbed BL-034 (2026-12-04).** The corpus scan above is no longer tracked under BL-034; this item now also carries BL-034's other live part, the feedback export that calls `ts tml export` once per GUID (`SKILL.md:235-247`) where one multi-GUID call would do.
+**Absorbed from BL-034 (2026-12-04).** The corpus scan above is no longer tracked under BL-034; this item now also carries BL-034's other model-coach part, the feedback export that calls `ts tml export` once per GUID (`SKILL.md:235-247`) where one multi-GUID call would do.
 
 **Target:** 2026-12-31. *(Re-dated 2026-12-04: the 2026-11-30 target lapsed with the item not started; re-confirmed open by the 2026-12-03 full audit, finding 11.3. No change in scope.)*
 
@@ -3862,7 +3866,7 @@ validators PR rather than bundled.
 **Affects:** `tools/smoke-tests/smoke_ts_convert_from_sisense.py`.
 **Status:** OPEN, re-scoped. Part done: `tools/smoke-tests/smoke_ts_convert_from_sisense.py` (#672) runs without credentials and the skill is off the `check_smoke_tests.py` ALLOWLIST, so the exemption this item was filed to end is gone. Its precondition, Sisense open-item #1, was verified on 2026-07-21.
 
-**What is left.** The item asked for the whole `parse → build-model → build-liveboard` chain. The existing smoke runs only `ts sisense build-liveboard --target-model` against a pre-built synthetic Model, so the path that parses a bundle and builds a fresh Model has no smoke coverage. Extend the smoke, or add a second offline case, to run parse and build-model on a synthetic bundle and assert the Model it emits.
+**What is left.** The item asked for the whole `parse → build-model → build-liveboard` chain. The existing smoke runs only `ts sisense build-liveboard --target-model` against a pre-built synthetic Model, so build-model has no smoke coverage (the bundle is already parsed, through `parse_inventory`). Extend the smoke, or add a second offline case, to run build-model on a synthetic bundle and assert the Model it emits.
 
 **Target:** the next change to the Sisense parse or build-model path. *(Re-scoped 2026-12-04: the original smoke test and the ALLOWLIST exit landed in #672; only the build-model path remains.)*
 ## BL-120 — Live end-to-end verification for `ts-convert-from-qlik` `Tier 2`
@@ -6615,7 +6619,6 @@ title-casing recovers it -- opt in only when the name does not survive that tran
 **Affects:** `tools/ts-cli/ts_cli/sv_build_model.py`,
 `agents/cli/ts-convert-from-snowflake-sv/references/coverage-matrix.md` row 14 (amended in the
 fidelity PR), `agents/cli/ts-convert-from-snowflake-sv/SKILL.md`.
-**Status:** OPEN.
 
 `with synonyms=('...',...)` is read as "first synonym is the display name; the rest are
 synonyms" (coverage row 14). **29 of the 36 named dimension/time_dimension/fact/metric constructs
@@ -12152,7 +12155,7 @@ its limits are the three bullets above.
 
 **Do.** Before the next change to the module, add characterisation tests over fixtures for a TMDL table block, a relationships block and a PBIR report directory, then make the change.
 
-**Target:** Next change to `ts_cli/powerbi/parsing.py`, characterisation tests first. *(Moved to Tier 4 on 2026-12-04: unchanged since filing and nothing is changing the module; the earlier dated target lapsed.)*
+**Target:** Next change to `ts_cli/powerbi/parsing.py`, characterisation tests first. *(Moved to Tier 4 on 2026-12-04: unchanged since filing and nothing is changing the module; the earlier dated target lapsed. This deliberately reverses the 2026-10-29 audit routing "Date BL-312" (finding 6.6), by the maintainer's triage decision.)*
 
 ---
 
@@ -13946,7 +13949,7 @@ corpus would be executable input running with that reach.
 - Optionally, have `DatabricksWarehouse` refuse to run a non-in-repo case file unless
   `current_user()` is the confined principal.
 
-**Target:** Before any third-party Databricks SQL corpus runs. *(Moved to Tier 4 on 2026-12-04: no confined principal exists yet, and the fidelity harness README already gates corpus runs on it; M2's in-repo cases were accepted as they are.)*
+**Target:** Before any third-party Databricks SQL corpus runs. *(Moved to Tier 4 on 2026-12-04: no confined principal exists yet, and the fidelity harness README states it as a precondition for corpus runs (no code checks it); M2's in-repo cases were accepted as they are.)*
 
 ## BL-365 — `a * b / c` is read as `a * ( b / c )`, and a doubled quote in a string literal is two quotes: audit every formula emitter `Tier 1`
 
@@ -14167,7 +14170,7 @@ infinity by ANSI mode) was not probed and the docs say so. The Excel / Sheets tr
 
 ## BL-371 — Upstream apache/ossie converter renders `safe_divide` as `COALESCE(a / NULLIF(b, 0), 0)`, 0 on a NULL operand `Tier 2`
 
-**Filed:** 2026-10-07. **Status:** OPEN — HELD (the user holds all upstream Ossie work).
+**Filed:** 2026-10-07. **Status:** OPEN. The hold on upstream Ossie work was lifted on 2026-12-04; raise this in the one upstream PR with BL-332, BL-335 and BL-367. The converter now lives in `apache/ossie-converters` under `thoughtspot/`; on 2026-12-02 (`e6928e4`) the form was at `thoughtspot/src/ossie_thoughtspot/expressions/reverse.py:282`, still `COALESCE({0} / NULLIF({1}, 0), 0)`. The line numbers below are from `apache/ossie`, before the 2026-10-21 split.
 **Source:** independent review of #581 (BL-366).
 
 **The facts.** The upstream ThoughtSpot converter's reverse direction (`reverse.py:273`, apache/ossie)
@@ -14180,7 +14183,7 @@ a NULL operand where `safe_divide` is NULL — the same bug BL-366 fixed in this
 **Fix.** Upstream PR: emit the compiled `CASE` form (bracket a compound divisor, reused verbatim in both
 places), with a NULL / zero grid test; re-run `tools/ossie-roundtrip`. Never vendor the converter here.
 
-**Target:** when upstream Ossie work resumes.
+**Target:** 2027-01-31. *(Re-dated 2026-12-04: upstream work resumed; ships with BL-332, BL-335 and BL-367.)*
 
 ## BL-372 — Excel / Sheets translator returns `COT` as NEEDS_REVIEW while the Excel map row says direct `Tier 3`
 
@@ -14647,7 +14650,7 @@ boundary, though, simply lists fewer commits and passes.
 **The work.** Detect a shallow repository (`git rev-parse --is-shallow-repository`) and fail closed
 with a message to fetch full history, unless an explicit `--allow-shallow` is passed.
 
-**Target:** Any CI or hook path that runs `--range` on a shallow checkout. *(Moved to Tier 4 on 2026-12-04: no shallow detection yet, but CI checks out with `fetch-depth: 0`, so a local shallow run is the one exposed.)*
+**Target:** a shallow local `--range` run (`pr_ready.py`, `scripts/check-pr.sh`) is reported passing wrongly, or a CI or hook path starts running `--range` on a shallow checkout. *(Moved to Tier 4 on 2026-12-04: no shallow detection yet, but CI checks out with `fetch-depth: 0`, so a local shallow run is the one exposed.)*
 
 ## BL-392 — `.gitattributes -diff` hides added-then-removed lines from `--range` `Tier 3`
 
@@ -15460,7 +15463,7 @@ rules as they are.
 
 **Target:** Oversized PRs recur in review. *(Moved to Tier 4 on 2026-12-04: `check_pr_size.py` still measures files and assets, and the step is warn-only by design.)*
 
-## BL-421 — eight validators fail open on an empty value or a missing input `Tier 2`
+## BL-421 — seven validators fail open on an empty value or a missing input `Tier 2`
 
 **Filed:** 2026-10-28. **Source:** the final review of the PR-quality build (siblings of the
 empty-value fix in `check_secrets.py` and `check_customer_references.py`).
@@ -16222,7 +16225,7 @@ recommended formula; both are noise questions for roadmap PR 2.3.
 
 **Filed:** 2026-10-29. **Source:** `docs/audit/2026-10-29-full.md`, Verdict (overdue targets) and finding 5.4 (index rows). The gate that stops this recurring is BL-471.
 
-**Status:** DONE — 2026-12-04. Seven of the eight overdue items (BL-030, BL-031, BL-032, BL-071, BL-076, BL-095, BL-130) were re-dated in both places on 2026-11-08, which also reconciled BL-095's index and section; BL-080 was closed in the 2026-12-04 backlog triage. The index rows were struck on 2026-12-04 in commit `dea1c052`: BL-174, BL-178, BL-179, BL-193, BL-259, BL-373, BL-380, and BL-401, which the W1 warning also listed. BL-128 stays open on purpose: its Status closes the three filed skills and its Target keeps the rest "opportunistic, per skill".
+**Status:** DONE — 2026-12-04. Seven of the eight overdue items (BL-030, BL-031, BL-032, BL-071, BL-076, BL-095, BL-130) were re-dated in both places on 2026-11-08, which also reconciled BL-095's index and section; BL-080 was closed in the 2026-12-04 backlog triage. The index rows were struck on 2026-12-04 in the PR that applied the 2026-12-04 triage: BL-174, BL-178, BL-179, BL-193, BL-259, BL-373, BL-380, and BL-401, which the W1 warning also listed. BL-128 stays open on purpose: its Status closes the three filed skills and its Target keeps the rest "opportunistic, per skill".
 
 **What.** OPEN items past their ISO-date target: BL-030, BL-031, BL-032, BL-071, BL-076, BL-080 and BL-130 (due 2026-09-30) and BL-095 (2026-08-31 per the index; its section has an event-style target). Index rows not struck through although their sections say RESOLVED: BL-178, BL-174, BL-373, BL-193, BL-380, BL-259; also BL-179 (section says both RESOLVED and OPEN) and BL-128 (partial) — check whether either was reopened on purpose.
 
@@ -21015,3 +21018,15 @@ and test both examples above.
 4. **The CI annotation is unconfirmed.** Under `GITHUB_ACTIONS` the `::warning` line prints inside a `::group::`; whether GitHub registers an annotation from inside a group has not been checked on a real run.
 
 **Do.** Item 1 is done (2026-12-04): the eight rows are struck, each section having recorded its resolution. Item 4 needs one look at a CI run of a merged PR.
+
+## BL-695 — backlog triage leftovers `Tier 3`
+
+**Filed:** 2026-12-04. **Source:** the pr-ready review of the PR that applied the 2026-12-04 overdue-item triage (Nits left out of its scope). **Target:** 2027-01-31.
+
+**What.**
+
+1. **Index tier and heading tier disagree for 49 items,** for example BL-265 (Tier 2 table, `Tier 3` heading). Settle each, then add the check to W1 or to BL-185's index-consistency validator.
+2. **BL-434's doc fix now waits behind BL-417's Tier 4 trigger,** though it needs none of BL-417. `.github/pull_request_template.md:28-29` and `.claude/skills/pr-ready/SKILL.md` say only a `--post` run replaces the evidence block; `scripts/pr-ready.sh` overwrites it before parsing arguments, so `--help` or a typo also discards a reviewed block. Correct the two docs.
+3. **`docs/ossie/ts-ossie-function-mapping.md:5` and `docs/ossie/ts-ossie-construct-mapping.md:5`** still say publication is "held pending legal review". The hold was lifted on 2026-12-04; update both with the upstream PR for BL-332, BL-335, BL-367 and BL-371.
+
+**Do.** Item 2 is a ten-minute docs PR; item 3 rides with the upstream PR.
