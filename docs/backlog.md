@@ -118,7 +118,7 @@ are roughly ordered by value÷effort.
 | BL-553 | Looker filtered `count_distinct` maps to `count_if` (counts rows, not distinct values) | 2026-12-31 |
 | BL-554 | Snowflake SV parser drops every dimension when a view has a root-level LOD fact | 2026-12-31 |
 | BL-677 | to-databricks-mv refuses every real `sql_*_op` pass-through (wrong names, one-arg form only); from-MV Models cannot round-trip | 2026-12-18 |
-| BL-676 | MV count or sum of a literal over a partitioned LOD dimension translates and counts groups, not rows | 2026-12-31 |
+| ~~BL-676~~ | ~~MV count or sum of a literal over a partitioned LOD dimension translates and counts groups, not rows~~ | DONE (2026-12-04 — this PR, ts-cli v0.230.2) |
 | BL-678 | SV direct many-to-many relationships imported as MANY_TO_ONE — left-side measures fan out silently | 2026-12-31 |
 | BL-679 | SV window PARTITION BY split on raw commas — an expression key becomes invented columns, reported TRANSLATED | 2026-12-31 |
 
@@ -20859,7 +20859,7 @@ and test both examples above.
 
 ## BL-676 — Metric View: a count or sum of a literal over a partitioned LOD dimension is translated, and counts groups, not rows `Tier 1`
 
-**Filed:** 2026-12-04. **Source:** `docs/audit/2026-12-03-full.md`, finding 17.1. **Target:** 2026-12-31.
+**Filed:** 2026-12-04. **Status:** DONE (2026-12-04, this PR, ts-cli 0.230.2, ts-convert-from-databricks-mv 1.22.2: a condition on a partitioned LOD is classified by the aggregate around it, in the new `databricks/mv_lod_grain.py`. MIN, MAX and COUNT(DISTINCT), with or without `FILTER`, translate; any other aggregate translates only when it also reads a source column other than an LOD partition key, outside any `group_aggregate`, directly or through a dimension. All six shapes below, plus a condition on a dimension built on the LOD, one comparing it to a whole-table LOD or a scalar subquery, and one adding only a partition key, are skipped with the reason. Coverage-matrix row 103 and `ts-databricks-formula-translation.md` ("A measure over a partitioned LOD dimension") corrected. **Not done:** the live probe of `count_if ( [LOD] > x , 1 )`; no live call was made, so no faithful ThoughtSpot form was established and the shapes are refused, not translated. The row-level exemption also remains the converter's premise, unprobed (BL-629).) **Source:** `docs/audit/2026-12-03-full.md`, finding 17.1. **Target:** 2026-12-31.
 
 **What.** `mv_translate._refuse_aggregates_over_lods` (#775) refuses SUM, AVG and COUNT over a partitioned LOD dimension, but `_ROW_SAFE_AGGS` exempts "condition", and `_enclosing_function` stops at the condition before it reaches the aggregate. The exemption is sound only when another argument reads a row-level column. With a literal value, the LOD is the aggregate's only column input. Reproduced on `5a81a884` with `region_total: SUM(source.amount) OVER (PARTITION BY region)`: `COUNT(1) FILTER (WHERE region_total > 100)`, `COUNT(*) FILTER (…)`, `SUM(CASE WHEN … THEN 1 ELSE 0 END)` and `COUNT(CASE WHEN … THEN 1 END)` all translate with no annotation, while `SUM(region_total)` is refused. On the module's own premise, Databricks counts source rows and ThoughtSpot counts regions. Step 11c `ts databricks verify` would likely catch it, but the YAML-files path (BL-641) runs no verify. Coverage-matrix row 103 states the same overbroad rule.
 

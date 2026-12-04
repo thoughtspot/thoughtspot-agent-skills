@@ -539,6 +539,30 @@ boolean formula built from that column (the query-filter provenance tracks the
 filtered column, not its underlying physical dependency) — recorded as a live
 finding, not a working alternative to `{}`.
 
+### A measure over a partitioned LOD dimension (Databricks → TS)
+
+A partitioned LOD dimension repeats its window value on every source row, so a Databricks
+measure that aggregates it adds rows. Its translation, `group_aggregate ( … , { [dim] } , … )`,
+is a level-of-detail construct that compiles to a derived table with one row per group
+(live-probed 2026-11-16), so an outer `sum`, `average` or `count` over it adds groups.
+`ts databricks translate-formulas` therefore classifies every use of a partitioned LOD
+dimension (or a dimension built on one) in a measure by the aggregate around it
+(`ts_cli/databricks/mv_lod_grain.py`):
+
+| Use in the measure | Result |
+|---|---|
+| Inside `MIN`, `MAX` or `COUNT(DISTINCT)`, with or without `FILTER` | Translated: the answer is the same over rows or over groups |
+| The value of `SUM`, `AVG`, `COUNT`, `MEDIAN`, `STDDEV`, `VARIANCE`, or a running or moving sum or average (`SUM(region_total)`) | Skipped (BL-629 review) |
+| A `FILTER (WHERE …)` or `CASE WHEN` condition, where the aggregate also reads a source column other than an LOD partition key, outside any LOD or scalar subquery, directly or through a dimension (`SUM(amount) FILTER (WHERE region_total > 100)` → `sum_if ( [formula_Region Total] > 100 , [T::amount] )`) | Translated |
+| A condition where the aggregate reads nothing else row-level: `COUNT(1)`, `COUNT(*)` or `SUM(5)` `FILTER (WHERE region_total > 100)`, `SUM`/`COUNT`/`AVG(CASE WHEN region_total > 100 THEN 1 …)`, or a condition on the LOD plus only a partition key or a whole-table LOD | Skipped (BL-676): the LOD is the only column input, so ThoughtSpot would count groups where Databricks counts rows |
+
+A partition key is constant within each group, so reading it does not tie the aggregate to
+source rows; nor does a column read only inside a scalar subquery's `group_aggregate`.
+Neither condition row is live-probed (BL-629 lists LOD positions as unprobed): the
+translated row rests on the premise that a row-level input makes ThoughtSpot evaluate the
+aggregate at row grain. No ThoughtSpot form of the skipped literal shapes is verified to
+count source rows, so they are refused rather than emitted with a different meaning.
+
 ---
 
 ## Scalar Subqueries over the MV Source (verified 2026-09-28)
