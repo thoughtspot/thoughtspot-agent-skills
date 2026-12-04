@@ -10,6 +10,11 @@ from typing import Callable
 
 from ts_cli.databricks.mv_emit_expr import UntranslatableError
 from ts_cli.formula_common import ts_increment_to_sql_digits
+from ts_cli.sql_passthrough import (
+    AGGREGATE_PASSTHROUGH_OPS,
+    SCALAR_PASSTHROUGH_OPS,
+    bind_passthrough_template,
+)
 
 # TS aggregate fn -> Databricks aggregate fn
 AGG_MAP = {
@@ -24,9 +29,9 @@ SCALAR_FN_MAP = {
     "upper": "UPPER", "lower": "LOWER", "abs": "ABS",
     "length": "LENGTH", "trim": "TRIM", "strlen": "LENGTH",
 }
-# TS sql_*_op pass-through wrappers -> unwrap, emit inner as raw SQL string literal arg
-PASSTHROUGH_FN = {"sql_int_op", "sql_bool_op", "sql_str_op", "sql_string_op",
-                  "sql_number_op", "sql_date_op", "sql_datetime_op"}
+# TS row-level sql_*_op pass-throughs -> the template's SQL with each {n} bound to
+# argument n's SQL. The names are thoughtspot-formula-patterns.md's (a test parses it).
+PASSTHROUGH_FN = SCALAR_PASSTHROUGH_OPS
 # TS conditional-aggregate fns -> (dbx agg, is_distinct)
 COND_AGG = {
     "sum_if": ("SUM", False), "count_if": ("COUNT", False),
@@ -42,6 +47,10 @@ _PREC = {"or": 1, "and": 2,
          "=": 3, "!=": 3, "<": 3, "<=": 3, ">": 3, ">=": 3,
          "+": 4, "-": 4, "*": 5, "/": 5}
 _UNARY_PREC = 6
+# SQL's NOT binds LOOSER than a comparison (`NOT a = b` is `NOT (a = b)`) and tighter
+# than AND, so a `not` operand of a comparison, IS NULL / IN / BETWEEN or a template
+# placeholder must be bracketed: `isnull ( not [x] )` emitted `NOT x IS NULL` (audit 9.1 review)
+_NOT_PREC = 2.5
 _ATOMIC_PREC = 7  # col/ref/lit/call/ifelse: self-delimiting, never wrapped
 
 
@@ -65,7 +74,7 @@ def emit_sql(node: dict, resolver: Callable[[dict], str]) -> str:
 
 
 # calls whose emitted SQL is NOT itself a self-delimiting call: a pass-through
-# unwraps to arbitrary raw SQL (`sql_number_op ( 'x + y' )` -> `x + y`), and these
+# unwraps to arbitrary raw SQL (`sql_double_op ( 'x + y' )` -> `x + y`), and these
 # render as predicates (`x IS NULL`, `x IN (...)`, `x BETWEEN a AND b`)
 _UNDELIMITED_CALLS = PASSTHROUGH_FN | {"isnull", "in", "between"}
 _OPAQUE_PREC = 0  # always bracketed as an operand
@@ -76,7 +85,7 @@ def _precedence(node: dict) -> int:
     if kind == "binop":
         return _PREC[node["op"]]
     if kind == "unop":
-        return _UNARY_PREC
+        return _UNARY_PREC if node["op"] == "-" else _NOT_PREC
     if kind == "call" and node["fn"] in _UNDELIMITED_CALLS:
         return _OPAQUE_PREC
     return _ATOMIC_PREC  # col, ref, lit, other calls, ifelse are atomic
@@ -184,7 +193,7 @@ def _emit_call(node: dict, resolver) -> str:
     if fn in COND_AGG:
         return _emit_cond_agg(fn, args, resolver)
     if fn in PASSTHROUGH_FN:
-        return _emit_passthrough(fn, args)
+        return _emit_passthrough(fn, args, resolver)
     if fn in SCALAR_FN_MAP:
         inner = ", ".join(emit_sql(a, resolver) for a in args)
         return f"{SCALAR_FN_MAP[fn]}({inner})"
@@ -206,14 +215,36 @@ def _emit_cond_agg(fn: str, args: list, resolver) -> str:
     return f"{agg}({body}) FILTER (WHERE {emit_sql(cond, resolver)})"
 
 
-def _emit_passthrough(fn: str, args: list) -> str:
-    if len(args) != 1:
+def _emit_passthrough(fn: str, args: list, resolver) -> str:
+    """``fn ( "<template>" , a0 , a1 , … )`` -> the template with ``{n}`` bound to
+    ``an``'s SQL (bracketed when not self-delimiting). With no bound arguments the
+    template is emitted as written. Binding rules: ``sql_passthrough.bind_passthrough_template``."""
+    raw = args[0] if args else {}
+    if raw.get("node") != "lit" or raw.get("kind") != "string":
         raise UntranslatableError(
-            f"{fn} pass-through expects exactly one argument, got {len(args)}")
-    raw = args[0]
-    if raw.get("node") != "lit" or raw["kind"] != "string":
-        raise UntranslatableError(f"{fn} pass-through expects a string literal")
-    return _ast_string_text(raw["value"])  # unwrap the SQL string
+            f"{fn} pass-through expects a string-literal SQL template as its first argument")
+    template = _ast_string_text(raw["value"])
+    bound = [_wrap_bound(a, resolver) for a in args[1:]]
+    return bind_passthrough_template(fn, template, bound)
+
+
+def _wrap_bound(node: dict, resolver) -> str:
+    """A bound argument's SQL, bracketed unless atomic (column, literal, call, CASE).
+
+    The template places it next to arbitrary SQL, so even a unary operand is bracketed:
+    ``"{0}-{1}"`` over ``- [b]`` would otherwise read ``a--b``, a line comment in
+    Databricks. This is build-mv's rule, not a recorded ThoughtSpot behaviour."""
+    sql = emit_sql(node, resolver)
+    return f"({sql})" if _precedence(node) < _ATOMIC_PREC else sql
+
+
+def _refuse_aggregate_passthrough(fn: str):
+    def handler(args: list, resolver) -> str:
+        raise UntranslatableError(
+            f"{fn}: aggregate pass-through deliberately not translated by build-mv "
+            "(PT1, a from-direction rule, translates and flags these) — write the "
+            "measure's Databricks SQL by hand")
+    return handler
 
 
 def _emit_safe_divide(args: list, resolver) -> str:
@@ -310,6 +341,7 @@ _SIMPLE_FN: dict = {
     "in": _emit_in,
     "between": _emit_between,
     "round": _emit_round,
+    **{fn: _refuse_aggregate_passthrough(fn) for fn in AGGREGATE_PASSTHROUGH_OPS},
 }
 
 

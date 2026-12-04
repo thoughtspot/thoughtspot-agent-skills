@@ -577,6 +577,7 @@ are roughly ordered by value÷effort.
 | BL-691 | Chart-builder skills carry 19 identical lines of sandbox JS | 2027-01-31 |
 | BL-681 | Mapping-row and doc-example gates (disproved functions in any cell, paired `columns[]` in Correct examples, escaped pipes) | 2027-01-31 |
 | BL-688 | Four ts-cli tests assert nothing | 2027-01-31 |
+| BL-692 | SQL pass-through follow-ups from the 9.1 fix (ThoughtSpot binding probes, Snowflake to-direction binding, PT1 wording, aggregate detection) | 2027-01-31 |
 | BL-693 | Backlog-target warning (W1) follow-ups: eight stale index rows, more deadline phrasings, mutation coverage | 2027-01-31 |
 
 ### Tier 4 — Deferred
@@ -20951,6 +20952,21 @@ and test both examples above.
 **What.** `ts-object-answer-chart-builder/helpers/answer-patch.js` and `ts-object-liveboard-chart-builder/scripts/patch.js` share `b64`/`unb64`/`sha256`/`noFqn`, the `stable` fingerprint (:26 / :46), the checksum refusal (:33 / :62), import-status checks, the table-viz scaffold and the `MEASURE` name-prefix regex (:53 / :203). A fix to `stable` in one copy makes the skills disagree on whether a chart changed. The sandbox cannot import, but `liveboard-pack.mjs` already assembles blocks from parts.
 
 **Do.** Prepend a shared prelude in both pack scripts, or add a byte-identity sync check on the shared lines.
+
+## BL-692 — SQL pass-through follow-ups from the 9.1 fix `Tier 3`
+
+**Filed:** 2026-12-04. **Source:** the pr-ready review, re-review and conversion-consistency audit of the PR that fixed audit finding 9.1 (`docs/audit/2026-12-03-full.md`, BL-677). **Target:** 2027-01-31.
+
+**What.** The fix made `ts databricks build-mv` bind the `{n}` template form of `sql_*_op` pass-throughs, warn on each emitted column, and refuse one in a join `on`. These points were left out of that PR's single purpose:
+
+1. **Three ThoughtSpot binding behaviours are unverified,** yet Step 10 of `ts-convert-to-databricks-mv` clears a pass-through column once the connection is Databricks. Whether ThoughtSpot brackets a compound bound argument as build-mv does; whether it rescans text it has already substituted (a test pins `CONCAT('{1}', source.b)`); whether the op name casts the result (`sql_int_op ( "{0} / 2" , [x] )`). Each needs a hand-written template, since from-converter output puts placeholders only in argument positions. A scratch Model plus `ts agentql generate-sql` settles all three; until then Step 10 could ask for a check on such columns.
+2. **Snowflake to-direction binding is prose only** (auditor D4). `agents/shared/mappings/ts-snowflake/ts-snowflake-formula-translation.md` describes the binding with no bracketing rule and no dialect check, and its name list lacks `sql_date_time_op` and several aggregate names. Reuse `ts_cli/sql_passthrough.py` when this is codified.
+3. **PT1 lists `sql_time_op`,** which `agents/shared/schemas/thoughtspot-formula-patterns.md` does not document. Verify it live or drop it.
+4. **Unflagged aggregate pass-through mentions** (auditor D5): about 21 `sql_*_aggregate_op` mentions, mostly in the Tableau mapping, carry no review flag.
+5. **Aggregate detection matches substrings.** `is_aggregate_present` (`ts_cli/databricks/mv_emit_sql.py`) reads `BIT_COUNT` as `COUNT`. Databricks then rejects the view loudly; no wrong value results.
+6. **Smaller items:** the catalogue's EXTRAS list duplicates names held elsewhere; an aggregated argument inside a row-level pass-through is not flagged.
+
+**Do.** Item 1 first (one probe session); then 2 and 3 together, since both touch the shared pass-through rules.
 
 ## BL-693 — backlog-target warning (W1) follow-ups `Tier 3`
 

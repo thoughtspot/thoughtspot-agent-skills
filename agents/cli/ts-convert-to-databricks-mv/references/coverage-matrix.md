@@ -133,8 +133,9 @@ for the full bidirectional translation reference.
 
 | # | ThoughtSpot Construct | Databricks Metric View Equivalent | Notes |
 |---|---|---|---|
-| 63 | `sql_int_op`/`sql_bool_op`/`sql_str_op`/`sql_string_op`/`sql_number_op`/`sql_date_op`/`sql_datetime_op` — single string-literal argument | Unwrapped — the inner SQL text is emitted raw | Raises if the wrapper has more than one argument or a non-literal argument |
-| 64 | 2-argument `{0}`-template pass-through form (e.g. `sql_string_op("LOWER({0})", [col])`) | **Not implemented** — raises | See Unmapped L5 |
+| 63 | `sql_string_op`/`sql_int_op`/`sql_double_op`/`sql_bool_op`/`sql_date_op`/`sql_date_time_op` with no bound arguments (`sql_double_op ( "PI()" )`) | The template SQL, emitted as written | The names are thoughtspot-formula-patterns.md's, pinned by a test (`sql_str_op`, `sql_number_op`, `sql_datetime_op` were accepted before ts-cli 0.230.1; none is in the documented catalogue, and `sql_number_op` was rejected live, BL-335). Raises if the first argument is not a string literal |
+| 64 | `{n}`-template form (`sql_string_op ( "UPPER({0})" , [T::region] )`, any number of bound arguments), the form the from-converters write (PT2) | The template with each `{n}` replaced by argument `n`'s SQL (a column as its MV path, a literal as Databricks reads it, any non-atomic argument bracketed, a unary one included — build-mv's own rule) | ts-cli 0.230.1 (audit 2026-12-03, 9.1; was "not implemented — raises"). Raises on a brace inside a quoted SQL literal in the template (unverified in ThoughtSpot), a non-placeholder brace, a `{01}`-style placeholder, a placeholder with no argument, or an unused argument. A pass-through in a join `on` clause is refused, naming the join. **Every emitted pass-through column also gets a `warnings[]` entry:** the template is copied verbatim, so it is exact only when the source Model's connection is Databricks (a Snowflake `DATEDIFF(hour, …)` template counts differently here) |
+| 64a | `sql_*_aggregate_op(...)` | **Not translated** — raises, the measure lands in `skipped[]` | Deliberate: PT1, a from-direction rule, translates and flags these, and the Snowflake to-direction translates them as metrics; build-mv refuses them. Write the measure by hand |
 
 ### Formula Measure Aggregation Wrapping
 
@@ -152,7 +153,7 @@ for the full bidirectional translation reference.
 | L2 | `ai_context` | No Metric View field carries free-text AI context | Fold relevant context into the MV's top-level `comment:` manually if needed |
 | L3 | Period-offset `*_if(diff_months/diff_quarters(...) = N, [m])` | Mapped to Databricks window `offset:`, which is **row-relative** (LAG-style, shifts by N rows in the `order:` dimension), not wall-clock `today()`-anchored like the ThoughtSpot source. Exact only for a query returning one row per period at a single current-period snapshot; diverges on a multi-period trend query (e.g. a MoM/YoY growth-% column spanning several months) | None at the automated layer — review any period-over-period measure manually against a multi-period query before relying on it; the "moving_sum LAG idiom" is the closer-fidelity from-direction reference form |
 | L4 | A dangling `MEASURE()`/`ANY_VALUE()` reference inside the MV's `filter:` string | The dangling-reference cascade (row 60 above) only scans `dimensions[]`/`measures[]` expressions, not the combined `filter:` string | Rare in practice — an MV `filter:` is a row-level `WHERE`, where `MEASURE()`/`ANY_VALUE()` are not valid anyway, so a boolean filter formula referencing a cross-measure/LOD ref would already be a modeling error upstream |
-| L5 | 2-argument `{0}`-template SQL pass-through (`sql_string_op("FN({0})", [col])`) | Only the single-argument (already-complete SQL string) pass-through form is implemented; the 2-arg template form raises `UntranslatableError` | Rewrite the formula as the single-argument form, inlining the column reference directly into the SQL string, before conversion |
+| L5 | *(retired — the `{n}`-template pass-through form is implemented since ts-cli 0.230.1; see row 64)* | — | — |
 | L6 | `group_aggregate(...)` with a `query_groups()` third argument | Cannot be expressed as a dimension window function — no Databricks analogue for the query-group-aware LOD variant | Omit or rewrite as `query_filters()`-based `group_aggregate` if the query-group semantics aren't load-bearing |
 | L7 | Worksheet input | `ts databricks build-mv` reads Model TML (`model_tables[]`/`columns[]`) only — a Worksheet's `worksheet_columns[]` shape is not understood | Convert/promote the Worksheet to a Model in ThoughtSpot first, then re-run against the Model GUID |
 | L8 | A fact table whose *only* measures are condition-first formulas (e.g. a lone `sum_if(diff_months(...), [FACT::v])` with no physical `MEASURE` column) | `detect_fact_tables`'s attribution walk can resolve such a formula to the *condition's* table rather than the fact, under-detecting the fact | Pass `--source-table` explicitly to `build-mv` rather than relying on auto-detection |
@@ -171,9 +172,9 @@ measure queried across more than one period. See
 `references/open-items.md` #3 for the full write-up and the Task 18 live-fidelity
 gate that exercises it.
 
-**L5 and L7** are scope boundaries, not defects — the skill's frontmatter and Step 0
-plan both document that Model TML (not Worksheet TML, and not the 2-arg pass-through
-form) is the supported input shape.
+**L7** is a scope boundary, not a defect — the skill's frontmatter and Step 0
+plan both document that Model TML (not Worksheet TML) is the supported input shape.
+(L5, the `{n}`-template pass-through form, was implemented in ts-cli 0.230.1.)
 
 **L4 and L8** are edge cases with a documented, fail-loud workaround (`--source-table`
 for L8; L4 is benign because a `filter:` string can never validly contain a

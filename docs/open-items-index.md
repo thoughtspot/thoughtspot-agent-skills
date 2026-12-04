@@ -5,13 +5,13 @@ Re-run to refresh: `python3 tools/validate/generate_open_items_index.py`
 
 ## Summary
 
-**245 total items** across 27 skills — **69 open**, 148 verified, 28 deferred
+**245 total items** across 27 skills — **68 open**, 149 verified, 28 deferred
 
 | Skill | Total | Open | Verified | Deferred |
 |---|---|---|---|---|
 | ts-dependency-manager | 20 | **9** | 10 | 1 |
-| ts-convert-to-databricks-mv | 9 | **8** | 1 | 0 |
 | ts-object-model-aggregates | 20 | **8** | 11 | 1 |
+| ts-convert-to-databricks-mv | 9 | **7** | 2 | 0 |
 | ts-object-model-coach | 7 | **7** | 0 | 0 |
 | ts-convert-from-looker | 13 | **6** | 7 | 0 |
 | ts-convert-from-qlik | 6 | **5** | 0 | 1 |
@@ -36,7 +36,7 @@ Re-run to refresh: `python3 tools/validate/generate_open_items_index.py`
 | ts-object-model-agentql-query | 9 | **0** | 9 | 0 |
 | ts-object-set-manager | 9 | **0** | 9 | 0 |
 | ts-recipe-answer-period-comparison | 9 | **0** | 5 | 4 |
-### Untagged (69 items)
+### Untagged (68 items)
 
 Items without a `[needs: ...]` tag. Consider adding one to enable batch triage.
 
@@ -70,7 +70,6 @@ Items without a `[needs: ...]` tag. Consider adding one to enable batch triage.
 | ts-convert-to-databricks-mv | #4 | `filter:` string not scanned by the dangling-reference cascade | OPEN |
 | ts-convert-to-databricks-mv | #5 | Measure-attribution DFS mis-attributes condition-first formula measures | OPEN |
 | ts-convert-to-databricks-mv | #6 | `source.`-prefix in a single-source MV's `filter:`/exprs needs live verification | OPEN |
-| ts-convert-to-databricks-mv | #7 | 2-argument `{0}`-template SQL pass-through form is not implemented | OPEN |
 | ts-convert-to-databricks-mv | #8 | Live numeric fidelity of the codified emit path | OPEN |
 | ts-convert-to-dbt | #2 | Legacy MetricFlow spec (semantic_models.yml) | OPEN |
 | ts-convert-to-dbt | #13 | Column Security Rules (CSR) not in Table TML | OPEN |
