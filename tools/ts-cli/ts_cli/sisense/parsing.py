@@ -20,7 +20,7 @@ Verified JSON shapes (live Sisense Cloud trial, standalone converter):
 """
 from __future__ import annotations
 
-from ts_cli.sisense.allowlist import (dashboard_filter_unsupported, dashboard_unsupported, datamodel_unsupported,
+from ts_cli.sisense.allowlist import (blox_text, dashboard_filter_unsupported, dashboard_unsupported, datamodel_unsupported,
                                      drill_unsupported, relation_problem, table_physical, table_unsupported,
                                      widget_info, widget_unsupported)
 
@@ -424,6 +424,10 @@ def _widget_extras(widget: dict) -> dict:
     if wtype == "richtexteditor":
         content = style.get("content") or {}
         extras["richtext"] = {"html": content.get("html") or "", "bg_color": content.get("bgColor") or ""}
+    text = blox_text(widget)
+    if text is not None:            # a BloX banner that plots nothing reads as rich text
+        extras["text_card"] = True
+        extras["richtext"] = {"html": text, "bg_color": ""}
     drill = widget.get("drillToDashboardConfig") or {}
     targets = _drill_targets(drill)
     if targets:
