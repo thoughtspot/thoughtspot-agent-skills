@@ -1,0 +1,85 @@
+import copy
+
+import pytest
+from ts_cli.semantic_sync.missing import MISSING, is_missing, normalise, same
+
+
+@pytest.mark.parametrize("v", [None, "", "   ", [], MISSING])
+def test_missing_forms(v):
+    assert is_missing(v)
+
+
+@pytest.mark.parametrize("v", [0, False, "x", ["a"]])
+def test_values_are_not_missing(v):
+    assert not is_missing(v)
+
+
+def test_default_fills_absent_aggregation_for_measure():
+    assert normalise("properties.aggregation", MISSING, column_type="MEASURE") == "SUM"
+
+
+def test_absent_and_default_are_equal():
+    assert same("properties.index_type", MISSING, "DEFAULT")
+    assert same("properties.is_hidden", None, False)
+
+
+def test_zero_differs_from_missing():
+    assert not same("description", 0, None)
+
+
+def test_lists_compare_as_sets():
+    assert same("properties.synonyms", ["b", "a"], ["a", " b"])
+
+
+# --- beyond the brief's minimum: edges later tasks rely on ---
+
+def test_missing_is_a_singleton_that_survives_copying():
+    assert copy.copy(MISSING) is MISSING
+    assert copy.deepcopy({"k": MISSING})["k"] is MISSING
+
+
+def test_normalise_returns_the_sentinel_for_every_missing_form():
+    for v in (None, "", "  ", [], MISSING):
+        assert normalise("description", v) is MISSING
+
+
+def test_aggregation_default_applies_only_to_measures():
+    assert normalise("properties.aggregation", None, column_type="ATTRIBUTE") is MISSING
+    assert normalise("properties.aggregation", None) is MISSING
+    assert not same("properties.aggregation", None, "SUM", column_type="ATTRIBUTE")
+    assert same("properties.aggregation", None, "SUM", column_type="MEASURE")
+
+
+def test_present_values_pass_through_normalise_unchanged():
+    assert normalise("properties.aggregation", "AVERAGE", column_type="MEASURE") == "AVERAGE"
+    assert normalise("properties.is_hidden", True) is True
+    assert normalise("description", 0) == 0
+
+
+def test_a_present_value_differs_from_the_default_when_it_is_not_the_default():
+    assert not same("properties.index_type", MISSING, "DONT_INDEX")
+    assert not same("properties.is_hidden", None, True)
+
+
+def test_all_missing_forms_are_the_same_as_each_other():
+    assert same("description", None, "")
+    assert same("properties.synonyms", [], MISSING)
+
+
+def test_list_comparison_keeps_case():
+    assert not same("properties.synonyms", ["Revenue"], ["revenue"])
+
+
+def test_list_comparison_ignores_duplicates_and_detects_differences():
+    assert same("properties.synonyms", ["a", "a ", "b"], ["b", "a"])
+    assert not same("properties.synonyms", ["a", "b"], ["a"])
+
+
+def test_scalars_compare_by_equality():
+    assert same("description", "Net sales", "Net sales")
+    assert not same("description", "Net sales", "Gross sales")
+
+
+def test_lists_of_unhashable_items_compare_in_order():
+    assert same("joins", [{"a": 1}], [{"a": 1}])
+    assert not same("joins", [{"a": 1}], [{"a": 2}])
