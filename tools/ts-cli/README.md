@@ -3787,10 +3787,17 @@ carries `create: true`, no table TML is written and `--connection` becomes unnec
 **Output:** a summary JSON on stdout (the only stdout output — diagnostics are
 on stderr): `model_name`, `model_file`, `table_files`, `connection`, `tables[]`,
 `columns` (`attributes`/`measures`), `formula_count`, `window_measures[]`,
-`skipped[]`, `name_renames`, `filter_applied`, `spotter_enabled`,
+`skipped[]`, `name_renames`, `filter_applied`, `source_identity`, `spotter_enabled`,
 `existing_guid`, `invariant_findings[]`, `lint_findings[]`, `import_status`
 (`not_requested`|`dry_run`|`imported`|`failed`), `model_guid`, and
 `import_error` (only when `import_status` is `failed`).
+
+`source_identity` is `{"source": "databricks", "formulas": {formula id: MV name},
+"columns": {column name: MV name}}`: the Metric View dimension or measure `name` each
+emitted formula and physical column came from, whatever its display title. Every formula
+in the Model TML is listed once; the MV `filter:` formula is listed as `__filter__`, and a
+duplicate measure promoted to a formula under its own MV name. `ts semantic merge
+--identity` reads it, so a formula renamed in the Metric View keeps its ThoughtSpot id.
 
 TML files are always written to `--output-dir` even when invariant/lint
 findings are non-empty, so the user can inspect what was generated.
