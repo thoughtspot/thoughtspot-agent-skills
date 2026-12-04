@@ -154,3 +154,14 @@ the obj_id. Other punctuation (`_`, `-`, `.`, `&`, `/`) is unverified, and two M
 carried custom obj_ids. The `--target-model` path is unaffected (it uses the exported obj_id); the
 derived path (`--model-fqn`, every converter) may still mis-bind a name with other punctuation.
 Fix by sampling server-generated obj_ids for those characters.
+
+## #10 — UNION of timestamps in a hand-written SQL view — KNOWN (Snowflake)
+
+When a Sisense cube is rebuilt as a ThoughtSpot SQL view (a custom table, or several Sisense
+tables unioned into one event table), Snowflake refuses a `UNION` whose branches mix
+`TIMESTAMP_NTZ` with `TIMESTAMP_TZ`/`TIMESTAMP_LTZ` columns; casting every timestamp branch to
+`::TIMESTAMP_NTZ` fixed it on a production Snowflake migration (2026-11-26). Not reproduced on
+ps-internal (no active Snowflake connection there). Databricks does not fail: a `UNION ALL` of
+`TIMESTAMP` and `TIMESTAMP_NTZ` returns `TIMESTAMP` (probed 2026-11-26), but the values are
+then read in the session time zone, so cast there too when the sources disagree. The CLI emits
+no SQL view, so this is guidance in SKILL.md (Step 1), not a converter change.

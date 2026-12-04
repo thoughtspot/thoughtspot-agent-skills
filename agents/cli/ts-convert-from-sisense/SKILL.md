@@ -83,6 +83,13 @@ JAQL subset. Window / time-intelligence / population-stats / R are flagged NEEDS
 never faked. `--lower-db-table` lowercases `db_table` for Databricks (folds unquoted names).
 Read `mapping.json`.
 
+#### When a Sisense table becomes a hand-written SQL view
+The CLI does not emit SQL views. When you rebuild a Sisense custom table or cube as a
+ThoughtSpot SQL view that `UNION`s timestamp columns from several sources, cast every
+timestamp branch to one type. On Snowflake use `::TIMESTAMP_NTZ`: a union mixing NTZ with
+TZ/LTZ columns fails there. On Databricks the union succeeds but reads the values in the
+session time zone, so cast there too when the sources disagree (open-item #10).
+
 ### Step 2 — Validate & import the model
 
 > **R1 — approve any change of meaning.** If a converted formula was edited by hand during this
