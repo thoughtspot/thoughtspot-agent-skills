@@ -1,0 +1,48 @@
+"""Which properties each item kind carries, and which of them each source supplies
+(design: "What a source can supply"). A property a source does not supply is
+ThoughtSpot's to keep in modes b and c, however the source's build leaves it. Pure data,
+stdlib only."""
+from __future__ import annotations
+
+_COLUMN_PROPERTIES = (
+    "name",
+    "description",
+    "properties.synonyms",
+    "properties.column_type",
+    "properties.aggregation",
+    "properties.index_type",
+    "properties.is_hidden",
+    "properties.ai_context",
+    "properties.format_pattern",
+    "properties.currency_type",
+)
+
+# Dotted property paths per item kind, read and written with bundle.get_path / set_path.
+ITEM_PROPERTIES: dict[str, tuple[str, ...]] = {
+    "column": _COLUMN_PROPERTIES,
+    "formula": _COLUMN_PROPERTIES + ("expr",),
+    "join": ("on", "type", "cardinality"),
+    "model": ("description", "properties.spotter_config", "properties.join_progressive"),
+    "instructions": ("text",),
+}
+
+_DATABRICKS_COLUMN = frozenset({
+    "name",
+    "description",
+    "properties.synonyms",
+    "properties.column_type",
+    "properties.aggregation",
+    "properties.currency_type",
+})
+
+# source -> item kind -> the property paths that source supplies. Every kind is present
+# for every source, so a lookup never needs a default. Phase 2 adds "snowflake".
+SUPPLIES: dict[str, dict[str, frozenset[str]]] = {
+    "databricks": {
+        "column": _DATABRICKS_COLUMN,
+        "formula": _DATABRICKS_COLUMN | {"expr"},
+        "join": frozenset({"on", "type", "cardinality"}),
+        "model": frozenset({"description"}),
+        "instructions": frozenset(),
+    },
+}

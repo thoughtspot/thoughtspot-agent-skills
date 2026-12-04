@@ -1,0 +1,214 @@
+"""A bundle: one Model TML document, its Table TMLs and its Spotter instructions, with the
+Model's mergeable parts indexed as items by a stable key (design: "Matching"). Pure
+functions, stdlib only.
+
+Keys: `column:{column_id}`, `formula:{id}`, `join:{source}->{with}`, `model`,
+`instructions`. A display name is never part of a key, so a renamed column keeps its key.
+
+`Item.props` holds the raw value at every path in `ITEM_PROPERTIES[kind]`, `MISSING` when
+the key is absent. Nothing is normalised here; that is the merge's job.
+
+`Item.raw` is a deep copy: editing it never changes `Bundle.model`. Its shape per kind:
+
+- column: the `columns[]` entry.
+- formula: the surfacing `columns[]` entry (so `name`, `description` and `properties.*`
+  are the column's), plus `expr` from the `formulas[]` entry and that whole entry under
+  `FORMULA_ENTRY`. `split_formula` turns it back into the two entries. A formula no
+  column surfaces reads `name` and `properties` from its `formulas[]` entry.
+- join: the `joins[]` entry. Its source table is in the key only.
+- model: the `model` mapping without `columns`, `formulas` and `model_tables`.
+- instructions: `{"text": [...]}`, or `{}` when there are none.
+"""
+from __future__ import annotations
+
+import copy
+from dataclasses import dataclass
+
+from ts_cli.semantic_sync.missing import MISSING
+from ts_cli.semantic_sync.supplies import ITEM_PROPERTIES
+
+# Where a formula item's raw keeps its whole `formulas[]` entry, for split_formula.
+FORMULA_ENTRY = "_formula_entry"
+
+_MODEL_ITEM_EXCLUDES = ("columns", "formulas", "model_tables")
+
+
+@dataclass
+class Item:
+    kind: str
+    key: str
+    name: str
+    props: dict[str, object]
+    raw: dict
+
+
+@dataclass
+class Bundle:
+    model: dict  # the whole Model TML document: `guid` (when known) and `model`
+    tables: list[dict]  # Table TML documents
+    instructions: list[str] | None
+    items: dict[str, Item]
+    guid: str | None
+
+
+def get_path(raw: dict, path: str):
+    """The value at dotted `path`, or `MISSING` when any step is absent or not a mapping."""
+    node = raw
+    for part in path.split("."):
+        if not isinstance(node, dict) or part not in node:
+            return MISSING
+        node = node[part]
+    return node
+
+
+def set_path(raw: dict, path: str, value) -> None:
+    """Set dotted `path` in place, creating parent mappings. Setting `MISSING` deletes the
+    key, and any parent mapping that deletion leaves empty; an absent key is a no-op."""
+    parts = path.split(".")
+    if value is MISSING:
+        _delete_path(raw, parts)
+        return
+    node = raw
+    for part in parts[:-1]:
+        child = node.get(part)
+        if child is None:
+            child = node[part] = {}
+        elif not isinstance(child, dict):
+            raise ValueError(f"cannot set {path!r}: {part!r} holds a {type(child).__name__}")
+        node = child
+    node[parts[-1]] = value
+
+
+def _delete_path(node: dict, parts: list[str]) -> None:
+    head = parts[0]
+    if not isinstance(node, dict) or head not in node:
+        return
+    if len(parts) == 1:
+        del node[head]
+        return
+    child = node[head]
+    _delete_path(child, parts[1:])
+    if isinstance(child, dict) and not child:
+        del node[head]
+
+
+def split_formula(raw: dict) -> tuple[dict, dict | None]:
+    """A formula item's raw back to its `formulas[]` entry and its surfacing `columns[]`
+    entry (None when no column surfaces it). The formula takes the item's `expr`, and its
+    `name` follows the item's name, as a surfaced formula is named after its column."""
+    formula = copy.deepcopy(raw[FORMULA_ENTRY])
+    for path in ("name", "expr"):
+        set_path(formula, path, get_path(raw, path))
+    if "formula_id" not in raw:
+        return formula, None
+    column = {k: copy.deepcopy(v) for k, v in raw.items() if k not in ("expr", FORMULA_ENTRY)}
+    return formula, column
+
+
+def bundle_from_export(items: list[dict], instructions: list[str] | None = None) -> Bundle:
+    """A bundle from `ts tml export --parse` output: the one item whose `type` is `model`,
+    plus every `table` item. Other object types are ignored."""
+    models = [it for it in items if it.get("type") == "model"]
+    if len(models) != 1:
+        found = sorted({str(it.get("type")) for it in items}) or ["nothing"]
+        raise ValueError(
+            f"expected exactly one model item in the export, found {len(models)} "
+            f"(types found: {', '.join(found)})")
+    doc = models[0]["tml"]
+    tables = [copy.deepcopy(it["tml"]) for it in items if it.get("type") == "table"]
+    guid = models[0].get("guid") or doc.get("guid") or None
+    return _build(doc, tables, instructions, guid)
+
+
+def bundle_from_tml(doc: dict, identity: dict | None = None) -> Bundle:
+    """A bundle from a `build-model` Model TML document (no Tables, no instructions).
+    `identity` is the build summary's `source_identity`; a formula id it names that the
+    document lacks means the two files are from different builds, so it raises."""
+    bundle = _build(doc, [], None, doc.get("guid") or None)
+    if identity:
+        unknown = sorted(fid for fid in (identity.get("formulas") or {})
+                         if f"formula:{fid}" not in bundle.items)
+        if unknown:
+            raise ValueError("source identity names formulas the Model TML does not have: "
+                             + ", ".join(unknown))
+    return bundle
+
+
+def _build(doc: dict, tables: list[dict], instructions, guid) -> Bundle:
+    if not isinstance(doc, dict) or not isinstance(doc.get("model"), dict):
+        raise ValueError("not a Model TML document: no 'model' mapping at the root")
+    doc = copy.deepcopy(doc)
+    model = doc["model"]
+    items: dict[str, Item] = {}
+    for item in (*_column_and_formula_items(model), *_join_items(model)):
+        if item.key in items:
+            raise ValueError(f"two Model entries share the key {item.key!r}")
+        items[item.key] = item
+    model_raw = {k: copy.deepcopy(v) for k, v in model.items() if k not in _MODEL_ITEM_EXCLUDES}
+    items["model"] = _item("model", "model", str(model.get("name", "")), model_raw)
+    instr_raw = {} if instructions is None else {"text": list(instructions)}
+    items["instructions"] = _item("instructions", "instructions", "Spotter instructions",
+                                  instr_raw)
+    return Bundle(model=doc, tables=tables,
+                  instructions=None if instructions is None else list(instructions),
+                  items=items, guid=guid)
+
+
+def _item(kind: str, key: str, name: str, raw: dict) -> Item:
+    props = {path: get_path(raw, path) for path in ITEM_PROPERTIES[kind]}
+    return Item(kind=kind, key=key, name=name, props=props, raw=raw)
+
+
+def _formulas_by_id(model: dict) -> dict[str, dict]:
+    formulas = {}
+    for f in model.get("formulas") or []:
+        fid = f.get("id") or f.get("name")
+        if fid in formulas:
+            raise ValueError(f"two Model entries share the key 'formula:{fid}'")
+        formulas[fid] = f
+    return formulas
+
+
+def _formula_item(fid: str, formula: dict, column: dict | None) -> Item:
+    if column is not None:
+        raw = copy.deepcopy(column)
+    else:
+        raw = {k: copy.deepcopy(formula[k]) for k in ("name", "properties") if k in formula}
+    if "expr" in formula:
+        raw["expr"] = formula["expr"]
+    raw[FORMULA_ENTRY] = copy.deepcopy(formula)
+    return _item("formula", f"formula:{fid}", str(raw.get("name", fid)), raw)
+
+
+def _column_and_formula_items(model: dict) -> list[Item]:
+    formulas = _formulas_by_id(model)
+    surfacing: dict[str, dict] = {}
+    items = []
+    for col in model.get("columns") or []:
+        if "column_id" in col:
+            items.append(_item("column", f"column:{col['column_id']}", str(col.get("name", "")),
+                               copy.deepcopy(col)))
+        elif "formula_id" in col:
+            fid = col["formula_id"]
+            if fid in surfacing:
+                raise ValueError(f"formula {fid!r} is surfaced by two columns: "
+                                 f"{surfacing[fid].get('name')!r} and {col.get('name')!r}")
+            surfacing[fid] = col
+        else:
+            raise ValueError(f"column {col.get('name')!r} has neither column_id nor formula_id")
+    dangling = sorted(set(surfacing) - set(formulas))
+    if dangling:
+        raise ValueError("columns name formulas the Model does not have: " + ", ".join(dangling))
+    items.extend(_formula_item(fid, f, surfacing.get(fid)) for fid, f in formulas.items())
+    return items
+
+
+def _join_items(model: dict) -> list[Item]:
+    items = []
+    for table in model.get("model_tables") or []:
+        source = table.get("id") or table.get("alias") or table.get("name")
+        for join in table.get("joins") or []:
+            dest = join.get("with")
+            items.append(_item("join", f"join:{source}->{dest}", f"{source} -> {dest}",
+                               copy.deepcopy(join)))
+    return items
