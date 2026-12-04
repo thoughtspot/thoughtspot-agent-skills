@@ -265,20 +265,46 @@ def test_formula_surfaced_by_several_columns(n):
     assert column == b.model["model"]["columns"][3]
 
 
-def test_split_formula_unsurfaced_writes_back_every_prop():
+def test_split_formula_unsurfaced_writes_back_formula_entry_paths_only():
     doc = model_doc(columns=[])
     doc["model"]["formulas"][0]["properties"] = {"column_type": "MEASURE"}
     raw = _export_bundle(doc).items["formula:formula_Order Count"].raw
     set_path(raw, "name", "Orders")
-    set_path(raw, "description", "Edited")
     set_path(raw, "properties.column_type", "ATTRIBUTE")
-    set_path(raw, "properties.synonyms", ["orders"])
     set_path(raw, "expr", "count ( [ORDERS::ORDER_ID] )")
     formula, column = split_formula(raw)
     assert column is None
     assert formula == {"id": "formula_Order Count", "name": "Orders",
-                       "expr": "count ( [ORDERS::ORDER_ID] )", "description": "Edited",
-                       "properties": {"column_type": "ATTRIBUTE", "synonyms": ["orders"]}}
+                       "expr": "count ( [ORDERS::ORDER_ID] )",
+                       "properties": {"column_type": "ATTRIBUTE"}}
+
+
+@pytest.mark.parametrize("path, value", [
+    ("description", "Edited"),
+    ("properties.aggregation", "SUM"),
+    ("properties.synonyms", ["orders"]),
+    ("properties.ai_context", "ctx"),
+])
+def test_split_formula_unsurfaced_column_only_value_raises(path, value):
+    raw = _export_bundle(model_doc(columns=[])).items["formula:formula_Order Count"].raw
+    set_path(raw, path, value)
+    with pytest.raises(ValueError, match=f"formula_Order Count.*{path}"):
+        split_formula(raw)
+
+
+def test_split_formula_unsurfaced_keeps_unchanged_pre_existing_value():
+    doc = model_doc(columns=[])
+    doc["model"]["formulas"][0]["properties"] = {"column_type": "MEASURE",
+                                                 "is_hidden": True}
+    raw = _export_bundle(doc).items["formula:formula_Order Count"].raw
+    set_path(raw, "name", "Orders")
+    set_path(raw, "properties.synonyms", [])  # a missing form, not a value
+    formula, _ = split_formula(raw)
+    assert formula["properties"] == {"column_type": "MEASURE", "is_hidden": True}
+    assert formula["name"] == "Orders"
+    set_path(raw, "properties.is_hidden", False)  # changed: not the value read
+    with pytest.raises(ValueError, match="properties.is_hidden"):
+        split_formula(raw)
 
 
 def test_split_formula_unsurfaced_cleared_prop_is_removed():

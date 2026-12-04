@@ -32,7 +32,7 @@ from __future__ import annotations
 import copy
 from dataclasses import dataclass
 
-from ts_cli.semantic_sync.missing import MISSING
+from ts_cli.semantic_sync.missing import MISSING, is_missing
 from ts_cli.semantic_sync.supplies import ITEM_PROPERTIES
 
 # Private keys on a formula item's raw, for split_formula: the whole `formulas[]` entry,
@@ -41,6 +41,9 @@ FORMULA_ENTRY = "_formula_entry"
 NAME_FOLLOWS = "_formula_name_follows_column"
 _PRIVATE_KEYS = (FORMULA_ENTRY, NAME_FOLLOWS)
 _UNSURFACED_KEYS = ("name", "description", "properties")
+# The item paths a `formulas[]` entry can hold (schema: thoughtspot-model-tml.md
+# "formulas[] fields"); every other item path belongs on a `columns[]` entry.
+_FORMULA_ENTRY_PATHS = ("name", "expr", "properties.column_type")
 
 _MODEL_ITEM_EXCLUDES = ("columns", "formulas", "model_tables")
 
@@ -108,7 +111,10 @@ def split_formula(raw: dict) -> tuple[dict, dict | None]:
     """A formula item's raw back to its `formulas[]` entry and its first surfacing
     `columns[]` entry (None when no column surfaces it), reversing the read:
 
-    - no column: every prop the item read from the formula entry is written back to it;
+    - no column: the entry takes the item's `name`, `expr` and `properties.column_type`,
+      the only item paths a `formulas[]` entry can hold. Any other path keeps what the
+      entry carried when read; a value there that the entry did not carry raises
+      ValueError, as it has no valid place without a column;
     - with a column: the entry takes `expr`; its `name` follows the item's only if it
       equalled the column's name when read; its own `properties.column_type`, when it
       carries one, is kept in step with the item's.
@@ -116,7 +122,8 @@ def split_formula(raw: dict) -> tuple[dict, dict | None]:
     formula = copy.deepcopy(raw[FORMULA_ENTRY])
     set_path(formula, "expr", get_path(raw, "expr"))
     if "formula_id" not in raw:
-        for path in ITEM_PROPERTIES["formula"]:
+        _check_unsurfaced(raw, formula)
+        for path in _FORMULA_ENTRY_PATHS:
             set_path(formula, path, copy.deepcopy(get_path(raw, path)))
         return formula, None
     if raw.get(NAME_FOLLOWS):
@@ -126,6 +133,19 @@ def split_formula(raw: dict) -> tuple[dict, dict | None]:
     column = {k: copy.deepcopy(v) for k, v in raw.items()
               if k != "expr" and k not in _PRIVATE_KEYS}
     return formula, column
+
+
+def _check_unsurfaced(raw: dict, entry: dict) -> None:
+    """Raise when an unsurfaced formula's item holds a column-only value its `formulas[]`
+    entry did not carry at read time."""
+    for path in ITEM_PROPERTIES["formula"]:
+        if path in _FORMULA_ENTRY_PATHS:
+            continue
+        value = get_path(raw, path)
+        if not is_missing(value) and value != get_path(entry, path):
+            fid = entry.get("id") or entry.get("name")
+            raise ValueError(f"formula {fid!r} has no surfacing column, so {path!r} "
+                             "has nowhere valid to go")
 
 
 def bundle_from_export(items: list[dict], instructions: list[str] | None = None) -> Bundle:
