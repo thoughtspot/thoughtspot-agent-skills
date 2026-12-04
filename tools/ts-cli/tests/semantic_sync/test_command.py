@@ -8,6 +8,7 @@ from __future__ import annotations
 
 import copy
 import json
+import os
 import re
 from pathlib import Path
 
@@ -19,6 +20,8 @@ from ts_cli.tml_common import dump_tml_yaml
 
 from runners import msg_runner, runner  # noqa: E402  (BL-139: one definition, see runners.py)
 from tests.semantic_sync.fixtures import MODEL_GUID, export_items, model_doc, table_doc
+# aliased so pytest does not collect the class a second time here
+from tests.test_databricks_build_model import TestGoldenEcommerce as _GoldenEcommerce
 
 OTHER_GUID = "00000000-0000-4000-8000-00000000a999"
 SOURCE_NAME = "acme.sales.orders_mv"
@@ -60,10 +63,11 @@ def _source_doc(count_title: str = "Order Count") -> dict:
     return doc
 
 
-def _identity(count_title: str = "Order Count") -> dict:
-    return {"source": "databricks",
-            "formulas": {f"formula_{count_title}": "order_count", PER_ORDER_ID: "amount_per_order"},
-            "columns": {"Amount": "amount"}}
+def _identity(count_title: str = "Order Count", *, mv_filter: bool = False) -> dict:
+    formulas = {f"formula_{count_title}": "order_count", PER_ORDER_ID: "amount_per_order"}
+    if mv_filter:  # the build names the Metric View's filter formula __filter__
+        formulas["formula_MV Filter"] = "__filter__"
+    return {"source": "databricks", "formulas": formulas, "columns": {"Amount": "amount"}}
 
 
 def _summary(identity: dict) -> dict:
@@ -131,7 +135,7 @@ def _tml(path: Path, doc: dict) -> Path:
 
 
 def _merge(tmp: Path, proposed: dict, current: dict, *extra, identity=None, mode="b",
-           out="merged", run=runner, summary=True):
+           out="merged", run=runner, summary=True, tables=("ORDERS", "CUSTOMERS")):
     """Run `ts semantic merge` on these documents; the result and the output directory."""
     identity = _identity() if identity is None else identity
     inputs = tmp / f"{out}-in"
@@ -140,8 +144,7 @@ def _merge(tmp: Path, proposed: dict, current: dict, *extra, identity=None, mode
             "--identity", str(_json(inputs / "summary.json",
                                     _summary(identity) if summary else identity)),
             "--current", str(_json(inputs / "current.json",
-                                   export_items(current, (table_doc("ORDERS"),
-                                                          table_doc("CUSTOMERS"))))),
+                                   export_items(current, [table_doc(t) for t in tables]))),
             "--source", "databricks", "--mode", mode, "--output-dir", str(tmp / out), *extra]
     return run.invoke(app, args), tmp / out
 
@@ -182,6 +185,10 @@ def _row(report: dict, key: str, prop: str) -> dict | None:
 
 def _column(doc: dict, column_id: str) -> dict:
     return next(c for c in doc["model"]["columns"] if c.get("column_id") == column_id)
+
+
+def _assert_no_outputs(out: Path) -> None:
+    assert not [name for name in OUTPUTS if (out / name).exists()]
 
 
 def _assert_no_rows(report: dict) -> None:
@@ -306,6 +313,67 @@ def test_an_identity_naming_a_formula_the_model_lacks_exits_1(tmp_path):
     assert "formula_Gone" in result.output
 
 
+def test_an_identity_missing_a_formula_matched_by_expression_exits_1(tmp_path):
+    # ThoughtSpot holds Rev; the source's Revenue matches it by expression, with no base.
+    # Named by nothing, Revenue would keep its own id in next-base, and the next merge
+    # would overwrite Per's [formula_Rev] with a dangling [formula_Revenue]
+    current = _formula_doc([
+        {"id": "formula_Rev", "name": "Rev", "expr": "sum ( [ORDERS::AMOUNT] )"},
+        {"id": "formula_Per", "name": "Per",
+         "expr": "[formula_Rev] / count ( [ORDERS::ORDER_ID] )"}])
+    proposed = _formula_doc([
+        {"id": "formula_Revenue", "name": "Revenue", "expr": "sum ( [ORDERS::AMOUNT] )"},
+        {"id": "formula_Per Order", "name": "Per Order",
+         "expr": "[formula_Revenue] / count ( [ORDERS::ORDER_ID] )"}], guid=None)
+    identity = {"source": "databricks", "formulas": {"formula_Per Order": "per_order"}}
+    result, out = _merge(tmp_path, proposed, current, *PROFILE, identity=identity,
+                         run=msg_runner)
+    assert result.exit_code == 1 and "Traceback" not in result.output
+    lines = [line for line in result.output.splitlines() if line.strip()]
+    assert len(lines) == 1 and "formula_Revenue" in lines[0]
+    assert "formula_Per Order" not in lines[0]
+    _assert_no_outputs(out)
+
+
+def test_an_identity_missing_a_new_formula_exits_1(tmp_path):
+    # The source retitled metric a from B to A and added a new B the identity misses:
+    # next-base would hold two formula_B, and every record would fail until it is fixed
+    old_b = {"id": "formula_B", "name": "B", "expr": "sum ( [ORDERS::AMOUNT] )"}
+    _ok(_record_create(tmp_path, _formula_doc([old_b], guid=None),
+                       identity={"source": "databricks", "formulas": {"formula_B": "a"}}))
+    proposed = _formula_doc([
+        {"id": "formula_A", "name": "A", "expr": "sum ( [ORDERS::AMOUNT] )"},
+        {"id": "formula_B", "name": "B", "expr": "max ( [ORDERS::AMOUNT] )"}], guid=None)
+    result, out = _merge(tmp_path, proposed, _formula_doc([old_b]), *PROFILE,
+                         identity={"source": "databricks", "formulas": {"formula_A": "a"}},
+                         run=msg_runner)
+    assert result.exit_code == 1
+    assert "formula_B" in result.output and "formula_A" not in result.output
+    _assert_no_outputs(out)
+
+
+def test_record_create_refuses_an_identity_missing_a_formula(tmp_path, store_root):
+    identity = _identity()
+    del identity["formulas"][PER_ORDER_ID]
+    result = _record_create(tmp_path, _source_doc(), identity=identity, run=msg_runner)
+    assert result.exit_code == 1 and PER_ORDER_ID in result.output
+    assert not store_root.exists()
+
+
+def test_malformed_overrides_exit_1_with_one_line(tmp_path):
+    for n, entry in enumerate((
+            "not a mapping",
+            {"item_key": [AMOUNT], "property": "description", "take": "current"},
+            {"item_key": AMOUNT, "property": {"path": "description"}, "take": "current"},
+            {"item_key": AMOUNT, "property": "description", "take": "both"})):
+        overrides = _json(tmp_path / f"overrides-{n}.json", [entry])
+        result, _ = _merge(tmp_path, _source_doc(), _imported(_source_doc()),
+                           "--overrides", str(overrides), run=msg_runner, out=f"o{n}")
+        assert result.exit_code == 1, (entry, result.output)
+        lines = [line for line in result.output.splitlines() if line.strip()]
+        assert len(lines) == 1 and "--overrides" in lines[0], (entry, result.output)
+
+
 def test_profile_and_base_must_be_given_correctly(tmp_path):
     for extra in (("--profile", "dev"), ("--org", "Primary"),
                   (*PROFILE, "--base", str(tmp_path / "store.json"))):
@@ -315,7 +383,7 @@ def test_profile_and_base_must_be_given_correctly(tmp_path):
         assert "--profile" in result.output
 
 
-def test_report_errors_exit_2_after_writing_every_file(tmp_path):
+def test_report_errors_exit_3_after_writing_every_file(tmp_path):
     # Revenue was deleted in ThoughtSpot, so mode b does not re-add it, but the source's new
     # Share formula references it
     revenue = {"id": "formula_Revenue", "name": "Revenue", "expr": "sum ( [ORDERS::AMOUNT] )"}
@@ -326,12 +394,56 @@ def test_report_errors_exit_2_after_writing_every_file(tmp_path):
     result, out = _merge(tmp_path, _formula_doc([revenue, share], guid=None),
                          _formula_doc([]), *PROFILE, identity=identity)
 
-    assert result.exit_code == 2
+    assert result.exit_code == 3
     report = json.loads(result.stdout)
     assert report["has_base"] is True
     assert len(report["errors"]) == 1 and "formula_Revenue" in report["errors"][0]
     assert sorted(p.name for p in out.iterdir()) == sorted(OUTPUTS)
     assert _read(out, "merge-report.json") == report
+
+
+def test_a_usage_error_exits_2_and_prints_nothing_on_stdout(tmp_path):
+    result = runner.invoke(app, ["semantic", "merge", "--proposed", "p.tml"])
+    assert result.exit_code == 2 and result.stdout == ""
+
+
+@pytest.mark.parametrize("failure", ("unknown source", "unreadable current"))
+def test_a_failed_merge_leaves_none_of_an_earlier_runs_outputs(tmp_path, failure):
+    result, out = _merge(tmp_path, _source_doc(), _imported(_source_doc()))
+    _ok(result)
+    (out / "unrelated.txt").write_text("kept", encoding="utf-8")
+    inputs = tmp_path / "merged-in"
+    args = ["semantic", "merge", "--proposed", str(inputs / "ACME_SALES.model.tml"),
+            "--identity", str(inputs / "summary.json"),
+            "--current", str(tmp_path / "missing.json"),
+            "--source", "snowflake" if failure == "unknown source" else "databricks",
+            "--output-dir", str(out)]
+    assert msg_runner.invoke(app, args).exit_code == 1
+    _assert_no_outputs(out)
+    assert (out / "unrelated.txt").read_text(encoding="utf-8") == "kept"
+
+
+@pytest.mark.parametrize("step", ("writing", "renaming"))
+def test_an_os_error_part_way_leaves_none_of_the_outputs(tmp_path, monkeypatch, step):
+    # the third file fails: the first two must not stay behind under their final names
+    real_write, real_replace = Path.write_text, os.replace
+
+    def write_text(path, *args, **kwargs):
+        if step == "writing" and "merge-report.json" in path.name:
+            raise OSError("No space left on device")
+        return real_write(path, *args, **kwargs)
+
+    def replace(src, dst):
+        if step == "renaming" and Path(dst).name == "merge-report.json":
+            raise OSError("No space left on device")
+        return real_replace(src, dst)
+
+    monkeypatch.setattr(Path, "write_text", write_text)
+    monkeypatch.setattr(os, "replace", replace)
+    result, out = _merge(tmp_path, _source_doc(), _imported(_source_doc()), run=msg_runner)
+    assert result.exit_code == 1
+    assert "No space left on device" in result.output and "Traceback" not in result.output
+    assert list(out.iterdir()) == []  # no final file and no temporary one
 
 
 # --- merge: the base -----------------------------------------------------------------------
@@ -345,6 +457,17 @@ def test_a_base_for_another_model_is_ignored_with_a_warning(tmp_path):
     assert result.exit_code == 0, result.output
     warnings = [line for line in result.output.splitlines() if OTHER_GUID in line]
     assert len(warnings) == 1 and MODEL_GUID in warnings[0] and "two-way" in warnings[0]
+    assert _read(out, "merge-report.json")["has_base"] is False
+
+
+def test_a_base_file_is_ignored_with_a_warning_when_the_export_has_no_guid(tmp_path):
+    _ok(_record_create(tmp_path, _source_doc(), guid=OTHER_GUID))
+    stored = store_path("dev", "Primary", OTHER_GUID)
+    result, out = _merge(tmp_path, _source_doc(), _source_doc(), "--base", str(stored),
+                         run=msg_runner)
+    assert result.exit_code == 0, result.output
+    warnings = [line for line in result.output.splitlines() if "--base" in line]
+    assert len(warnings) == 1 and "guid" in warnings[0] and "two-way" in warnings[0]
     assert _read(out, "merge-report.json")["has_base"] is False
 
 
@@ -428,7 +551,7 @@ def _mode_a(tmp_path, *extra, out="merged"):
     current = _filter_doc(_imported(_source_doc()), [SCOPED])
     _column(current, "ORDERS::AMOUNT").setdefault("properties", {})["ai_context"] = "ctx"
     result, _ = _merge(tmp_path, _filter_doc(_source_doc(), [F]), current, *extra, mode="a",
-                       out=out)
+                       out=out, identity=_identity(mv_filter=True))
     return _ok(result)
 
 
@@ -450,6 +573,25 @@ def test_confirm_clear_and_overrides_leave_nothing_pending(tmp_path):
     report = _mode_a(tmp_path, "--overrides", str(overrides), out="overridden")
     keys = {(p["item_key"], p["property"]) for p in report["pending_clears"]}
     assert (AMOUNT, "properties.ai_context") not in keys and ("model", "filters") in keys
+
+
+def test_mode_a_rerun_of_a_databricks_build_has_no_pending_clears(tmp_path):
+    # O-1: the build writes index_type DONT_INDEX on every formula measure, so Databricks
+    # supplies it, and an unchanged rerun in mode a has nothing to clear
+    proposed, _ = _GoldenEcommerce()._build()
+    formulas = {f["id"]: f["id"] for f in proposed["model"]["formulas"]}
+    formulas["formula_MV Filter"] = "__filter__"
+    identity = {"source": "databricks", "formulas": formulas}
+    index_types = [c["properties"].get("index_type") for c in proposed["model"]["columns"]]
+    assert "DONT_INDEX" in index_types  # what the build writes on a formula measure
+    _ok(_record_create(tmp_path, proposed, identity=identity))
+    result, out = _merge(tmp_path, proposed, _imported(proposed), *PROFILE, mode="a",
+                         identity=identity, tables=())
+    _assert_no_rows(_ok(result))
+    _ok(_record_next(out / "next-base.json"))
+    result, _ = _merge(tmp_path, proposed, _reexport(out / "merged.model.tml"), *PROFILE,
+                       mode="a", identity=identity, tables=(), out="rerun")
+    _assert_no_rows(_ok(result))
 
 
 # --- record: inputs ------------------------------------------------------------------------
@@ -482,6 +624,13 @@ def test_record_reports_a_record_the_store_would_discard(tmp_path, store_root):
     result = _record_next(_json(tmp_path / "bad.json", next_base), run=msg_runner)
     assert result.exit_code == 1
     assert "identity" in result.output and "Traceback" not in result.output
+    assert not store_root.exists()
+
+
+@pytest.mark.parametrize("guid", ("", "   "), ids=("empty", "whitespace"))
+def test_record_refuses_a_blank_model_guid(tmp_path, store_root, guid):
+    result = _record_create(tmp_path, _source_doc(), guid=guid, run=msg_runner)
+    assert result.exit_code == 1 and "--model-guid" in result.output
     assert not store_root.exists()
 
 

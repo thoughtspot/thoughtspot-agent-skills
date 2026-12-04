@@ -15,7 +15,9 @@ Design: docs/superpowers/specs/2026-12-04-semantic-sync-design.md.
 """
 from __future__ import annotations
 
+import contextlib
 import json
+import os
 from collections import Counter
 from dataclasses import dataclass
 from pathlib import Path
@@ -26,7 +28,7 @@ import yaml
 
 from ts_cli.commands.tml import parse_edoc
 from ts_cli.semantic_sync.bundle import Bundle, build_bundle, bundle_from_export, bundle_from_tml
-from ts_cli.semantic_sync.merge import merge_bundles, rewrite_formula_ids
+from ts_cli.semantic_sync.merge import TAKES, merge_bundles, rewrite_formula_ids
 from ts_cli.semantic_sync.resolve import MODES
 from ts_cli.semantic_sync.store import load_store, save_store, store_path
 from ts_cli.semantic_sync.supplies import SUPPLIES
@@ -36,10 +38,11 @@ app = typer.Typer(
     help="Three-way merge of a re-converted source Model with ThoughtSpot's edits (offline).",
     no_args_is_help=True)
 
-# Exit codes for `merge`. A Typer usage error (a missing or unknown option) also exits 2,
-# but prints nothing on stdout; exit 2 from the merge always prints the report.
+# Exit codes for `merge`. 2 is Click's usage error, which prints nothing on stdout.
 EXIT_FAILED = 1
-EXIT_REPORT_ERRORS = 2
+EXIT_REPORT_ERRORS = 3
+OUTPUTS = ("merged.model.tml", "merged-instructions.json", "merge-report.json",
+           "merged-identity.json", "next-base.json")
 
 NEXT_BASE_SCHEMA = 1
 _NEXT_BASE_KEYS = ("source", "proposed_tml", "instructions", "identity")
@@ -62,10 +65,6 @@ def _fail(message: str) -> NoReturn:
     """One line on stderr, then exit 1: never a traceback."""
     typer.echo("ts semantic: " + " ".join(str(message).splitlines()), err=True)
     raise typer.Exit(EXIT_FAILED)
-
-
-def _note(message: str) -> None:
-    typer.echo(message, err=True)
 
 
 def _json_text(data) -> str:
@@ -141,21 +140,52 @@ def _read_instructions(path: str | None, label: str) -> list[str] | None:
     return data
 
 
+def _override_problem(entry) -> str | None:
+    if not isinstance(entry, dict):
+        return f"{entry!r} is not a mapping"
+    for field in ("item_key", "property"):
+        if not isinstance(entry.get(field), str):
+            return f"{field} {entry.get(field)!r} is not a string"
+    if entry.get("take") not in TAKES:
+        return f"take {entry.get('take')!r} is not one of {', '.join(TAKES)}"
+    return None
+
+
 def _read_overrides(path: str | None) -> list | None:
     if path is None:
         return None
     data = _read_json(path, "--overrides")
     if not isinstance(data, list):
         _fail(f"--overrides {path} is not a JSON list of {{item_key, property, take}}")
+    for number, entry in enumerate(data, 1):
+        problem = _override_problem(entry)
+        if problem:
+            _fail(f"--overrides {path}: entry {number}: {problem}")
     return data
 
 
-def _proposed_bundle(path: str, identity: dict, instructions) -> Bundle:
-    doc = _read_model_tml(path, "--proposed")
+def _named_bundle(doc: dict, identity: dict, path: str) -> Bundle:
+    """The proposed bundle, when `identity` names every formula in it and nothing else: a
+    formula it does not name keeps its proposed id in next-base whatever id ThoughtSpot
+    holds, so the next merge could not track it."""
     try:
         bundle = bundle_from_tml(doc, identity)  # raises when the two are from other builds
-        if instructions is None:
-            return bundle
+    except _BAD_INPUT as exc:
+        _fail(f"--proposed {path}: {exc}")
+    unnamed = sorted(key.removeprefix("formula:") for key, item in bundle.items.items()
+                     if item.kind == "formula"
+                     and key.removeprefix("formula:") not in identity["formulas"])
+    if unnamed:
+        _fail(f"--identity names no source name for these formulas of --proposed {path}: "
+              + ", ".join(unnamed))
+    return bundle
+
+
+def _proposed_bundle(path: str, identity: dict, instructions) -> Bundle:
+    bundle = _named_bundle(_read_model_tml(path, "--proposed"), identity, path)
+    if instructions is None:
+        return bundle
+    try:
         return build_bundle(bundle.model, [], instructions, bundle.guid)
     except _BAD_INPUT as exc:
         _fail(f"--proposed {path}: {exc}")
@@ -198,15 +228,16 @@ def _check_base_options(profile, org, base) -> None:
 
 
 def _base_path(profile, org, base_file, current_guid) -> Path | None:
-    if base_file is not None:
-        return Path(base_file)
-    if profile is None:
+    if base_file is None and profile is None:
         return None
-    if not current_guid:
-        _note("semantic-sync: the current export carries no Model guid, so there is no "
-              "last-sync record to look up; the merge is two-way.")
+    if not current_guid:  # nothing to look a record up by, or to check --base against
+        typer.echo("semantic-sync: " + (
+            "the current export carries no Model guid, so there is no last-sync record to "
+            "look up; the merge is two-way." if base_file is None else
+            f"warning: the current export carries no Model guid to check --base {base_file} "
+            "against; ignoring it, so the merge is two-way."), err=True)
         return None
-    return store_path(profile, org, current_guid)
+    return Path(base_file) if base_file is not None else store_path(profile, org, current_guid)
 
 
 def _load_base(profile, org, base_file, current_guid) -> tuple[Bundle | None, dict | None]:
@@ -218,8 +249,9 @@ def _load_base(profile, org, base_file, current_guid) -> tuple[Bundle | None, di
         return None, None
     base, base_identity = loaded
     if base.guid and current_guid and base.guid != current_guid:
-        _note(f"semantic-sync: warning: the last-sync record at {path} is for Model "
-              f"{base.guid}, not {current_guid}; ignoring it, so the merge is two-way.")
+        typer.echo(f"semantic-sync: warning: the last-sync record at {path} is for Model "
+                   f"{base.guid}, not {current_guid}; ignoring it, so the merge is two-way.",
+                   err=True)
         return None, None
     return base, base_identity
 
@@ -232,11 +264,9 @@ def _with_guid(doc: dict, guid: str) -> dict:
 
 
 def _next_base(inputs: _MergeInputs, merged_identity: dict, source: str) -> dict:
-    """The base `record --next-base` saves: the source's proposed Model with its formula
-    ids, and the `[formula_x]` references to them, rewritten to the merged ids, and the
-    guid of the Model it is the base for. The id map joins the identity (proposed id ->
-    source name) to the merged identity (source name -> merged id), so a formula the
-    identity does not name keeps its proposed id."""
+    """The base `record --next-base` saves: the source's proposed Model, its formula ids
+    and `[formula_x]` references rewritten to the merged ids (the identity, naming every
+    formula, joined to the merged identity), stamped with the current Model's guid."""
     names = inputs.identity["formulas"]
     id_map = {pid: merged_identity[name] for pid, name in names.items()
               if merged_identity.get(name) not in (None, pid)}
@@ -247,12 +277,31 @@ def _next_base(inputs: _MergeInputs, merged_identity: dict, source: str) -> dict
             "instructions": inputs.proposed_instructions, "identity": merged_identity}
 
 
+def _clear_outputs(out_dir: Path) -> None:
+    """Remove an earlier merge's files from --output-dir: a failed merge leaves none."""
+    for path in (out_dir / name for name in OUTPUTS):
+        try:
+            path.unlink(missing_ok=True)
+        except NotADirectoryError:
+            return  # --output-dir is a file: writing to it fails, and says so
+        except OSError as exc:
+            _fail(f"cannot remove {path}, left by an earlier merge: {exc}")
+
+
 def _write_outputs(out_dir: Path, texts: dict[str, str]) -> None:
+    """Each file to a temporary name in --output-dir, then each renamed into place. An
+    OSError part-way removes what was written, so no file is left under its final name."""
+    temps = {name: out_dir / f".{name}.tmp" for name in texts}
     try:
         out_dir.mkdir(parents=True, exist_ok=True)
         for name, text in texts.items():
-            (out_dir / name).write_text(text, encoding="utf-8")
+            temps[name].write_text(text, encoding="utf-8")
+        for name, temp in temps.items():
+            os.replace(temp, out_dir / name)
     except OSError as exc:
+        for path in (*temps.values(), *(out_dir / name for name in texts)):
+            with contextlib.suppress(OSError):
+                path.unlink(missing_ok=True)
         _fail(f"cannot write to --output-dir {out_dir}: {exc}")
 
 
@@ -303,20 +352,21 @@ def merge(
 ) -> None:
     """Merge the source's proposed Model into ThoughtSpot's current Model. Offline.
 
-    Writes merged.model.tml (to lint and import), merged-instructions.json,
-    merge-report.json, merged-identity.json and next-base.json (for `ts semantic record
-    --next-base` once the import succeeds) to --output-dir. Prints the report JSON,
-    pending_clears included, to stdout and the console report to stderr. With neither
-    --profile/--org nor --base, or with no usable record, the merge is two-way.
+    Removes an earlier merge's files from --output-dir, then writes merged.model.tml (to
+    lint and import), merged-instructions.json, merge-report.json, merged-identity.json
+    and next-base.json (for `ts semantic record --next-base` once the import succeeds).
+    Prints the report JSON to stdout and the console report to stderr. With neither
+    --profile/--org nor --base, or no usable record, the merge is two-way.
 
-    Exit codes: 0, merged. 1, nothing written: an unreadable input, an unknown --source
-    or --mode, or a merge error (two columns sharing a display name, a filter naming no
-    column, an override naming no row), told in one line on stderr. 2, every file written
-    and the report printed, but the report lists errors the import would reject (a
-    formula referencing a formula id the merged Model lacks): override or fix them before
-    importing. A usage error (a missing or unknown option) also exits 2, printing nothing
-    on stdout.
+    Exit codes: 0, merged. 1, none of the five files written: an unreadable input, an
+    unknown --source or --mode, an identity that does not name every formula, or a merge
+    error (two columns sharing a display name, a filter naming no column, an override
+    naming no row), told in one line on stderr. 2, a usage error (a missing or unknown
+    option), nothing on stdout. 3, every file written and the report printed, but the
+    report lists errors the import would reject (a formula referencing a formula id the
+    merged Model lacks): override or fix them before importing.
     """
+    _clear_outputs(Path(output_dir))
     _check_choice("--source", source, sorted(SUPPLIES))
     _check_choice("--mode", mode, MODES)
     _check_base_options(profile, org, base)
@@ -341,8 +391,8 @@ def merge(
     typer.echo(report_text, nl=False)
     typer.echo(report.render_console(), err=True, nl=False)
     if report.errors:
-        _note(f"ts semantic: the merged Model has {len(report.errors)} error(s) the import "
-              "would reject; override or fix them before importing.")
+        typer.echo(f"ts semantic: the merged Model has {len(report.errors)} error(s) the "
+                   "import would reject; override or fix them before importing.", err=True)
         raise typer.Exit(EXIT_REPORT_ERRORS)
 
 
@@ -372,10 +422,8 @@ def _update_record(path: str) -> dict:
     data = _read_json(path, "--next-base")
     problem = _next_base_problem(data)
     if problem:
-        _fail(f"--next-base {path} is not a next-base.json `ts semantic merge` wrote: "
-              f"{problem}")
-    return {"proposed_tml": data["proposed_tml"], "instructions": data["instructions"],
-            "identity": data["identity"], "source": data["source"]}
+        _fail(f"--next-base {path} is not a next-base.json from ts semantic merge: {problem}")
+    return {key: data[key] for key in _NEXT_BASE_KEYS}
 
 
 def _create_record(proposed: str, identity: str, instructions) -> dict:
@@ -383,10 +431,7 @@ def _create_record(proposed: str, identity: str, instructions) -> dict:
     inverse of the build's `formulas` map."""
     ids = _read_identity(identity, None)
     doc = _read_model_tml(proposed, "--proposed")
-    try:
-        bundle_from_tml(doc, ids)
-    except _BAD_INPUT as exc:
-        _fail(f"--proposed {proposed}: {exc}")
+    _named_bundle(doc, ids, proposed)
     return {"proposed_tml": doc,
             "instructions": _read_instructions(instructions, "--instructions"),
             "identity": {name: fid for fid, name in ids["formulas"].items()},
@@ -432,9 +477,12 @@ def record(
     formula ids are the proposed ones. Writes
     ~/.claude/semantic-sync/{profile}/{org}/{model guid}.json ($TS_SEMANTIC_SYNC_HOME
     replaces the root) and prints {"store": path}. Exits 1, saving nothing, on an
-    unreadable input, a next-base for another Model, or a record the store would discard.
+    unreadable input, a blank --model-guid, an identity that misses a formula, a
+    next-base for another Model, or a record the store would discard.
     """
     _check_record_options(next_base, proposed, identity, instructions)
+    if not model_guid.strip():
+        _fail("--model-guid is blank: give the imported Model's guid")
     if next_base is not None:
         rec, label = _update_record(next_base), f"--next-base {next_base}"
     else:

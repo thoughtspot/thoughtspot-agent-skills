@@ -3992,14 +3992,14 @@ ts semantic merge \
 | Option | Required | Meaning |
 |---|---|---|
 | `--proposed` | yes | The source's Model TML, as `ts databricks build-model` writes it without `--profile` |
-| `--identity` | yes | The build-model summary JSON; its `source_identity` is read. The object alone works too: `{"source", "formulas": {formula id: source name}, "columns"}` |
+| `--identity` | yes | The build-model summary JSON; its `source_identity` is read. The object alone works too: `{"source", "formulas": {formula id: source name}, "columns"}`. It must name every formula in `--proposed`, or the merge exits 1 naming the ones it misses |
 | `--current` | yes | ThoughtSpot's Model now: the `ts tml export {guid} --fqn --associated --parse` output |
 | `--source` | yes | The source platform, `databricks`. Any other value exits 1 |
 | `--mode` | no | `a`, `b` (the default) or `c`, below |
 | `--profile`, `--org` | no | Read the base from the last-sync store for this profile, Org and the current Model's guid. Give both or neither |
 | `--base` | no | Read the base from this store file instead. Not with `--profile`/`--org` |
 | `--instructions-current`, `--instructions-proposed` | no | Spotter instructions, each a JSON list of strings |
-| `--overrides` | no | A JSON list of `{"item_key", "property", "take"}`, `take` being `current` or `proposed`; one per report row decided |
+| `--overrides` | no | A JSON list of `{"item_key", "property", "take"}`: `item_key` and `property` strings, `take` being `current` or `proposed`; one per report row decided |
 | `--confirm-clear` | no | Mode a: clear the values listed in `pending_clears`. Without it they are kept |
 | `--output-dir` | yes | Where the five output files go |
 
@@ -4015,7 +4015,9 @@ For what the source supplies:
 
 The base is the record `ts semantic record` saved at the last sync. With no base the
 merge is two-way, so who changed what cannot be told. A record whose Model guid differs
-from the current Model's is ignored, with a warning.
+from the current Model's is ignored, with a warning. When the current export has no Model
+guid, there is nothing to check a record against: `--profile`/`--org` look nothing up,
+and `--base` is ignored with a warning.
 
 #### Output files
 
@@ -4026,8 +4028,13 @@ In `--output-dir`:
 | `merged.model.tml` | The merged Model, to lint and import with `--no-create-new` |
 | `merged-instructions.json` | The merged Spotter instructions, a list or `null` |
 | `merge-report.json` | The report, as printed on stdout |
-| `merged-identity.json` | `{source name: formula id}` in the merged Model |
+| `merged-identity.json` | `{source name: formula id}`, the identity `next-base.json` carries. An entry can name a formula the merged Model lacks, such as one deleted in ThoughtSpot that mode b did not add back |
 | `next-base.json` | The base `ts semantic record --next-base` saves once the import succeeds |
+
+Before it reads any input, the merge removes these five files if an earlier merge left
+them in `--output-dir`. It writes each to a temporary name, then renames them into place.
+If writing fails part-way, none of the five is left under its final name. So after any
+exit 1, there is nothing in `--output-dir` to import by mistake.
 
 #### The report
 
@@ -4040,10 +4047,9 @@ mode a dropped. `pending_clears` lists the `{"item_key", "property"}` mode a kee
 #### Exit codes
 
 - `0`: merged.
-- `1`: nothing written. An unreadable input, an unknown `--source` or `--mode`, or a merge error, told in one line on stderr. I.e. two columns share a display name, a filter names no column, or an override names no row.
-- `2`: every file written and the report printed, but `errors` is not empty. I.e. a formula references a formula id the merged Model lacks. Override or fix it before importing.
-
-A usage error, such as a missing option, also exits 2 but prints nothing on stdout.
+- `1`: none of the five files written. The cause is told in one line on stderr: an unreadable input, an unknown `--source` or `--mode`, an identity that does not name every formula, a malformed `--overrides`, or a merge error. A merge error is two columns sharing a display name, a filter naming no column, or an override naming no row.
+- `2`: a usage error, such as a missing option. Nothing is printed on stdout.
+- `3`: every file written and the report printed, but `errors` is not empty. I.e. a formula references a formula id the merged Model lacks. Override or fix it before importing.
 
 ### `ts semantic record`
 
@@ -4077,8 +4083,13 @@ ts semantic record --proposed ./tml_out/ACME_SALES.model.tml --identity summary.
 
 It writes `~/.claude/semantic-sync/{profile}/{org}/{model guid}.json`, mode 0600, and
 prints `{"store": "<path>"}`. An absolute `$TS_SEMANTIC_SYNC_HOME` replaces the root. It
-exits 1 and saves nothing on an unreadable input, a `next-base.json` for another Model,
-or a record the store would discard.
+exits 1 and saves nothing in these cases:
+
+- an unreadable input;
+- a blank `--model-guid`;
+- on the create path, an identity that does not name every formula;
+- a `next-base.json` for another Model;
+- a record the store would discard.
 
 ---
 

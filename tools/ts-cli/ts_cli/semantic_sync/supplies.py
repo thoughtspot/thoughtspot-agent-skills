@@ -44,7 +44,9 @@ _DATABRICKS_COLUMN = frozenset({
 SUPPLIES: dict[str, dict[str, frozenset[str]]] = {
     "databricks": {
         "column": _DATABRICKS_COLUMN,
-        "formula": _DATABRICKS_COLUMN | {"expr"},
+        # build-model writes index_type DONT_INDEX on every formula measure and leaves a
+        # formula attribute at the default (databricks/mv_build_model.py, _column_props)
+        "formula": _DATABRICKS_COLUMN | {"expr", "properties.index_type"},
         "formula_column": frozenset(),
         "join": frozenset({"on", "type", "cardinality"}),
         # build-model writes the Metric View's filter and always sets join_progressive
