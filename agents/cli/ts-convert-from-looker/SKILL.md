@@ -45,7 +45,7 @@ inline strategy + label-vs-name decisions, or chart-type + layout preferences.
 | [references/step-10-liveboard-generation.md](references/step-10-liveboard-generation.md) | Step 10 dashboard field list, chart-type mapping, search-query/layout detail, full Liveboard TML template, filter mapping, migration-details format |
 | [references/migration-report-format.md](references/migration-report-format.md) | Step 11 migration summary console block and `.md` report structure (Migrate mode) |
 | [references/audit-mode-report.md](references/audit-mode-report.md) | Audit mode console report and `.md` report structure, including CLEAN/CAVEAT/BLOCKED classification rules |
-| [fixtures/skilltest-orders/skilltest_orders.model.lkml](fixtures/skilltest-orders/skilltest_orders.model.lkml) | Verified LookML fixture — input for re-testing the skill |
+| [fixtures/skilltest-orders/skilltest_orders.model.lkml](fixtures/skilltest-orders/skilltest_orders.model.lkml) | Verified LookML fixture — input for re-testing the skill. Its `completed_order_count` measure (a filtered `count_distinct`, added for BL-553) has not been run live yet |
 
 ---
 
@@ -239,8 +239,9 @@ Map each LookML dimension `type:` to a ThoughtSpot `column_type` — most types 
 ### Measures → ThoughtSpot formulas
 
 Map each LookML measure `type:` to a ThoughtSpot formula and `column_type` —
-`sum`/`count`/`average`/`max`/`min` map directly, `count_distinct` MUST use
-`unique count()` (never `aggregation: COUNT_DISTINCT` — Invariant I5), a derived
+`sum`/`count`/`average`/`max`/`min` map directly (`count` counts the view's primary-key
+column), `count_distinct` MUST use `unique count()` (a filtered one `unique_count_if`, §4b;
+never `aggregation: COUNT_DISTINCT` — Invariant I5), a derived
 `number` measure needs SQL translation (§4a), and `list` is **unsupported** (omit + log).
 Full mapping table: [references/step-4-measure-translation.md](references/step-4-measure-translation.md).
 
@@ -258,8 +259,10 @@ expression untranslatable: `../../shared/mappings/looker/lookml-to-ts-formula-tr
 A LookML measure's `filters:` block (e.g. `filters: [order_status: "Complete"]`) becomes the
 `*_if` variant of the measure's own aggregation, with the filter condition inlined and
 multiple conditions AND-ed together: `count_distinct` → `unique_count_if` (never `count_if`,
-which counts rows, not distinct values), `count` → `count_if`, `sum` → `sum_if`,
-`average` → `average_if`. Worked example:
+which counts rows, not distinct values), `count` → `count_if` over the view's primary-key
+column, `sum` → `sum_if`, `average` → `average_if`, `max` → `max_if`, `min` → `min_if`; any
+other `type:` (`median`, `percentile`, `sum_distinct`, …) is NEEDS REVIEW (surface it and
+list it in Step 7.5), never the nearest `*_if`. Worked example:
 [references/step-4-measure-translation.md](references/step-4-measure-translation.md)
 "§4b — Filtered measures".
 
@@ -428,7 +431,7 @@ Run through all 8 invariants:
 - [ ] **I2** — No `aggregation:` key inside any `formulas[]` entry
 - [ ] **I3** — Every formula-based MEASURE column has `index_type: DONT_INDEX`
 - [ ] **I4** — `joins[]` entries use only `with:`, `'on':`, `type:`, `cardinality:` — no `id:` or `name:` on join entries. On `model_tables[]` entries, `id:` is optional; when present it must equal `name:` exactly.
-- [ ] **I5** — All count-distinct formulas use `unique count()` — search for `COUNT_DISTINCT` and remove any; a filtered `count_distinct` uses `unique_count_if`, never `count_if`
+- [ ] **I5** — An unfiltered `count_distinct` uses `unique count()` and a filtered one `unique_count_if` — search for `COUNT_DISTINCT` and remove any; a filtered `count_distinct` is never `count_if`, and never `unique count ( … )`, which drops the filter
 - [ ] **I6** — `connection.name:` is a display name string — no GUIDs
 - [ ] **I7** — No formula classified as untranslatable without opening the formula reference first
 - [ ] **I8** — No duplicate `column_id` values — each physical column appears in `columns[]` at most once
@@ -443,7 +446,7 @@ Additionally check:
 - `db_column_name:` present on every table column
 - No `fqn:` inside a `connection:` block
 - No `fqn:` on `model_tables[]` entries — use `name:` only (ThoughtSpot resolves by name in the batch)
-- `unique count()` present for all `count_distinct` measures (grep for `COUNT_DISTINCT`)
+- Every unfiltered `count_distinct` measure uses `unique count()` and every filtered one uses `unique_count_if` (grep for `COUNT_DISTINCT`). A `unique_count_if` is correct, not a violation: never "fix" it to `unique count ( … )`, which drops the filter
 - No circular `formula_id` references
 
 Report any violations to the user and fix before proceeding.
@@ -910,7 +913,7 @@ ThoughtSpot lowercases both sides of every string comparison (`=`, `!=`, `in { }
 
 | Version | Date | Summary |
 |---|---|---|
-| 1.0.9 | 2026-12-04 | **A filtered `count_distinct` maps to `unique_count_if`, not `count_if` (BL-553).** `count_if` counts matching rows, so on a key that repeats per row (an order id on an order-line table) the number came out too high with no error. Corrected in the mapping doc (§6, §6a), Step 3, Step 4 §4b, Step 5's SQL View example, the coverage matrix (row 45), the audit report and the I5 checklist line. Step 5's example also gains its `columns[]` entries (I1) and uses `!= null` in place of `not is_null(…)`, which open item #13 records as rejected. |
+| 1.0.9 | 2026-12-04 | **A filtered `count_distinct` maps to `unique_count_if`, not `count_if` (BL-553).** `count_if` counts matching rows, so on a key that repeats per row (an order id on an order-line table) the number came out too high with no error. Corrected in the mapping doc (§6, §6a), Step 3, Step 4 §4b, Step 5's SQL View example, the coverage matrix (row 45), the audit report and the I5 checklist line. Step 5's example also gains its `columns[]` entries (I1) and uses `!= null` in place of `not is_null(…)`, which open item #13 records as rejected. The Step 7 and I5 checks, and `lookml-tml-rules.md`, now accept `unique_count_if` instead of reading it as a violation. A hand-written `COUNT(DISTINCT CASE WHEN … END)` maps to `unique_count_if`, never with `else 0`. A filtered `sum` has one form, `sum_if`. `count` counts the view's primary-key column. A filtered `max` / `min` maps to `max_if` / `min_if`; any other filtered type goes to review. The `skilltest-orders` fixture gains a filtered `count_distinct` and its expected translation. **Re-check** any Model converted with 1.0.8 or earlier that has a filtered distinct count: it may hold `count_if`. |
 | 1.0.8 | 2026-11-27 | **A change of meaning needs approval (R1, BL-640).** If a converted formula was edited by hand during the run to get past an import error, a lint finding or a number mismatch, and its meaning now differs from the source, the step before import lists each one (source, formula, the difference) and waits for the user to approve it. The rule is in `ts-model-conversion-invariants.md` R1. |
 | 1.0.7 | 2026-10-07 | Documents that string comparisons become case-insensitive in ThoughtSpot (BL-333, accepted). No behaviour change. |
 | 1.0.6 | 2026-10-06 | **`SUBSTR(col, pos, len)` mapping row corrected** (BL-340 class): SQL `SUBSTR` is 1-based and ThoughtSpot `substr` zero-based, so the identity row shifted every substring one character; it is now `substr ( [T::COL] , pos - 1 , len )` for a literal `pos` ≥ 1 (and `strlen` for the 2-argument form), with a `sql_string_op` pass-through for a `pos` ≤ 0 or a non-literal `pos` — the Snowflake / Databricks translators' rule |

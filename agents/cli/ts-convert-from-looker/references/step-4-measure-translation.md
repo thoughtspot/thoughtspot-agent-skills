@@ -25,7 +25,7 @@ classify, the §4c column-uniqueness rule, and the Invariant references) stays i
 | LookML `type:` | ThoughtSpot formula | column_type | Notes |
 |---|---|---|---|
 | `sum` | `sum ( [T::COL] )` | MEASURE | |
-| `count` | `count ( [T::COL] )` | MEASURE | |
+| `count` | `count ( [T::PK] )` | MEASURE | `[T::PK]` is the view's primary-key column (`primary_key: yes`); no primary key → NEEDS REVIEW, since `count` skips NULLs |
 | `count_distinct` | `unique count ( [T::COL] )` | MEASURE | Invariant I5: NEVER `aggregation: COUNT_DISTINCT` |
 | `average` | `average ( [T::COL] )` | MEASURE | |
 | `max` | `max ( [T::COL] )` | MEASURE | |
@@ -49,6 +49,7 @@ After inlining all `${}` references, translate the resulting SQL expression:
 | `NULLIF(a, 0)` (not in denominator) | `if ( a = 0 ) then null else a` |
 | SQL arithmetic | Direct TS arithmetic (`+`, `-`, `*`, `/`) |
 | `SUM(CASE WHEN cond THEN col END)` | `sum_if ( cond , [T::col] )` |
+| `COUNT(DISTINCT CASE WHEN cond THEN col END)` | `unique_count_if ( cond , [T::col] )` — also for `type: count_distinct` with `sql: CASE WHEN cond THEN ${id} END`. **Never write `else 0`** inside a distinct count: the 0 counts as one more distinct value |
 
 ## §4b — Filtered measures (`filters:` on measures)
 
@@ -68,8 +69,10 @@ unique_count_if ( [ORDER_FACT::ORDER_STATUS] = 'Complete' , [ORDER_FACT::ORDER_I
 ```
 
 The measure keeps its own aggregation; use the `*_if` variant that matches its `type:`:
-`count_distinct` → `unique_count_if`, `count` → `count_if`, `sum` → `sum_if`,
-`average` → `average_if`. **A filtered `count_distinct` is never `count_if`:** that counts
+`count_distinct` → `unique_count_if`, `count` → `count_if` over the view's primary-key
+column, `sum` → `sum_if`, `average` → `average_if`, `max` → `max_if`, `min` → `min_if`;
+any other `type:` (`median`, `percentile`, `sum_distinct`, …) is NEEDS REVIEW, never the
+nearest `*_if`. **A filtered `count_distinct` is never `count_if`:** that counts
 matching rows, not distinct values, so on a key that repeats per row the number comes out
 too high with no error (BL-553). Source and verification of `unique_count_if`:
 [lookml-to-ts-formula-translation.md](../../../shared/mappings/looker/lookml-to-ts-formula-translation.md) §6.

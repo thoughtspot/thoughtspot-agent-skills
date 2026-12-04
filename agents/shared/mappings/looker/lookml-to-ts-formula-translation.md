@@ -44,7 +44,7 @@ safe_divide ( sum ( [ORDER_FACT::NET_REVENUE] ) , unique count ( [ORDER_FACT::OR
 | LookML `type:` | ThoughtSpot formula | TS `column_type` | Notes |
 |----------------|--------------------|--------------------|-------|
 | `sum` | `sum ( [T::COL] )` | `MEASURE` | Standard sum |
-| `count` | `count ( [T::COL] )` | `MEASURE` | Includes nulls |
+| `count` | `count ( [T::PK] )` | `MEASURE` | `type: count` has no `sql:`: count the view's primary-key column (its `primary_key: yes` dimension), which is never NULL. If the view declares no primary key, NEEDS REVIEW: `count` skips NULLs, so another column can undercount |
 | `count_distinct` | `unique count ( [T::COL] )` | `MEASURE` | **Never** use `aggregation: COUNT_DISTINCT` — Invariant I5 |
 | `average` | `average ( [T::COL] )` | `MEASURE` | |
 | `max` | `max ( [T::COL] )` | `MEASURE` | |
@@ -94,6 +94,7 @@ safe_divide ( sum ( [ORDER_FACT::NET_REVENUE] ) , unique count ( [ORDER_FACT::OR
 |---------------------|---------------------|
 | `SUM(${TABLE}.COL)` | `sum ( [T::COL] )` |
 | `COUNT(DISTINCT ${TABLE}.COL)` | `unique count ( [T::COL] )` |
+| `COUNT(DISTINCT CASE WHEN cond THEN ${TABLE}.COL END)` | `unique_count_if ( cond , [T::COL] )` — same row as [ts-snowflake-formula-translation.md](../ts-snowflake/ts-snowflake-formula-translation.md) (`COUNT(DISTINCT CASE WHEN cond THEN x END)`). Applies in a `type: number` measure's `sql:` and to `type: count_distinct` with `sql: CASE WHEN cond THEN ${id} END`. **Never write `else 0`** (or any `else` but `null`) inside a distinct count: `unique count ( if cond then [T::COL] else 0 )` counts the 0 as one more distinct value |
 | `AVG(${TABLE}.COL)` | `average ( [T::COL] )` |
 | `MAX(${TABLE}.COL)` | `max ( [T::COL] )` |
 | `MIN(${TABLE}.COL)` | `min ( [T::COL] )` |
@@ -176,9 +177,15 @@ Pick the `*_if` variant that matches the measure's `type:`:
 | LookML `type:` with `filters:` | ThoughtSpot formula |
 |---|---|
 | `count_distinct` | `unique_count_if ( cond , [T::COL] )` |
-| `count` | `count_if ( cond , [T::COL] )` |
+| `count` | `count_if ( cond , [T::PK] )` — `[T::PK]` is the view's primary-key column (see §2) |
 | `sum` | `sum_if ( cond , [T::COL] )` |
 | `average` | `average_if ( cond , [T::COL] )` |
+| `max` | `max_if ( cond , [T::COL] )` |
+| `min` | `min_if ( cond , [T::COL] )` |
+
+Any other `type:` with `filters:` (`median`, `percentile`, `sum_distinct`, …) has no
+`*_if` that keeps its meaning: mark it NEEDS REVIEW (surface it to the user and list it in
+Step 7.5's gaps review), never the nearest `*_if`.
 
 **A filtered `count_distinct` is `unique_count_if`, never `count_if`.** Looker generates
 `COUNT(DISTINCT CASE WHEN cond THEN col END)`; `count_if` counts every matching row, so on
@@ -206,10 +213,15 @@ ThoughtSpot — use `unique_count_if`:
 unique_count_if ( [ORDER_FACT::ORDER_STATUS] = 'Complete' , [ORDER_FACT::ORDER_ID] )
 ```
 
-For filtered sums, use `if...then...else` inside `sum`:
+A filtered `sum` uses `sum_if`, the one form for it:
 ```
-sum ( if [ORDER_FACT::ORDER_STATUS] = 'Complete' then [ORDER_FACT::NET_REVENUE] else 0 )
+sum_if ( [ORDER_FACT::ORDER_STATUS] = 'Complete' , [ORDER_FACT::NET_REVENUE] )
 ```
+`sum_if` is `SUM(CASE WHEN cond THEN x END)` with no ELSE
+([ts-snowflake-formula-translation.md](../ts-snowflake/ts-snowflake-formula-translation.md)),
+so a group where no row matches returns NULL, not 0. Open question, not checkable from this
+repo: whether Looker wraps a `type: sum` in `COALESCE(…, 0)`, which would make such a group
+0 in Looker.
 
 ---
 
@@ -285,7 +297,7 @@ ThoughtSpot search query or formula:
 | I2 | No `aggregation:` key inside `formulas[]` blocks |
 | I3 | `index_type: DONT_INDEX` on any computed numeric measure column |
 | I4 | Join `id` must exactly equal join `name` |
-| I5 | `count_distinct` → `unique count()` formula, NEVER `aggregation: COUNT_DISTINCT` |
+| I5 | `count_distinct` → `unique count()` formula (a filtered one → `unique_count_if`, §6), NEVER `aggregation: COUNT_DISTINCT` |
 | I6 | Connection referenced by name, not GUID |
 | I7 | Check ThoughtSpot formula reference before declaring a pattern untranslatable |
 | I8 | No duplicate `column_id` values across the entire `columns[]` list |
@@ -320,6 +332,25 @@ ThoughtSpot formula:
 unique count ( [ORDER_FACT::ORDER_ID] )
 ```
 `column_type: MEASURE` — Invariant I5 applies; do NOT use `aggregation: COUNT_DISTINCT`.
+
+---
+
+### `completed_order_count` (`type: count_distinct` with `filters:`)
+```ruby
+# LookML
+measure: completed_order_count {
+  type: count_distinct
+  sql: ${TABLE}.ORDER_ID ;;
+  filters: [order_status: "Complete"]
+}
+# order_status is a dimension: sql: ${TABLE}.ORDER_STATUS
+```
+ThoughtSpot formula (§6 — a filtered `count_distinct` is `unique_count_if`, never `count_if`
+and never `unique count ( [ORDER_FACT::ORDER_ID] )`, which drops the filter):
+```
+unique_count_if ( [ORDER_FACT::ORDER_STATUS] = 'Complete' , [ORDER_FACT::ORDER_ID] )
+```
+`column_type: MEASURE`, `index_type: DONT_INDEX` (Invariant I3); Invariant I5 applies.
 
 ---
 

@@ -115,7 +115,7 @@ are roughly ordered by value÷effort.
 | BL-460 | Tableau: unknown functions pass through verbatim and are dropped unreported — generic survivor catch | PARTIAL — catch + UNION done 2026-11-08 (ts-cli 0.211.0); remains: mappings after a live check, wrong-arity and nested-LOD survivors, RANK_*/RUNNING_* conversion, 2026-12-31 |
 | ~~BL-545~~ | ~~from-powerbi / from-qlik run `ts tml lint` and `ts tml import` with positional files, which both commands reject, so neither converter has a working lint gate~~ | DONE (2026-11-08) |
 | BL-599 | Qlik `Count(DISTINCT …)` inside a larger expression is emitted untranslated, marked Migrated | 2027-01-15 |
-| ~~BL-553~~ | ~~Looker filtered `count_distinct` maps to `count_if` (counts rows, not distinct values)~~ | DONE (2026-12-04 — this PR) |
+| ~~BL-553~~ | ~~Looker filtered `count_distinct` maps to `count_if` (counts rows, not distinct values)~~ | DONE (2026-12-04 — the PR that shipped `ts-convert-from-looker` 1.0.9) |
 | BL-554 | Snowflake SV parser drops every dimension when a view has a root-level LOD fact | 2026-12-31 |
 | BL-677 | to-databricks-mv refuses every real `sql_*_op` pass-through (wrong names, one-arg form only); from-MV Models cannot round-trip | 2026-12-18 |
 | BL-676 | MV count or sum of a literal over a partitioned LOD dimension translates and counts groups, not rows | 2026-12-31 |
@@ -3805,6 +3805,7 @@ from-looker (shipped 2026-07-09) has an undated `ALLOWLIST` exemption in
 check_smoke_tests.py; this backlog item is the dated exit that exemption's comment
 should reference. Author `tools/smoke-tests/smoke_ts_convert_from_looker.py` on the
 first live LookML verification (needs a LookML fixture project).
+The smoke test must assert that the fixture's filtered `count_distinct`, `completed_order_count`, translates to `unique_count_if ( [ORDER_FACT::ORDER_STATUS] = 'Complete' , [ORDER_FACT::ORDER_ID] )` and not `count_if` (BL-553).
 
 **Target:** 2027-01-31 (was "first live-verification pass against a real or fixture Looker project"; dated 2026-12-04 per the 2026-12-03 full audit, finding 6.2, since an event-style target is never checked).
 
@@ -17453,7 +17454,7 @@ Each is a doc or template fix unless noted. None is known to produce a wrong num
 
 **Target:** 2026-12-31. *(Re-dated 2026-12-04: the 2026-11-30 target lapsed with the item not started; all four Looker docs still map a filtered distinct count to `count_if`; the fix is doc-only plus a skill PATCH bump. No change in scope.)*
 
-**Done (2026-12-04, this PR — `ts-convert-from-looker` 1.0.9).** A filtered `count_distinct` now maps to `unique_count_if ( cond , col )` in the mapping doc (§6, §6a), Step 3, Step 4 §4b, Step 5's SQL View example, coverage-matrix row 45, the audit report and the I5 checklist; §6 gives the `*_if` variant for each filtered `type:`. `unique_count_if` is in `thoughtspot-formula-patterns.md` "Conditional Aggregates" and was live-probed 2026-10-08 (Power BI mapping doc) and 2026-11-18 (`ts-recipe-answer-period-comparison` open item #4). Step 5's example gained its `columns[]` entries (I1) and `!= null` in place of `not is_null(…)`. Doc-only: no `ts_cli` code translates LookML, so nothing emitted the wrong form.
+**Done (2026-12-04, the PR that shipped `ts-convert-from-looker` 1.0.9).** A filtered `count_distinct` now maps to `unique_count_if ( cond , col )` in the mapping doc (§6, §6a), Step 3, Step 4 §4b, Step 5's SQL View example, coverage-matrix row 45, the audit report and the I5 checklist; §6 gives the `*_if` variant for each filtered `type:`. `unique_count_if` is in `thoughtspot-formula-patterns.md` "Conditional Aggregates" and was live-probed 2026-10-08 (Power BI mapping doc) and 2026-11-18 (`ts-recipe-answer-period-comparison` open item #4). Step 5's example gained its `columns[]` entries (I1) and `!= null` in place of `not is_null(…)`. Doc-only: no `ts_cli` code translates LookML, but runs of the skill emitted `count_if` by following these docs, so a Model converted with skill 1.0.8 or earlier that has a filtered distinct count should be re-checked. The fixture `skilltest-orders` gained a filtered `count_distinct` (`completed_order_count`) and its expected `unique_count_if` translation (mapping doc §9); BL-115's smoke test must assert it.
 
 ## BL-554 — Snowflake SV: a root-level LOD fact makes `parse_sv_ddl` drop every real dimension `Tier 1`
 

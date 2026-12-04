@@ -6,6 +6,11 @@ view: order_fact {
     sql: ${TABLE}.ORDER_ID ;;
   }
 
+  dimension: order_status {
+    type: string
+    sql: ${TABLE}.ORDER_STATUS ;;
+  }
+
   dimension: customer_key {
     type: number
     hidden: yes
@@ -27,6 +32,12 @@ view: order_fact {
   measure: order_count {
     type: count_distinct
     sql: ${TABLE}.ORDER_ID ;;
+  }
+
+  measure: completed_order_count {
+    type: count_distinct
+    sql: ${TABLE}.ORDER_ID ;;
+    filters: [order_status: "Complete"]
   }
 
   measure: average_order_value {
