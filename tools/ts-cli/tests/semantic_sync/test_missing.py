@@ -83,3 +83,38 @@ def test_scalars_compare_by_equality():
 def test_lists_of_unhashable_items_compare_in_order():
     assert same("joins", [{"a": 1}], [{"a": 1}])
     assert not same("joins", [{"a": 1}], [{"a": 2}])
+
+
+# --- fix round 1: blank list items are dropped; strings compare stripped ---
+
+def test_a_list_of_only_blank_items_is_missing():
+    assert is_missing([" ", ""])
+    assert normalise("properties.synonyms", [" "]) is MISSING
+
+
+def test_blank_and_null_list_items_are_dropped():
+    assert same("properties.synonyms", ["a", " "], ["a"])
+    assert same("properties.synonyms", ["a", None], ["a"])
+    assert same("properties.synonyms", [" "], MISSING)
+
+
+def test_normalise_returns_the_cleaned_list():
+    assert normalise("properties.synonyms", [" b", None, "a ", ""]) == ["b", "a"]
+
+
+def test_unhashable_fallback_also_cleans():
+    assert same("joins", [{"a": 1}, None, " "], [{"a": 1}])
+
+
+def test_scalar_strings_compare_stripped():
+    assert same("description", "Net sales ", " Net sales")
+    assert not same("description", "Net sales", "net sales")
+
+
+def test_stripped_string_equals_a_filled_default():
+    assert same("properties.index_type", " DEFAULT", MISSING)
+    assert same("properties.aggregation", "SUM ", None, column_type="MEASURE")
+
+
+def test_normalise_keeps_a_string_as_written():
+    assert normalise("description", " Net sales ") == " Net sales "
