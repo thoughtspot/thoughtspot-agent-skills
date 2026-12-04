@@ -117,7 +117,7 @@ are roughly ordered by value÷effort.
 | BL-599 | Qlik `Count(DISTINCT …)` inside a larger expression is emitted untranslated, marked Migrated | 2027-01-15 |
 | BL-553 | Looker filtered `count_distinct` maps to `count_if` (counts rows, not distinct values) | 2026-12-31 |
 | BL-554 | Snowflake SV parser drops every dimension when a view has a root-level LOD fact | 2026-12-31 |
-| BL-677 | to-databricks-mv refuses every real `sql_*_op` pass-through (wrong names, one-arg form only); from-MV Models cannot round-trip | 2026-12-18 |
+| ~~BL-677~~ | ~~to-databricks-mv refuses every real `sql_*_op` pass-through (wrong names, one-arg form only); from-MV Models cannot round-trip~~ | DONE (2026-12-04, #786) |
 | BL-676 | MV count or sum of a literal over a partitioned LOD dimension translates and counts groups, not rows | 2026-12-31 |
 | BL-678 | SV direct many-to-many relationships imported as MANY_TO_ONE — left-side measures fan out silently | 2026-12-31 |
 | BL-679 | SV window PARTITION BY split on raw commas — an expression key becomes invented columns, reported TRANSLATED | 2026-12-31 |
@@ -20867,11 +20867,11 @@ and test both examples above.
 
 ## BL-677 — ts-convert-to-databricks-mv refuses every real `sql_*_op` pass-through `Tier 1`
 
-**Filed:** 2026-12-04. **Source:** `docs/audit/2026-12-03-full.md`, finding 9.1 (High). **Target:** 2026-12-18.
+**Filed:** 2026-12-04. **Source:** `docs/audit/2026-12-03-full.md`, finding 9.1 (High). **Status:** DONE (2026-12-04) in #786: the set matches the `sql_*_op` names in `thoughtspot-formula-patterns.md` (a test checks it), `{n}` binds to arguments, the mapping doc is corrected, and round-trip tests cover the from-translator's output. Follow-ups are BL-692. **Target:** 2026-12-18 (met).
 
 **What.** `databricks/mv_emit_sql.py:28` `PASSTHROUGH_FN` lists `sql_str_op`, `sql_number_op` and `sql_datetime_op`, which do not exist, and lacks `sql_double_op` and `sql_date_time_op`. (`sql_time_op` is named only in `ts-model-conversion-invariants.md:991`, not in `thoughtspot-formula-patterns.md`, the catalogue the test below reads; settle which document is the source before relying on it.) `_emit_passthrough` accepts exactly one argument, while every from-converter emits the template form with bound arguments (PT2). So a Model from `ts-convert-from-databricks-mv` with a pass-through cannot round-trip: each such column goes to the Unmapped report. `ts-databricks-formula-translation.md:91-96` calls the template form "auto-translated", and :264-271 lists the same wrong names.
 
-**Do.** Fix the set and bind `{n}` to arguments as the Snowflake to-direction does; correct the mapping doc; add a test that the set equals the `sql_*_op` names in `thoughtspot-formula-patterns.md`, and a round-trip test from the from-translator's output. In progress on branch `fix/mv-emit-passthrough` (2026-12-04).
+**Do.** Fix the set and bind `{n}` to arguments as the Snowflake to-direction does; correct the mapping doc; add a test that the set equals the `sql_*_op` names in `thoughtspot-formula-patterns.md`, and a round-trip test from the from-translator's output.
 
 ## BL-678 — Snowflake SV direct many-to-many relationships are imported as MANY_TO_ONE and fan out silently `Tier 1`
 
