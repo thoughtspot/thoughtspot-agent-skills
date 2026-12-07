@@ -94,7 +94,7 @@ STRUCTURAL: dict[str, tuple[str, str]] = {
         '"WARNING (advisory, not a failure) - {len(overdue)}',
         '"WARNING (advisory, not a failure) — {len(overdue)}'),
     "NOTE summary line removed": (
-        'out = [f"NOTE  backlog targets: {summary}"]', 'out = [f"Backlog targets: {summary}"]'),
+        'out = [f"NOTE  {label}: {summary}"]', 'out = [f"{label}: {summary}"]'),
     "GitHub Actions annotation removed": ("    if github_actions:\n", "    if False:\n"),
     "W1 unguarded": (
         "    except Exception as exc:  # noqa: BLE001 - advisory output must never fail the gate",

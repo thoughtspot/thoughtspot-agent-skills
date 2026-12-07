@@ -581,6 +581,8 @@ def _humanise_trigger(pattern: str) -> str:
     if "ts-convert-" in p:
         return "Convert skill or validator staged"
     if "SKILL" in p and "smoke-tests" in p:
+        if "backlog" in p:
+            return "Skill, smoke-test or backlog files staged"
         return "Skill or smoke-test files staged"
     if "SKILL" in p and "skill-naming" in p:
         return "Skill files or naming rule staged"
