@@ -885,7 +885,8 @@ metrics:
 |---|---|
 | `SUM(metric) OVER ()` | `group_sum(measure)` with `{}` grouping |
 | `SUM(metric) OVER (PARTITION BY dim1, dim2)` | `group_sum(measure, dim1, dim2)` |
-| `SUM(metric) OVER (PARTITION BY EXCLUDING dim1)` | `group_aggregate(sum(measure), query_groups()-{dim1})` |
+| `SUM(metric) OVER (PARTITION BY EXCLUDING dim1)` | `group_aggregate(sum(measure), query_groups()-{dim1})` — the mapping; `translate-formulas` does not emit it yet and skips the metric with the reason (BL-260) |
+| `SUM(metric) OVER (PARTITION BY <expression>)` (`DATE_TRUNC('MONTH', d)`, `id + 1`) | **Refused** by `translate-formulas`, naming the key (BL-679): the documented `group_*` form partitions by columns. Keys split on top-level commas only (quote and parenthesis aware), so `DATE_TRUNC('MONTH', d)` is one key, not two |
 
 ### Common LOD Pattern: Percentage Contribution
 
