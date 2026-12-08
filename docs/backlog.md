@@ -115,7 +115,7 @@ are roughly ordered by value÷effort.
 | BL-460 | Tableau: unknown functions pass through verbatim and are dropped unreported — generic survivor catch | PARTIAL — catch + UNION done 2026-11-08 (ts-cli 0.211.0); remains: mappings after a live check, wrong-arity and nested-LOD survivors, RANK_*/RUNNING_* conversion, 2026-12-31 |
 | ~~BL-545~~ | ~~from-powerbi / from-qlik run `ts tml lint` and `ts tml import` with positional files, which both commands reject, so neither converter has a working lint gate~~ | DONE (2026-11-08) |
 | BL-599 | Qlik `Count(DISTINCT …)` inside a larger expression is emitted untranslated, marked Migrated | 2027-01-15 |
-| BL-553 | Looker filtered `count_distinct` maps to `count_if` (counts rows, not distinct values) | 2026-12-31 |
+| ~~BL-553~~ | ~~Looker filtered `count_distinct` maps to `count_if` (counts rows, not distinct values)~~ | DONE (2026-12-04 — the PR that shipped `ts-convert-from-looker` 1.0.9) |
 | BL-554 | Snowflake SV parser drops every dimension when a view has a root-level LOD fact | 2026-12-31 |
 | ~~BL-677~~ | ~~to-databricks-mv refuses every real `sql_*_op` pass-through (wrong names, one-arg form only); from-MV Models cannot round-trip~~ | DONE (2026-12-04, #786) |
 | BL-676 | MV count or sum of a literal over a partitioned LOD dimension translates and counts groups, not rows | 2026-12-31 |
@@ -397,6 +397,7 @@ are roughly ordered by value÷effort.
 | BL-687 | Liveboard viz `obj_id` derived three ways; make read-back the rule (Looker half: BL-486) | 2026-12-31 |
 | BL-690 | Qlik Cloud app listing reads one page and swallows auth errors | 2026-12-31 |
 | BL-163 | Validator test coverage; Qlik smoke must fail on a missing fixture (needed before BL-428) | 2027-01-31 |
+| BL-697 | Tableau `agg ( if c then x else 0 )` becomes `agg_if` for sum, count, average and distinct count, changing the number with no review flag | 2026-12-31 |
 
 ### Tier 3 — Opportunistic
 
@@ -574,6 +575,7 @@ are roughly ordered by value÷effort.
 | BL-693 | Backlog-target warning (W1) follow-ups: eight stale index rows, more deadline phrasings, mutation coverage | 2027-01-31 |
 | BL-694 | Backlog-citation readers: closure words outside W1's vocabulary, suffixed ids, the coverage-matrix exemption rule | 2027-01-31 |
 | BL-696 | Databricks round-trip leftovers from closing BL-677: a stale routing row, pass-through version wording, a catalogue-parser gap, typed date literals read as columns, dimension formula refs in `build-mv` | 2027-01-15 |
+| BL-698 | Looker leftovers from BL-553: `filters:` value-to-condition rules, the `*_if` mapping copied six times, "8 invariants" in SKILL.md, the `isnull` example, a live check of Looker's compiled SQL, missing-`ELSE` rules, audit-mode zones, the Omni map's sum claim, base-view counts, review nits | 2027-01-31 |
 
 ### Tier 4 — Deferred
 
@@ -3806,6 +3808,7 @@ from-looker (shipped 2026-07-09) has an undated `ALLOWLIST` exemption in
 check_smoke_tests.py; this backlog item is the dated exit that exemption's comment
 should reference. Author `tools/smoke-tests/smoke_ts_convert_from_looker.py` on the
 first live LookML verification (needs a LookML fixture project).
+The smoke test must assert that the fixture's filtered `count_distinct`, `completed_order_count`, translates to `unique_count_if ( [ORDER_FACT::ORDER_STATUS] = 'Complete' , [ORDER_FACT::ORDER_ID] )` and not `count_if` (BL-553).
 
 **Target:** 2027-01-31 (was "first live-verification pass against a real or fixture Looker project"; dated 2026-12-04 per the 2026-12-03 full audit, finding 6.2, since an event-style target is never checked).
 
@@ -17444,7 +17447,7 @@ Each is a doc or template fix unless noted. None is known to produce a wrong num
 
 **Target:** 2027-01-15. *(Re-dated 2026-12-04: the 2026-11-30 target lapsed with the item not started; `qlik/functions.py` still anchors the distinct-count match to the whole measure. No change in scope.)*
 
-## BL-553 — Looker: a `count_distinct` measure with `filters:` maps to `count_if`, which counts rows `Tier 1`
+## BL-553 — Looker: a `count_distinct` measure with `filters:` maps to `count_if`, which counts rows — DONE `Tier 1`
 
 **Filed:** 2026-11-11. **Source:** the 2026-11-08/11 fix wave (PRs #720–#725) and its reviews.
 
@@ -17453,6 +17456,8 @@ Each is a doc or template fix unless noted. None is known to produce a wrong num
 **Do.** Map to `unique_count_if` in all four places; fix the I1 template and the `is_null` form. Skill PATCH bump.
 
 **Target:** 2026-12-31. *(Re-dated 2026-12-04: the 2026-11-30 target lapsed with the item not started; all four Looker docs still map a filtered distinct count to `count_if`; the fix is doc-only plus a skill PATCH bump. No change in scope.)*
+
+**Done (2026-12-04, the PR that shipped `ts-convert-from-looker` 1.0.9).** A filtered `count_distinct` now maps to `unique_count_if ( cond , col )` in the mapping doc (§6, §6a), Step 3, Step 4 §4b, Step 5's SQL View example, coverage-matrix row 45, the audit report and the I5 checklist; §6 gives the `*_if` variant for each filtered `type:`. `unique_count_if` is in `thoughtspot-formula-patterns.md` "Conditional Aggregates" and was live-probed 2026-10-08 (Power BI mapping doc) and 2026-11-18 (`ts-recipe-answer-period-comparison` open item #4). Step 5's example gained its `columns[]` entries (I1) and `!= null` in place of `not is_null(…)`. Doc-only: no `ts_cli` code translates LookML, but runs of the skill emitted `count_if` by following these docs, so a Model converted with skill 1.0.8 or earlier that has a filtered distinct count should be re-checked. The fixture `skilltest-orders` gained a filtered `count_distinct` (`completed_order_count`) and its expected `unique_count_if` translation (mapping doc §9); BL-115's smoke test must assert it.
 
 ## BL-554 — Snowflake SV: a root-level LOD fact makes `parse_sv_ddl` drop every real dimension `Tier 1`
 
@@ -21062,3 +21067,47 @@ and test both examples above.
 5. **`tools/ts-cli/ts_cli/databricks/mv_emit.py:146`: `build-mv` resolves a formula reference only to a measure or an LOD dimension.** `ts-convert-from-databricks-mv` writes `[formula_<dimension>]` when one dimension names another (BL-629), so `` CONCAT(`Region Plain`, name) `` lands in `skipped[]` on the way back. Loud, but unrecorded: add a coverage-matrix L-row (Cross-Measure / Cross-Dimension References, rows 58-60) and resolve dimension formulas.
 
 **Do.** Items 1-3 are one small PR. Items 4 and 5 are converter fixes, each its own PR with a regression test.
+
+## BL-697 — Tableau `else 0` conditional aggregates mapped to `*_if` change the number `Tier 2`
+
+**Filed:** 2026-12-09. **Source:** the pr-ready review of the PR that shipped `ts-convert-from-looker` 1.0.9 (BL-553), found while checking the class. **Target:** 2026-12-31.
+
+**What.** `convert_agg_if` (`tools/ts-cli/ts_cli/tableau/conditionals.py:535-540`, `:609`) rewrites `agg ( if c then x else 0 )` to `agg_if ( c , x )` for sum, count, average and unique count. Every one can change the number:
+
+- `SUM(IF [Type] = 'A' THEN [Score] ELSE 0 END)` becomes `sum_if ( [Type] = 'A' , [Score] )`, which is `SUM(CASE WHEN … END)` with no ELSE. On a group with no A row Tableau gives 0 and this gives NULL.
+
+- `AVG(IF [Type] = 'A' THEN [Score] ELSE 0 END)` becomes `average_if ( [Type] = 'A' , [Score] )`. On rows A=10, B=20 Tableau gives 5; this gives 10.
+- `COUNT(IF … ELSE 0 END)` becomes `count_if`, but Tableau counts every row.
+- `COUNTD(IF … ELSE 0 END)` becomes `unique_count_if`, but Tableau counts the 0 as a value.
+
+Nothing flags it; it adds only an `agg_if_converted` transform note. The doc row is `agents/shared/mappings/tableau/tableau-formula-translation.md:39`, and `tools/ts-cli/tests/test_tableau_translate.py:2145-2147` pins the average case. Same class as BL-553: a conditional aggregate mapped to an `*_if` that counts or averages different rows.
+
+**Do.** Convert only `else null` or a missing `else`. Keep any other shape, `else 0` for sum included, as `agg ( if … else … )` or send it to review. Fix the doc row and the pinned test, and add regression tests for the three shapes above.
+
+## BL-698 — Looker converter leftovers from BL-553 `Tier 3`
+
+**Filed:** 2026-12-09. **Source:** the pr-ready review and conversion-consistency audit of the PR that shipped `ts-convert-from-looker` 1.0.9 (BL-553). **Target:** 2027-01-31.
+
+**What.**
+
+1. **No rule for turning a `filters:` value into a condition.** `agents/shared/mappings/looker/lookml-to-ts-formula-translation.md` §6 and coverage-matrix rows 45-48 cover only `field: "value"` (`=`) and `"-NULL"` (`!= null`). There is nothing for negation (`"-Complete"`), lists, wildcards, `EMPTY`, numeric ranges or relative dates. If Looker compiles `"-Complete"` to `(status <> 'Complete' OR status IS NULL)`, a plain `!= 'Complete'` drops NULL-status rows silently. Check Looker's generated SQL live, then add the rows.
+2. **The filtered-measure `*_if` mapping is written out in six places:** mapping doc §6, `SKILL.md`, `step-3-parse-fields.md`, `step-4-measure-translation.md`, the coverage matrix and `audit-mode-report.md`. BL-553 happened because four copies carried the same wrong rule. Point `SKILL.md` and Step 3 at §6 (`.claude/rules/content-structure.md`).
+3. **`agents/cli/ts-convert-from-looker/SKILL.md`'s 6e says "Run through all 8 invariants"** and lists I1-I8. The invariants doc now declares I1-I23 and more. Point at the doc instead of counting.
+4. **`agents/shared/schemas/thoughtspot-formula-patterns.md:116`'s `unique_count_if` example uses `not ( isnull ( … ) )`.** Looker open item #13 records `isnull` as rejected on some clusters. Probe it and make the shared doc and the skill agree.
+5. **Live checks the review could not make from the repo:** that Looker compiles a filtered `count_distinct` to `COUNT(DISTINCT CASE WHEN … THEN col END)`; whether `type: sum` is wrapped in `COALESCE(…, 0)` (if so, `sum_if` returns NULL where Looker returns 0); and an import of the fixture's new `completed_order_count` measure.
+6. **No missing-`ELSE` rule for `COUNT`, `AVG`, `MAX` or `MIN` over `CASE WHEN c THEN x END`.** The CASE row (`agents/shared/mappings/looker/lookml-to-ts-formula-translation.md:86`, `agents/cli/ts-convert-from-looker/references/step-4-measure-translation.md:47`, coverage-matrix row 37 at `:65`) maps only the form with an `ELSE`, so a run must invent one, and `else 0` changes all four; state that a missing `ELSE` is `else null`, as row 39a now does for a distinct count.
+7. **Audit mode's zone rules still call these CLEAN:** `agents/cli/ts-convert-from-looker/references/audit-mode-report.md:69-70` puts every `count` (including one on a view with no primary key) and every filtered measure (including `median`, `percentile`, `sum_distinct`) in CLEAN, and `:23` lists `count` as directly translatable. Move them to review, and list a filtered `sum` (`:27`) as approximate until item 5 is checked.
+8. **Two claims contradict mapping doc §6 on a filtered `sum`.** `docs/function-maps/ts-omni-function-mapping.md:471` calls the `*_if` family equivalent to the Looker map's `sum ( if … )` form, which this PR removed and which differs on a group with no matching row (0 against NULL); drop the reference or note the difference. (BL-697's own "only for sum is the number unchanged" was corrected in the same PR.)
+9. **A joined view's measures may count different rows.** As understood, a Looker explore query starts from the base view, so `type: count` on a joined `customer_dim` counts only customers with an order; the Model template's `join_progressive: true` (`agents/cli/ts-convert-from-looker/references/step-6-model-joins.md:84`) queries `CUSTOMER_DIM` alone and counts every customer. Check live and document the difference or the fix.
+10. **Nits from the same review.**
+    - NEEDS REVIEW has no tier in Step 7.5's template (`references/step-7-review-templates.md:18-33`) and no stated disposition (emitted or not) at mapping doc `:186-188`, `SKILL.md:266-267` and coverage-matrix `:45`, `:84`.
+    - "which is never NULL" (mapping doc `:47`) is a Looker requirement on keys, not enforced by LookML; say so.
+    - The shared I5 rule (`agents/shared/schemas/ts-model-conversion-invariants.md:159`) still names only `unique count ( [TABLE::col] )` for a distinct count; add `unique_count_if` for a filtered one.
+    - The I5 checklist lines (`agents/cli/ts-convert-from-looker/SKILL.md:436`, `:451`) decide "filtered" by `filters:` alone, while row 39a maps a `count_distinct` with a `CASE` in its `sql:` to `unique_count_if`.
+    - BL-115's assertion (`docs/backlog.md:3811`) pins the physical spelling `[ORDER_FACT::ORDER_STATUS]`, but Steps 5c and 6b reference Title Case display names; assert the function and its columns, not the exact text.
+
+11. **The approximate flag covers only a sum with `filters:`; the question applies to every `type: sum`.** If Looker wraps `type: sum` in `COALESCE(…, 0)`, these also differ on a group with no rows (0 in Looker, NULL in ThoughtSpot) yet are listed as translated: a `type: sum` whose `sql:` is `CASE WHEN … THEN ${x} END` (row 38, Step 4 `:51`); a derived measure that inlines a filtered sum (`completed − returned`); and a plain `type: sum` over all-NULL or join-only groups. Item 5's check settles all three; until then flag on `type: sum`, not on `filters:`, in the eight places the rule is written (SKILL.md twice, Step 3, Step 4, the coverage matrix, the mapping doc twice, the Step 7 template). Add "never drop a source `ELSE`" to row 38 and Step 4 `:51` too.
+12. **The Looker map turns `x / NULLIF(y, 0)` into `safe_divide`** (`lookml-to-ts-formula-translation.md:37`, `:85`, `:88`, `:370`; `step-4-measure-translation.md:45`; coverage rows 34-35; `SKILL.md:831-834`). `safe_divide` returns 0 where Looker returns NULL. BL-357's rule (zero only when the source asks for zero: plain `[x] / [y]`) fixed Snowflake and Databricks but not Looker. The fixture's `average_order_value` and §9 use this form; `open-items.md:13-14` calls it verified. Row 88's `if [T::A] = 0 then null else [T::A]` also lacks the mandatory `if ( … )` parentheses. `docs/function-maps/ts-omni-function-mapping.md:470` points at this form.
+13. **Qlik CA01 (`qlik-thoughtspot-formula-translation.md:65`) maps `Sum(If(cond, expr))` to `sum_if`;** if Qlik's `Sum` over no values is 0, a no-match group differs (the translator flags `If` for review, so only hand translations are exposed). BL-599's plan to route `Count(DISTINCT If(…))` to `unique_count_if` must route only a two-argument `If` or a `Null()` else (the BL-599 branch does this).
+14. **Wording:** BL-697's "Do" says "the three shapes above" (there are four, sum included); item 8 says "which this PR removed" (read: the PR that shipped `ts-convert-from-looker` 1.0.9).
+**Do.** Item 3 is a one-line fix. Items 1, 4, 5 and 9 need one live session against Looker and ThoughtSpot. Item 2 goes with whichever PR next edits §6. Items 6, 7, 8 and 10 are doc fixes for one PR.
