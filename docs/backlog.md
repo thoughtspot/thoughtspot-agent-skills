@@ -122,6 +122,7 @@ are roughly ordered by value÷effort.
 | BL-678 | SV direct many-to-many relationships imported as MANY_TO_ONE — left-side measures fan out silently | 2026-12-31 |
 | ~~BL-679~~ | ~~SV window PARTITION BY split on raw commas — an expression key becomes invented columns, reported TRANSLATED~~ | DONE (2026-12-04) |
 | BL-701 | SV `NON ADDITIVE BY` with more than one key keeps only the first key and reads the direction from the last — wrong balances, reported translated | 2026-12-31 |
+| BL-702 | from-Databricks-MV window `PARTITION BY` an expression becomes an invented column, reported translated (BL-679's defect in the MV converter) | 2026-12-31 |
 
 ### Tier 2 — Schedule soon
 
@@ -398,7 +399,7 @@ are roughly ordered by value÷effort.
 | BL-687 | Liveboard viz `obj_id` derived three ways; make read-back the rule (Looker half: BL-486) | 2026-12-31 |
 | BL-690 | Qlik Cloud app listing reads one page and swallows auth errors | 2026-12-31 |
 | BL-163 | Validator test coverage; Qlik smoke must fail on a missing fixture (needed before BL-428) | 2027-01-31 |
-| BL-702 | from-Databricks-MV window `PARTITION BY` an expression becomes an invented column, reported translated (BL-679's defect in the MV converter) | 2027-01-15 |
+| BL-705 | SV `MEDIAN`, `STDDEV` or `VARIANCE` `OVER (PARTITION BY dim)` drops the aggregate and emits a malformed `group_aggregate`, reported translated | 2027-01-15 |
 
 ### Tier 3 — Opportunistic
 
@@ -576,7 +577,7 @@ are roughly ordered by value÷effort.
 | BL-693 | Backlog-target warning (W1) follow-ups: eight stale index rows, more deadline phrasings, mutation coverage | 2027-01-31 |
 | BL-694 | Backlog-citation readers: closure words outside W1's vocabulary, suffixed ids, the coverage-matrix exemption rule | 2027-01-31 |
 | BL-696 | Databricks round-trip leftovers from closing BL-677: a stale routing row, pass-through version wording, a catalogue-parser gap, typed date literals read as columns, dimension formula refs in `build-mv` | 2027-01-15 |
-| BL-703 | SV window leftovers from BL-679: MEDIAN/STDDEV/VARIANCE windows emitted malformed, keywords pass as plain columns, `\'` in the shared splitter, PT1 wording in the refusal | 2027-01-31 |
+| BL-703 | SV window leftovers from BL-679: keywords pass as plain columns, `\'` in the shared splitter, PT1 wording in the refusal, private splitters (the MEDIAN/STDDEV/VARIANCE item moved to BL-705) | 2027-01-31 |
 
 ### Tier 4 — Deferred
 
@@ -10799,8 +10800,9 @@ because it moves a number.
 
 Coverage-matrix row 24 maps `PARTITION BY EXCLUDING` to
 `group_aggregate(… query_groups()-{dim})`. The translator does not emit that form. Since
-ts-cli 0.230.2 (BL-679), every `PARTITION BY EXCLUDING` on a window with no `ORDER BY` is
-skipped with a reason that cites BL-260, whether the dimension reference is qualified (the
+ts-cli 0.230.2 (BL-679), a mapped aggregate's `PARTITION BY EXCLUDING` window with no `ORDER BY` is
+skipped with a reason that cites BL-260 (any other such window is skipped too, though an earlier
+check, such as an unmapped function, can give its own reason), whether the dimension reference is qualified (the
 spelling `GET_DDL` emits) or not. Before that, the two spellings failed differently: a
 qualified reference was skipped as an unknown table alias, and an unqualified one was
 emitted as the column `[T::EXCLUDING dim]` and reported translated. On a running or moving
@@ -20893,7 +20895,7 @@ and test both examples above.
 
 **Do.** Split with a quote- and paren-aware splitter, refuse non-identifier partition items, and test a function-call key and a quoted-literal key. Consolidating the copies onto `formula_common` can follow as its own PR.
 
-**Status:** DONE 2026-12-04 (this PR, branch `fix/bl-679-sv-partition-by-split`; ts-cli 0.230.2). `sv_window._parse_partition_cols` and `_parse_order_cols` split with the shared `formula_common.split_top_level_args` (quote, double-quote and parenthesis aware); the local paren-only `sv_window._split_top_level` is removed. `_translate_window`'s `group_*` path refuses any partition key that is not a plain column, naming the key, and refuses every unordered `PARTITION BY EXCLUDING`, qualified or not, with a BL-260 reason (an unqualified `EXCLUDING dim` was emitted as the column `[T::EXCLUDING dim]`). Every `PARTITION BY`, `ORDER BY` and `EXCLUDING` key reaches the resolver without its double quotes (`sv_window._key_name`, reusing `sv_sql._unquote_ident` as the expression path does, BL-212), so `orders."Ship, Mode"` gives `[ORDERS::Ship, Mode]` and `orders."DATE"` finds its declared dimension. Tests: `tests/test_sv_window_partition_split.py` (33 of its 40 cases fail on the previous code; 6 of the other 7 guard plain-column partitions, and one pins the expression path's output that a quoted window key must match). Not done here, as the item says: consolidating the other `_split_top_level` copies (`snowflake_ops`, `qlik/functions`, `databricks/mv_expr`) onto `formula_common`.
+**Status:** DONE 2026-12-04 (this PR, branch `fix/bl-679-sv-partition-by-split`; ts-cli 0.230.2). `sv_window._parse_partition_cols` and `_parse_order_cols` split with the shared `formula_common.split_top_level_args` (quote, double-quote and parenthesis aware); the local paren-only `sv_window._split_top_level` is removed. `_translate_window`'s `group_*` path refuses any partition key that is not a plain column, naming the key, and refuses a mapped aggregate's unordered `PARTITION BY EXCLUDING` window, qualified or not, with a BL-260 reason (an earlier check, such as an unmapped function, can skip other such windows first) (an unqualified `EXCLUDING dim` was emitted as the column `[T::EXCLUDING dim]`). `PARTITION BY` and `ORDER BY` keys reach the resolver without their double quotes, and `EXCLUDING` keys are compared with the `ORDER BY` keys without quotes (`sv_window._key_name`, reusing `sv_sql._unquote_ident` as the expression path does, BL-212), so `orders."Ship, Mode"` gives `[ORDERS::Ship, Mode]` and `orders."DATE"` finds its declared dimension. A key with a dot inside a quoted segment (`"regions.REGION"`) is refused, checked per segment through `sv_sql._split_dotted`, since unquoted it would resolve as table `regions`, column `REGION` (re-review). Tests: `tests/test_sv_window_partition_split.py` (47 of its 54 cases fail on the pre-BL-679 code `871e5eb0`, and the 11 dot-inside-quotes cases fail on `1d3ca4c8`; 6 of the other 7 guard plain-column partitions, and one pins the expression path's output that a quoted window key must match). Not done here, as the item says: consolidating the other `_split_top_level` copies (`snowflake_ops`, `qlik/functions`, `databricks/mv_expr`) onto `formula_common`.
 
 ## BL-680 — `ts alias` builds the Model reference with spaces intact; a spaced Model name is likely a silent no-op `Tier 2`
 
@@ -21077,18 +21079,21 @@ and test both examples above.
 - `non additive by (ACCOUNTS.YEAR_DIM asc nulls last, ACCOUNTS.MONTH_DIM asc nulls last) as SUM(accounts.BALANCE)` → `last_value ( sum ( [ACCOUNTS::BALANCE] ) , query_groups ( ) , {[ACCOUNTS::YEAR_COL]} )`: the month key is dropped, so every month of the latest year is summed.
 - `(… YEAR_DIM asc, … MONTH_DIM desc)` → `first_value ( … )`: the earliest year instead of the latest.
 - `(ACCOUNTS.YEAR_DIM, ACCOUNTS.MONTH_DIM)` → `{[ACCOUNTS::YEAR_DIM,]}`.
+- A single quoted key with a space: `non additive by (accounts."Order Date" asc nulls last)` → `{[ACCOUNTS::"Order]}`, because the whitespace split at `sv_parse.py:498` cuts inside the quotes. "Refuse more than one key" does not catch it: it is one key.
 
-All three are reported translated. A quoted key also reaches the resolver with its quotes on (as BL-679's window keys did before its fix), as may `NOT <ident>` at `sv_sql.py:846`. Moving the unquoting into `sv_resolve` would cover every path.
+All four are reported translated. A quoted key also reaches the resolver with its quotes on (as BL-679's window keys did before its fix), as may `NOT <ident>` at `sv_sql.py:846`. Moving the unquoting into `sv_resolve` would cover every path, but only if the new code splits names with quotes in mind or refuses a quoted segment that contains a dot, as `sv_window._key_name` does since the BL-679 re-review: `"regions.REGION"` is one column, and unquoted it reads as table `regions`, column `REGION`.
 
-**Do.** Refuse more than one key now (loud, names BL-701). Then find a faithful multi-key form, verified live, and add regression tests for the three inputs above.
+**Expression-path sibling (same class, present before BL-679).** `sv_sql._ident_unit` unquotes at `sv_sql.py:237` and resolves at `:254`, so `MAX("regions.REGION")` → `max ( [REGIONS::REGION] )`, reported translated. Whether Snowflake accepts an unqualified quoted name with a dot here is unverified (`snowflake-schema.md:566` limits SV field names, not physical columns); refuse it as the window path does.
 
-## BL-702 — from-Databricks-MV window `PARTITION BY` an expression becomes an invented column `Tier 2`
+**Do.** Refuse more than one key now (loud, names BL-701), and tokenize the key list quote-aware so a quoted key with a space stays whole. Then find a faithful multi-key form, verified live, and add regression tests for the four inputs above and the expression-path sibling.
 
-**Filed:** 2026-12-09. **Source:** the pr-ready review and conversion-consistency audit of the PR that shipped `ts-convert-from-snowflake-sv` 1.28.6 (BL-679). **Target:** 2027-01-15.
+## BL-702 — from-Databricks-MV window `PARTITION BY` an expression becomes an invented column `Tier 1`
+
+**Filed:** 2026-12-09. **Source:** the pr-ready review and conversion-consistency audit of the PR that shipped `ts-convert-from-snowflake-sv` 1.28.6 (BL-679). **Target:** 2026-12-31. Tier 1, as BL-679 was: it is the same silent wrong output, in the sibling converter (raised from Tier 2 by the BL-679 re-review).
 
 **What.** `databricks/mv_expr.py:246` → `mv_translate.py:303` (via `resolve_parts`, `:50-71`) resolves each partition key as a column. `SUM(amt) OVER (PARTITION BY DATE_TRUNC('MONTH', order_date))` becomes `group_aggregate ( sum ( [TRANSACTIONS::amt] ) , { [TRANSACTIONS::DATE_TRUNC('MONTH', order_date)] } , query_filters ( ) )`, reported translated. `id + 1`, `UPPER(cat)`, `CAST(order_date AS DATE)` and `current_date()` behave the same. A backtick-quoted key containing a comma (`` `cat, x` ``) splits in two, because `mv_expr._split_top_level` (`:83-108`) does not know backticks.
 
-**Do.** Share BL-679's plain-column refusal (`sv_window._refuse_unmappable_partition`, `_PLAIN_COL_RE`) through `formula_common` and call it in `_translate_lod`. Teach the splitter backticks. Add regression tests.
+**Do.** Share BL-679's plain-column refusal (`sv_window._refuse_unmappable_partition`) through `formula_common` and call it in `_translate_lod`. Do not reuse `_PLAIN_COL_RE` as it is: it knows only Snowflake's `"…"` quoting, so it would refuse every Databricks backtick-quoted key. The shared test must take the dialect's quote character (`` ` `` for Databricks). Teach the splitter backticks. Add regression tests, including a backtick-quoted plain key that must still translate.
 
 ## BL-703 — SV window leftovers from BL-679 `Tier 3`
 
@@ -21096,10 +21101,18 @@ All three are reported translated. A quoted key also reaches the resolver with i
 
 **What.**
 
-1. **`MEDIAN`, `STDDEV` or `VARIANCE` `OVER (PARTITION BY dim)`** becomes `group_aggregate ( [ORDERS::AMOUNT] , [REGIONS::REGION] )` (`sv_window.py:25-31`, `:350-352`): the aggregate is dropped and a bare column is passed as the grouping, reported translated. The documented form is `group_aggregate ( median ( x ) , { dim } , query_filters ( ) )` (`thoughtspot-formula-patterns.md:657`); `group_stddev` and `group_variance` exist (`:707-708`).
-2. **Keywords pass as plain columns** (`sv_window.py:267`, `_PLAIN_COL_RE`): `PARTITION BY CURRENT_DATE` → `group_sum ( [ORDERS::AMOUNT] , [ORDERS::CURRENT_DATE] )`, and the same for `NULL` and `TRUE`. Reuse `sv_sql._KEYWORDS` and `_BARE_NOW_FNS`.
+1. *Moved to BL-705* (`MEDIAN`, `STDDEV` or `VARIANCE` windows emitted malformed and reported translated), since a malformed formula reported translated is not opportunistic work.
+2. **Keywords pass as plain columns** (`sv_window.py:269`, `_PLAIN_COL_RE`): `PARTITION BY CURRENT_DATE` → `group_sum ( [ORDERS::AMOUNT] , [ORDERS::CURRENT_DATE] )`, `ORDER BY CURRENT_DATE` → `cumulative_sum ( [ORDERS::AMOUNT] , [ORDERS::CURRENT_DATE] )`, and the same for `NULL` and `TRUE`. Reuse `sv_sql._KEYWORDS` and `_BARE_NOW_FNS`. The check must test the **raw** key, before `_key_name` unquotes it: a quoted `"CURRENT_DATE"` is a column of that name and must still resolve, as it does since BL-679.
 3. **`formula_common.split_top_level_args` does not handle Snowflake's `\'` escape** (`formula_common.py:680-706`). The metric is still skipped, but the reason names the wrong key.
-4. **The refusal suggests a `sql_*_aggregate_op` pass-through with no flag-for-review** (`sv_window.py:255`, `:288`; PT1).
+4. **The refusal suggests a `sql_*_aggregate_op` pass-through with no flag-for-review** (`sv_window.py:257`, `:316`; PT1).
 5. **Six private splitters remain** (`snowflake_ops.py:221`, `databricks/mv_expr.py:83`, `qlik/functions.py:542`, `tableau/parsing.py:43`, `sisense/functions.py:250`, `powerbi/functions.py:271`), with different semantics; consolidate under BL-217.
 
-**Do.** Item 1 with a regression test first (a malformed formula); items 2-4 together; item 5 under BL-217.
+**Do.** Items 2-4 together; item 5 under BL-217. (Item 1 is BL-705.)
+
+## BL-705 — SV `MEDIAN`, `STDDEV` or `VARIANCE` window emitted malformed, reported translated `Tier 2`
+
+**Filed:** 2026-12-09. **Source:** the pr-ready review of the PR that shipped `ts-convert-from-snowflake-sv` 1.28.6 (BL-679), filed as BL-703 item 1 and moved here by the re-review. **Target:** 2027-01-15.
+
+**What.** `MEDIAN`, `STDDEV` or `VARIANCE` `OVER (PARTITION BY dim)` becomes `group_aggregate ( [ORDERS::AMOUNT] , [REGIONS::REGION] )` (`tools/ts-cli/ts_cli/sv_window.py:26-32`, the `_AGG_TO_GROUP` map; `:371-380`, the `group_*` path): the aggregate is dropped and a bare column is passed as the grouping, and the metric is reported translated. The documented form is `group_aggregate ( median ( x ) , { dim } , query_filters ( ) )` (`agents/shared/schemas/thoughtspot-formula-patterns.md:657`); `group_stddev` and `group_variance` exist (`:707-708`).
+
+**Do.** Add a regression test for each of the three functions first (a malformed formula today). Emit `group_stddev` / `group_variance` and the full `group_aggregate ( median ( … ) , { … } , query_filters ( ) )` form, or refuse until the form is verified live.

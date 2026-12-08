@@ -17,7 +17,7 @@ import re
 from typing import Any, Callable
 
 from ts_cli.formula_common import UntranslatableError, split_top_level_args
-from ts_cli.sv_sql import _unquote_ident
+from ts_cli.sv_sql import _split_dotted, _unquote_ident
 
 # --- window expression handling ----------------------------------------------
 
@@ -274,8 +274,21 @@ def _key_name(col: str) -> str:
     each dotted segment, as the SV expression path does before it resolves
     (`sv_sql._unquote_ident`, BL-212). `orders."Ship, Mode"` -> `orders.Ship, Mode`,
     `orders."DATE"` -> `orders.DATE`, so the key finds the construct that declares it.
-    Applied only after the plain-column test, which reads the quotes."""
-    return _unquote_ident(col.strip())
+    Applied only after the plain-column test, which reads the quotes.
+
+    A quoted segment holding a dot is refused: `"regions.REGION"` names one column
+    whose name is literally `regions.REGION`, and once unquoted the resolver would
+    split it into table `regions`, column `REGION` (BL-679 re-review). The check is
+    per segment, because a regex over the whole key also matches the `"."` between
+    the segments of `"regions"."REGION"`."""
+    col = col.strip()
+    if any(seg.startswith('"') and seg.endswith('"') and "." in seg[1:-1]
+           for seg in _split_dotted(col)):
+        raise UntranslatableError(
+            f"window key {col} is a quoted name containing a dot: it names one column, "
+            f"not a table and a column, and the resolver splits names on dots, so it "
+            f"is not translated")
+    return _unquote_ident(col)
 
 
 def _resolve_key(col: str, resolver: Callable[[str], str]) -> str:

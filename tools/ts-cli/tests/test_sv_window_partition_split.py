@@ -174,10 +174,53 @@ def test_a_quoted_reserved_word_key_finds_its_declared_dimension(over, ts):
     'PARTITION BY EXCLUDING "regions"."REGION"',
     "PARTITION BY EXCLUDING regions.REGION, orders.ID",
 ])
-def test_every_unordered_excluding_is_skipped_with_the_bl_260_reason(over):
+def test_a_mapped_aggregates_unordered_excluding_is_skipped_with_the_bl_260_reason(over):
     # qualified (the GET_DDL spelling) or not; was "unknown table alias 'EXCLUDING
     # regions'" for the qualified spelling before BL-679
     out = _translate(over)
     assert not [e for e in out["translated"] if e["name"] == "M"]
     (m,) = [e for e in out["skipped"] if e["name"] == "M"]
     assert "BL-260" in m["reason"] and "unknown table alias" not in m["reason"]
+
+
+# --- a quoted key with a dot inside its quotes is one column, not table.column --------
+# `"regions.REGION"` names a column literally called `regions.REGION`. Unquoted, the
+# resolver split it on the dot and found column REGION of table regions, reported
+# TRANSLATED (BL-679 re-review). It is skipped, as it was before quoted keys resolved.
+@pytest.mark.parametrize("over", [
+    'PARTITION BY "regions.REGION"',
+    'PARTITION BY orders.ID, "regions.REGION"',
+    'ORDER BY "orders.ORDER_DATE"',
+    'ORDER BY "orders.ORDER_DATE" ROWS BETWEEN 2 PRECEDING AND CURRENT ROW',
+    'PARTITION BY EXCLUDING "orders.ORDER_DATE" ORDER BY orders.ORDER_DATE',
+    'PARTITION BY EXCLUDING orders.ORDER_DATE ORDER BY "orders.ORDER_DATE"',
+    'PARTITION BY EXCLUDING "regions.REGION"',
+])
+def test_a_quoted_key_with_a_dot_inside_is_skipped(over):
+    out = _translate(over)
+    assert not [e for e in out["translated"] if e["name"] == "M"]
+    (m,) = [e for e in out["skipped"] if e["name"] == "M"]
+    assert "quoted name containing a dot" in m["reason"]
+
+
+@pytest.mark.parametrize("spec", [
+    'PARTITION BY "t.r"',
+    'ORDER BY "t.r"',
+    'PARTITION BY EXCLUDING "t.r" ORDER BY t.r',
+    'PARTITION BY t."a.b"',
+])
+def test_a_quoted_segment_with_a_dot_is_refused_at_the_key(spec):
+    with pytest.raises(UntranslatableError, match="quoted name containing a dot"):
+        _tw(spec)
+
+
+@pytest.mark.parametrize("over,ts", [
+    # the dot between two quoted segments is a separator, not part of a name
+    ('PARTITION BY "regions"."REGION"', "group_sum ( [ORDERS::AMOUNT] , [REGIONS::REGION] )"),
+    ('ORDER BY "orders"."ORDER_DATE"',
+     "cumulative_sum ( [ORDERS::AMOUNT] , [ORDERS::ORDER_DATE] )"),
+    ('PARTITION BY EXCLUDING "orders"."ORDER_DATE" ORDER BY orders.ORDER_DATE',
+     "cumulative_sum ( [ORDERS::AMOUNT] , [ORDERS::ORDER_DATE] )"),
+])
+def test_quoted_segments_separated_by_a_dot_still_translate(over, ts):
+    assert _ts_expr(over) == ts
