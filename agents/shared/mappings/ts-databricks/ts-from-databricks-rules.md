@@ -335,7 +335,9 @@ column, the aggregate is a formula over that dimension instead, e.g. `SUM(amount
 `sum ( [formula_Amount Usd] )`; over a partitioned LOD dimension `SUM`/`AVG`/`COUNT` and
 the like are skipped, because the row-versus-group grain differs — BL-629. So is a literal
 counted or summed under a condition on one, such as `COUNT(1) FILTER (WHERE region_total > 100)`,
-unless the aggregate also reads a source column other than a partition key — BL-676; see
+unless the aggregate also reads a column of the source table other than that LOD's own
+partition keys (a joined table's column and a window's sort column do not count; such a
+measure is translated with a `pending_verification` annotation) — BL-676, BL-699; see
 `ts-databricks-formula-translation.md`, "A measure over a partitioned LOD dimension"):
 
 | Measure `expr` | TS `aggregation` | TS column reference |

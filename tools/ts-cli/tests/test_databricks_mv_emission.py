@@ -328,10 +328,10 @@ measures:
 """
 
 
-def _run_mv(mv):
+def _run_mv(mv, tables=None):
     from ts_cli.databricks.mv_parse import parse_metric_view
     from ts_cli.databricks.mv_translate import translate_metric_view
-    out = translate_metric_view(parse_metric_view(mv), {"source": "ORDERS"})
+    out = translate_metric_view(parse_metric_view(mv), tables or {"source": "ORDERS"})
     return ({e["name"]: e for e in out["translated"]},
             {s["name"]: s["reason"] for s in out["skipped"]})
 
@@ -461,6 +461,12 @@ dimensions:
     expr: UPPER(source.region)
   - name: amt2
     expr: source.amount * 2
+  - name: channel
+    expr: source.channel
+  - name: order_date
+    expr: source.order_date
+  - name: chan_total
+    expr: SUM(source.amount) OVER (PARTITION BY channel)
 measures:
   - name: c1
     expr: COUNT(1) FILTER (WHERE region_total > 100)
@@ -504,11 +510,49 @@ measures:
     expr: COUNT(DISTINCT CASE WHEN region_total > 100 THEN 1 END)
   - name: max_lod_value
     expr: MAX(region_total) FILTER (WHERE source.amount > 0)
+  - name: win_cum_case
+    expr: SUM(CASE WHEN region_total > 100 THEN 1 ELSE 0 END)
+    window:
+      - order: order_date
+        range: cumulative
+        semiadditive: last
+  - name: win_trail_filter
+    expr: SUM(1) FILTER (WHERE region_total > 100)
+    window:
+      - order: order_date
+        range: trailing 7 day
+        semiadditive: last
+  - name: win_trail_value
+    expr: SUM(source.amount) FILTER (WHERE region_total > 100)
+    window:
+      - order: order_date
+        range: trailing 7 day
+        semiadditive: last
+  - name: win_cum_nested_comma
+    expr: SUM(CASE WHEN region_total > 100 THEN GREATEST(1, source.amount) ELSE 0 END)
+    window:
+      - order: order_date
+        range: cumulative
+        semiadditive: last
+  - name: lit_bracket
+    expr: COUNT(1) FILTER (WHERE region_total > 100 AND region <> 'A[ORDERS::amount]')
+  - name: other_lod_key
+    expr: COUNT(1) FILTER (WHERE region_total > 100 AND channel = 'Web')
+  - name: both_lod_keys
+    expr: COUNT(1) FILTER (WHERE region_total > 100 AND chan_total > 5 AND channel = 'Web')
+  - name: lod_twice
+    expr: SUM(source.amount) FILTER (WHERE region_total > 100 AND region_total < 900)
 """
 
 _LIT_REFUSED = ("c1", "cstar", "sum_case", "count_case", "avg_case", "sum5", "sum_iff",
                 "c1_derived", "c1_whole_table", "c1_partition_key",
-                "c1_partition_key_dim", "sum_case_partition_key", "c1_scalar_only")
+                "c1_partition_key_dim", "sum_case_partition_key", "c1_scalar_only",
+                # review of 4a2af8c4: the window's sort column is not a row-level read
+                "win_cum_case", "win_trail_filter",
+                # a [ref] inside a string literal is not a reference
+                "lit_bracket",
+                # a condition on chan_total plus only its own key, channel
+                "both_lod_keys")
 
 
 def test_a_literal_aggregated_under_an_lod_condition_is_skipped():
@@ -539,3 +583,135 @@ def test_grain_agnostic_aggregates_under_an_lod_condition_translate():
     assert done["distinct_case"]["ts_expr"].startswith("unique count (")
     assert done["max_lod_value"]["ts_expr"] == (
         "max_if ( [ORDERS::amount] > 0 , [formula_Region Total] )")
+
+
+# --- review of 4a2af8c4: windows, literals, per-LOD keys, joined tables, the premise flag ---
+
+def _premise_notes(entry):
+    return [a for a in entry["annotations"]
+            if a["kind"] == "pending_verification" and "BL-699" in a["detail"]]
+
+
+def test_a_windowed_value_with_a_source_column_translates_flagged():
+    done, _ = _run_mv(_LIT_MV)
+    assert done["win_trail_value"]["ts_expr"].startswith(
+        "moving_sum ( if ( [formula_Region Total] > 100 ) then [ORDERS::amount]")
+    assert _premise_notes(done["win_trail_value"])
+    # a comma nested in the value argument does not end it before the source column
+    assert "greatest ( 1 , [ORDERS::amount] )" in done["win_cum_nested_comma"]["ts_expr"]
+    assert _premise_notes(done["win_cum_nested_comma"])
+
+
+def test_another_lods_partition_key_is_a_row_level_read():
+    # channel varies within a region: it is chan_total's key, not region_total's
+    done, _ = _run_mv(_LIT_MV)
+    assert done["other_lod_key"]["ts_expr"] == (
+        "count_if ( [formula_Region Total] > 100 and [ORDERS::channel] = 'Web' , 1 )")
+    assert _premise_notes(done["other_lod_key"])
+
+
+def test_premise_passes_are_flagged_once_per_lod_and_agnostic_ones_are_not():
+    done, _ = _run_mv(_LIT_MV)
+    for name in ("c1_row_column", "c1_row_dim", "sum_value", "sum_case_value"):
+        assert len(_premise_notes(done[name])) == 1, name
+    assert len(_premise_notes(done["lod_twice"])) == 1
+    for name in ("max1", "max_case", "distinct_case", "max_lod_value"):
+        assert not _premise_notes(done[name]), name
+
+
+def test_skip_reasons_do_not_invite_a_grain_agnostic_rewrite():
+    _, skipped = _run_mv(_LIT_MV)
+    for name in ("c1", "sum_case"):
+        assert "build this one by hand" not in skipped[name]
+        assert "a hand-built form must still count source rows" in skipped[name]
+        assert "BL-699" in skipped[name]
+    _, skipped = _run_mv(_LOD_MV)
+    assert "must still add the value once per source row" in skipped["sum_rt"]
+
+
+_JOIN_MV = """
+version: 1.1
+source: cat.sch.orders
+joins:
+  - name: chan
+    source: cat.sch.dim_channel
+    "on": source.channel_key = chan.channel_key
+dimensions:
+  - name: chan_desc
+    expr: chan.description
+  - name: chan_total
+    expr: SUM(source.amount) OVER (PARTITION BY source.channel_key)
+measures:
+  - name: joined_only
+    expr: COUNT(1) FILTER (WHERE chan_total > 100 AND chan.description = 'Web')
+  - name: joined_dim
+    expr: COUNT(1) FILTER (WHERE chan_total > 100 AND chan_desc = 'Web')
+  - name: joined_value
+    expr: SUM(chan.weight) FILTER (WHERE chan_total > 100)
+  - name: joined_and_source
+    expr: COUNT(1) FILTER (WHERE chan_total > 100 AND chan.description = 'Web' AND source.amount > 0)
+"""
+
+
+def test_a_joined_tables_column_is_not_a_row_level_read():
+    done, skipped = _run_mv(_JOIN_MV, {"source": "ORDERS", "chan": "DIM_CHANNEL"})
+    for name in ("joined_only", "joined_dim", "joined_value"):
+        assert name not in done, (name, done.get(name, {}).get("ts_expr"))
+        assert "BL-676" in skipped[name], name
+    assert "[ORDERS::amount] > 0" in done["joined_and_source"]["ts_expr"]
+    assert _premise_notes(done["joined_and_source"])
+
+
+def test_a_self_joined_source_is_matched_by_its_alias_node():
+    # a role-played source table is the node 'source', not its physical name
+    mv = _JOIN_MV.replace("cat.sch.dim_channel", "cat.sch.orders")
+    done, skipped = _run_mv(mv, {"source": "ORDERS", "chan": "ORDERS"})
+    assert "joined_only" in skipped
+    assert "[source::amount] > 0" in done["joined_and_source"]["ts_expr"]
+
+
+def test_a_computed_partition_key_is_not_a_row_level_read():
+    # parse-mv reads PARTITION BY <dimension> as the source column today (BL-629), so
+    # the computed key is built directly here, as the conversion-consistency audit did
+    from ts_cli.databricks.mv_lod_grain import refuse_aggregates_over_lods
+    dims = {
+        "[formula_Region Group]": "if ( [T::region] = 'a' ) then 'ab' else 'other'",
+        "[formula_Rg Total]": ("group_aggregate ( sum ( [T::amount] ) , "
+                               "{ [formula_Region Group] } , { } )"),
+        "[formula_Rg Upper]": "upper ( [formula_Region Group] )",
+        "[formula_Rg2]": "[formula_Rg Total] * 2",
+    }
+    exprs = {
+        "key": "count_if ( [formula_Rg Total] > 100 and [formula_Region Group] = 'ab' , 1 )",
+        "key_dim": "count_if ( [formula_Rg Total] > 100 and [formula_Rg Upper] = 'AB' , 1 )",
+        "built_on": "count_if ( [formula_Rg2] > 100 and [formula_Region Group] = 'ab' , 1 )",
+        "row": "count_if ( [formula_Rg Total] > 100 and [T::amount] > 0 , 1 )",
+    }
+    translated = [{"name": n, "role": "measure", "ts_expr": e, "annotations": []}
+                  for n, e in exprs.items()]
+    skipped, skip_names = [], set()
+    refuse_aggregates_over_lods(translated, skipped, skip_names,
+                                {"[formula_Rg Total]", "[formula_Rg2]"}, dims, "T")
+    assert skip_names == {"key", "key_dim", "built_on"}
+    assert [e["name"] for e in translated] == ["row"]
+    assert _premise_notes(translated[0])
+
+
+def test_a_dimension_built_on_two_lods_carries_both_lods_keys():
+    from ts_cli.databricks.mv_lod_grain import refuse_aggregates_over_lods
+    dims = {
+        "[formula_Rg Total]": "group_aggregate ( sum ( [T::amount] ) , { [T::region] } , { } )",
+        "[formula_Ch Total]": "group_aggregate ( sum ( [T::amount] ) , { [T::channel] } , { } )",
+        "[formula_Both]": "[formula_Rg Total] + [formula_Ch Total]",
+    }
+    exprs = {
+        "channel_key": "count_if ( [formula_Both] > 1 and [T::channel] = 'x' , 1 )",
+        "region_key": "count_if ( [formula_Both] > 1 and [T::region] = 'x' , 1 )",
+        "row": "count_if ( [formula_Both] > 1 and [T::amount] > 0 , 1 )",
+    }
+    translated = [{"name": n, "role": "measure", "ts_expr": e, "annotations": []}
+                  for n, e in exprs.items()]
+    skipped, skip_names = [], set()
+    refuse_aggregates_over_lods(translated, skipped, skip_names, set(dims), dims, "T")
+    assert skip_names == {"channel_key", "region_key"}
+    assert [e["name"] for e in translated] == ["row"]

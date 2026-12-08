@@ -659,7 +659,8 @@ def _translate_metric_view(parsed: dict, tables: dict, allow_row_lag: bool) -> d
     _flag_measures_on_whole_table_lods(translated, lods, visible_dims(), by_name)
     refuse_aggregates_over_lods(translated, skipped, skip_names, lod_refs,
                                 {dimension_ref(e): e.get("ts_expr")
-                                 for e in translated if e.get("role") == "dimension"})
+                                 for e in translated if e.get("role") == "dimension"},
+                                resolve_parts(tables, "source.c")[0])
     filter_out = None
     total = len(parsed["dimensions"]) + len(parsed["measures"])
     if parsed["filter"] is not None:

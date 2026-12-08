@@ -551,17 +551,36 @@ dimension (or a dimension built on one) in a measure by the aggregate around it
 
 | Use in the measure | Result |
 |---|---|
-| Inside `MIN`, `MAX` or `COUNT(DISTINCT)`, with or without `FILTER` | Translated: the answer is the same over rows or over groups |
+| Inside `MIN`, `MAX` or `COUNT(DISTINCT)`, with or without `FILTER`, or a running or moving MIN or MAX | Translated: the answer is the same over rows or over groups |
 | The value of `SUM`, `AVG`, `COUNT`, `MEDIAN`, `STDDEV`, `VARIANCE`, or a running or moving sum or average (`SUM(region_total)`) | Skipped (BL-629 review) |
-| A `FILTER (WHERE …)` or `CASE WHEN` condition, where the aggregate also reads a source column other than an LOD partition key, outside any LOD or scalar subquery, directly or through a dimension (`SUM(amount) FILTER (WHERE region_total > 100)` → `sum_if ( [formula_Region Total] > 100 , [T::amount] )`) | Translated |
-| A condition where the aggregate reads nothing else row-level: `COUNT(1)`, `COUNT(*)` or `SUM(5)` `FILTER (WHERE region_total > 100)`, `SUM`/`COUNT`/`AVG(CASE WHEN region_total > 100 THEN 1 …)`, or a condition on the LOD plus only a partition key or a whole-table LOD | Skipped (BL-676): the LOD is the only column input, so ThoughtSpot would count groups where Databricks counts rows |
+| A `FILTER (WHERE …)` or `CASE WHEN` condition, where the aggregate also reads a column of the MV's **source table** that is not one of **that LOD's own** partition keys, outside any LOD, scalar subquery or string literal, directly or through a dimension (`SUM(amount) FILTER (WHERE region_total > 100)` → `sum_if ( [formula_Region Total] > 100 , [T::amount] )`) | Translated, with a `pending_verification` annotation naming the column it rests on (BL-699) |
+| A condition where the aggregate reads no such column: `COUNT(1)`, `COUNT(*)` or `SUM(5)` `FILTER (WHERE region_total > 100)`, `SUM`/`COUNT`/`AVG(CASE WHEN region_total > 100 THEN 1 …)`; a condition on the LOD plus only its partition key (physical or computed), a whole-table LOD, or a joined table's column; and the windowed forms of these, such as `SUM(1) FILTER (WHERE region_total > 100)` with `range: trailing 7 day` | Skipped (BL-676): no source-row input, so ThoughtSpot would count groups where Databricks counts rows |
 
-A partition key is constant within each group, so reading it does not tie the aggregate to
-source rows; nor does a column read only inside a scalar subquery's `group_aggregate`.
-Neither condition row is live-probed (BL-629 lists LOD positions as unprobed): the
-translated row rests on the premise that a row-level input makes ThoughtSpot evaluate the
-aggregate at row grain. No ThoughtSpot form of the skipped literal shapes is verified to
-count source rows, so they are refused rather than emitted with a different meaning.
+What counts as a source-row input:
+
+- **Partition keys are per LOD.** A partition key is constant within each of its LOD's
+  groups, so reading it does not tie the aggregate to source rows. A key of a *different*
+  LOD does: `COUNT(1) FILTER (WHERE region_total > 100 AND channel = 'Web')` translates
+  when `channel` partitions another LOD, since channel varies within a region. A dimension
+  built on several LODs carries all their keys.
+- **A joined table's column does not count.** It holds one value per join key, so it adds
+  no source-row input of its own: with `chan_total` partitioned by `channel_key` and `chan`
+  joined on `channel_key`, `chan_total > 100 AND chan.description = 'Web'` reads no column
+  of the source table, so a `COUNT(1)` filtered on it is skipped. The source table
+  is matched by its ThoughtSpot node: the physical table, or the alias `source` when the
+  table is role-played.
+- **A running or moving aggregate reads its value argument only.** The window's sort
+  column (`cumulative_sum ( … , [T::order_date] )`) is never added, so it does not count.
+- A column read only inside a scalar subquery's `group_aggregate`, or a bracket inside a
+  string literal (`'A[T::amount]'`), does not count either.
+
+Neither condition row is live-probed. The translated row rests on the premise that a
+source-row input makes ThoughtSpot evaluate the aggregate at row grain, which is why it
+carries the annotation. The skipped row's group count is inferred from the 2026-11-16
+derived-table probe, not observed. A five-case probe (a literal only, a partition key only, a source
+column constant within the group, a joined dimension column, a windowed form) is BL-699. No
+ThoughtSpot form of the skipped shapes is verified to count source rows, so they are refused
+rather than emitted with a different meaning.
 
 ---
 
