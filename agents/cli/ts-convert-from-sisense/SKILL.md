@@ -111,11 +111,33 @@ ts sisense build-liveboard --input <bundle.json> --model-name "<Model name>" --o
   [--join-type LEFT_OUTER] [--lower-db-table] [--overrides overrides.json]
 ```
 Widgets become Answers on the tabbed Liveboard: the Sisense widget type picks the chart
-(`chart/column`→COLUMN, `indicator`→KPI, `pivot`→PIVOT_TABLE, …); JAQL panels map to roles
-(Categories→x, Break-by→color, Values→y); a date `level` becomes a matching date bucket
-(`months`→MONTHLY) so it sorts chronologically; a per-attribute top-N is baked into the
-widget answer. The dashboard filter bar becomes cross-viz Liveboard filter chips (member→`in`,
-exclude→`not in`, numeric range→GE/GT/LE/LT/BW_INC/BW/EQ — see the worked example).
+(`chart/column`→COLUMN, `indicator`→KPI with a y axis, `tablewidget` and
+`tablewidgetagg`→GRID_TABLE, …); JAQL panels map to roles (Categories→x, Break-by→color,
+Values→y); a date `level` becomes a matching date bucket (`months`→MONTHLY) so it sorts
+chronologically; a per-attribute top-N is baked into the widget answer; hidden (`disabled`)
+panel items are left out (`--target-model` reports them NEEDS REVIEW). The dashboard filter
+bar becomes cross-viz Liveboard filter chips (member→`in`, exclude→`not in`, numeric
+range→GE/GT/LE/LT/BW_INC/BW/EQ — see the worked example).
+
+Widget measures become **Answer formulas** (rules in the mapping doc, "Widget measures →
+Answer formulas"):
+- a **measured value** `(count([id]), [Status])` → `group_aggregate ( unique_count_if (
+  [Status] = 'HIRED' , [id] ) , … , query_filters ( ) - { [Status] } )`: its own filter
+  replaces any filter on that column, as in Sisense. A measured value whose filter is missing
+  from the bundle is NEEDS REVIEW, not read as "all";
+- a **widget filter** goes into the search, through the same allowlist as `--target-model`
+  (a date value, an aggregate filter or an unread filter key is NEEDS REVIEW). On a column
+  that also has a dashboard filter, the widget's filter wins in Sisense, so it goes inside
+  each measure, which drops the Liveboard filter on that column; a widget with no measure
+  is NEEDS REVIEW there;
+- **`metadata.ignore`** (dashboard filters the widget does not take) → `group_aggregate ( agg ,
+  { } , query_filters ( ) - { [col] } )`, and `ignore.all` → `group_aggregate ( agg , { } , { } )`
+  (`query_groups ( )` instead of `{ }` on a grouped chart); the widget's own filter on a
+  dropped column moves inside the measure so it is not dropped with it;
+- a **pivot** with no Columns panel, or whose Columns dimension has a member list, is emitted as
+  a flat GRID_TABLE (one conditional measure per member): PIVOT_TABLE refuses a large unfiltered
+  result. A pivot whose column values are unknown, or are date members, is kept and noted:
+  flatten it by hand if its rows are high-cardinality.
 
 Each Answer is emitted via the shared emitter's `build_answer` using the Sisense-resolved
 chart type directly, so the widget-type mapping wins and the Approximated / NEEDS REVIEW
