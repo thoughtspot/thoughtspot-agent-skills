@@ -17,6 +17,7 @@ import re
 from typing import Any, Callable
 
 from ts_cli.formula_common import UntranslatableError, split_top_level_args
+from ts_cli.sv_sql import _unquote_ident
 
 # --- window expression handling ----------------------------------------------
 
@@ -248,7 +249,8 @@ def _refuse_unmappable_order(partition: list, order: list) -> None:
     by one column (thoughtspot-formula-patterns.md, Window Functions, 2026-07-30).
     `PARTITION BY EXCLUDING <dim>` (the query's dimensions minus <dim>) is that same
     query partition, so it passes; a fixed PARTITION BY does not."""
-    if partition and _excluded(partition) != [o["col"].casefold() for o in order]:
+    order_keys = [_key_name(o["col"]).casefold() for o in order]
+    if partition and _excluded(partition) != order_keys:
         raise UntranslatableError(
             "a running or moving window with a PARTITION BY other than EXCLUDING its "
             "own ORDER BY columns has no native ThoughtSpot form (the partition comes "
@@ -265,6 +267,19 @@ def _refuse_unmappable_order(partition: list, order: list) -> None:
 
 
 _PLAIN_COL_RE = re.compile(r'^(?:"[^"]+"|[A-Za-z_][\w$]*)(?:\.(?:"[^"]+"|[A-Za-z_][\w$]*))*$')
+
+
+def _key_name(col: str) -> str:
+    """A window key as the resolver takes it: Snowflake's double quotes stripped from
+    each dotted segment, as the SV expression path does before it resolves
+    (`sv_sql._unquote_ident`, BL-212). `orders."Ship, Mode"` -> `orders.Ship, Mode`,
+    `orders."DATE"` -> `orders.DATE`, so the key finds the construct that declares it.
+    Applied only after the plain-column test, which reads the quotes."""
+    return _unquote_ident(col.strip())
+
+
+def _resolve_key(col: str, resolver: Callable[[str], str]) -> str:
+    return resolver(_key_name(col))
 
 
 def _refuse_unmappable_partition(partition: list[str]) -> None:
@@ -295,7 +310,7 @@ def _excluded(partition: list[str]) -> list[str] | None:
     m = re.match(r"(?i)^EXCLUDING\s+(.+)$", partition[0].strip())
     if not m:
         return None
-    return [c.strip().casefold() for c in [m.group(1), *partition[1:]]]
+    return [_key_name(c).casefold() for c in [m.group(1), *partition[1:]]]
 
 
 def _translate_window(
@@ -317,7 +332,7 @@ def _translate_window(
         if fn is None:
             raise UntranslatableError(
                 f"cumulative window for '{agg_fn}' not mapped")
-        cols = " , ".join(resolver(o["col"]) for o in order)
+        cols = " , ".join(_resolve_key(o["col"], resolver) for o in order)
         return f"{fn} ( {inner} , {cols} )"
 
     if kind == "moving":
@@ -332,7 +347,7 @@ def _translate_window(
                 "a window frame that leaves out the current row is a LAG/LEAD, which "
                 "moving_* reproduces only at the order column's own grain (BL-322, "
                 "BL-323); build it with a date-shifted join instead")
-        cols = " , ".join(resolver(o["col"]) for o in order)
+        cols = " , ".join(_resolve_key(o["col"], resolver) for o in order)
         return f"{fn} ( {inner} , {frame['preceding']} , {frame['following']} , {cols} )"
     if kind == "other":
         raise UntranslatableError(
@@ -347,7 +362,7 @@ def _translate_window(
     if not partition:
         return f"{group_fn} ( {inner} )"
     _refuse_unmappable_partition(partition)
-    resolved_parts = [resolver(p) for p in partition]
+    resolved_parts = [_resolve_key(p, resolver) for p in partition]
     parts_str = " , ".join(resolved_parts)
     return f"{group_fn} ( {inner} , {parts_str} )"
 

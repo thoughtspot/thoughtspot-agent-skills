@@ -445,7 +445,7 @@ are roughly ordered by value÷effort.
 | BL-257 | `build-sv` has no `facts()` emitter — a fact block cannot survive a round trip | with BL-031 |
 | BL-258 | two `parse-sv` defects on the hand-written-DDL path (implicit `references T`; comment-preceded metric) | with BL-248 and BL-255 |
 | ~~BL-259~~ | ~~`sv_build_model.py:43` stamps `aggregation: SUM` on an already-aggregated formula — **question unresolved**~~ | RESOLVED (2026-09-08) |
-| BL-260 | `PARTITION BY EXCLUDING` maps to nothing on a qualified reference; `LAG`/`LEAD` unrecorded | next formula pass, with BL-242 |
+| BL-260 | Unordered `PARTITION BY EXCLUDING` is refused, not translated; `LAG`/`LEAD` unrecorded | next formula pass, with BL-242 |
 | BL-269 | `build_blend_plan` disagrees with its own previous run on identical input — weakens the corpus-diff regression instrument | next Tableau converter pass |
 | BL-271 | table-calc warnings name entries that are not in the output they describe (last-wins keys vs per-occurrence warnings) | next Tableau converter pass |
 | BL-272 | five mutually inconsistent handlings of "non-numeric token in TWB XML"; degradation channel exists in one extractor of six | next Tableau converter pass |
@@ -10784,28 +10784,27 @@ because it moves a number.
 
 **Target:** opportunistic — fold into the next `sv_build_model.py` edit. Nothing blocks on it.
 
-## BL-260 — `PARTITION BY EXCLUDING` maps to nothing when the dimension reference is qualified: the modifier is mis-parsed as part of a table alias `Tier 3`
+## BL-260 — `PARTITION BY EXCLUDING` on a window with no `ORDER BY` maps to nothing: it is refused, not translated `Tier 3`
 
 **Filed:** 2026-09-08.
 **Source:** the round-trip fidelity study — `docs/reviews/2026-09-08-sv-patterns-roundtrip-fidelity.md`
 (the `window_metrics` per-pattern section). Raw captures at
 `.svrt/work/window_metrics/translate.log`, `skipped.json` (**`.svrt/` is gitignored**).
-**Affects:** `tools/ts-cli/ts_cli/sv_translate.py` (`_parse_window_spec`),
+**Affects:** `tools/ts-cli/ts_cli/sv_window.py` (`_refuse_unmappable_partition`; `sv_translate.py` until the window code moved),
 `agents/cli/ts-convert-from-snowflake-sv/references/coverage-matrix.md` row 24.
 **Status:** OPEN.
 
 Coverage-matrix row 24 maps `PARTITION BY EXCLUDING` to
-`group_aggregate(… query_groups()-{dim})`. On a **qualified** dimension reference the
-translator instead absorbs the `EXCLUDING` keyword into the table alias and skips the
-construct:
+`group_aggregate(… query_groups()-{dim})`. The translator does not emit that form. Since
+ts-cli 0.230.2 (BL-679), every `PARTITION BY EXCLUDING` on a window with no `ORDER BY` is
+skipped with a reason that cites BL-260, whether the dimension reference is qualified (the
+spelling `GET_DDL` emits) or not. Before that, the two spellings failed differently: a
+qualified reference was skipped as an unknown table alias, and an unqualified one was
+emitted as the column `[T::EXCLUDING dim]` and reported translated. On a running or moving
+window, `EXCLUDING` translates when it names the `ORDER BY` columns (BL-242).
 
-```
-unknown table alias 'EXCLUDING daily_sales' in reference 'EXCLUDING daily_sales.date'
-```
-
-So for the qualified spelling — which is what `GET_DDL` emits — the construct maps to
-nothing. It is at least a **loud** skip, unlike BL-242 on the same code path, which is why
-this is Tier 3 and that is Tier 1.
+So the unordered construct maps to nothing. It is a **loud** skip, unlike BL-242 on the
+same code path, which is why this is Tier 3 and that is Tier 1.
 
 Contributes to row 28's now-measured result: of three window-metrics-referencing-metrics on a
 live fixture, **0 of 3 survive** — two skipped at translate (this defect, plus `LAG` being
@@ -10817,8 +10816,9 @@ fixture"; it is corrected in the same pass as this filing.
 ts-snowflake-formula-translation.md"* — a correct, loud refusal, but one no matrix row
 predicts. An unmapped row is added in the same pass; no code change is claimed for it here.
 
-**Approach.** Strip the `EXCLUDING` keyword in `_parse_window_spec` before the remainder is
-resolved as a column reference, and add a fixture with the qualified spelling.
+**Approach.** Replace the refusal in `sv_window._refuse_unmappable_partition` with
+`group_aggregate ( agg , query_groups ( ) - { dims } , query_filters ( ) )`, verified live, and
+add fixtures with the qualified and unqualified spellings.
 
 **Target:** next formula pass, with BL-242 (same function).
 
@@ -20890,7 +20890,7 @@ and test both examples above.
 
 **Do.** Split with a quote- and paren-aware splitter, refuse non-identifier partition items, and test a function-call key and a quoted-literal key. Consolidating the copies onto `formula_common` can follow as its own PR.
 
-**Status:** DONE 2026-12-04 (this PR, branch `fix/bl-679-sv-partition-by-split`; ts-cli 0.230.2). `sv_window._parse_partition_cols` and `_parse_order_cols` split with the shared `formula_common.split_top_level_args` (quote, double-quote and parenthesis aware); the local paren-only `sv_window._split_top_level` is removed. `_translate_window`'s `group_*` path refuses any partition key that is not a plain column, naming the key, and refuses an unordered `PARTITION BY EXCLUDING` with a BL-260 reason (an unqualified `EXCLUDING dim` was emitted as the column `[T::EXCLUDING dim]`). Tests: `tests/test_sv_window_partition_split.py` (19 of its 25 cases fail on the previous code; the other 6 guard plain-column partitions). Not done here, as the item says: consolidating the other `_split_top_level` copies (`snowflake_ops`, `qlik/functions`, `databricks/mv_expr`) onto `formula_common`.
+**Status:** DONE 2026-12-04 (this PR, branch `fix/bl-679-sv-partition-by-split`; ts-cli 0.230.2). `sv_window._parse_partition_cols` and `_parse_order_cols` split with the shared `formula_common.split_top_level_args` (quote, double-quote and parenthesis aware); the local paren-only `sv_window._split_top_level` is removed. `_translate_window`'s `group_*` path refuses any partition key that is not a plain column, naming the key, and refuses every unordered `PARTITION BY EXCLUDING`, qualified or not, with a BL-260 reason (an unqualified `EXCLUDING dim` was emitted as the column `[T::EXCLUDING dim]`). Every `PARTITION BY`, `ORDER BY` and `EXCLUDING` key reaches the resolver without its double quotes (`sv_window._key_name`, reusing `sv_sql._unquote_ident` as the expression path does, BL-212), so `orders."Ship, Mode"` gives `[ORDERS::Ship, Mode]` and `orders."DATE"` finds its declared dimension. Tests: `tests/test_sv_window_partition_split.py` (33 of its 40 cases fail on the previous code; 6 of the other 7 guard plain-column partitions, and one pins the expression path's output that a quoted window key must match). Not done here, as the item says: consolidating the other `_split_top_level` copies (`snowflake_ops`, `qlik/functions`, `databricks/mv_expr`) onto `formula_common`.
 
 ## BL-680 — `ts alias` builds the Model reference with spaces intact; a spaced Model name is likely a silent no-op `Tier 2`
 
