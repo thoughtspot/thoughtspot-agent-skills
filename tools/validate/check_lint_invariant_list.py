@@ -67,6 +67,9 @@ EXEMPT_PATTERNS = (
 
 SEARCH_GLOBS = ("**/*.md", "**/*.py")
 SKIP_DIRS = {".git", "node_modules", "__pycache__", ".venv", "venv", ".pytest_cache"}
+# Other git worktrees: each is a whole second checkout, so scanning it reports its
+# files as if they were this one's. Tracked .claude/ files are still scanned.
+SKIP_PREFIXES = ((".claude", "worktrees"),)
 
 # An enumeration is 4+ invariant ids joined by "/". The threshold is a heuristic and
 # deliberately loose: naming two or three specific rules is a legitimate
@@ -90,6 +93,9 @@ def _iter_files(root: Path):
     for glob in SEARCH_GLOBS:
         for p in root.glob(glob):
             if any(part in SKIP_DIRS for part in p.parts):
+                continue
+            rel = p.relative_to(root).parts
+            if any(rel[: len(pre)] == pre for pre in SKIP_PREFIXES):
                 continue
             if p.is_file():
                 yield p
