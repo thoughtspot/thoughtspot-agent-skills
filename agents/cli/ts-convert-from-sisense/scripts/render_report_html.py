@@ -30,11 +30,6 @@ import yaml
 
 E = html.escape
 HERE = Path(__file__).resolve().parent
-# Widgets with no report row. The converter decides this inline in `_widget_tiles`
-# (ts_cli/sisense/target_answers.py), with no predicate to import, so this mirrors it by hand:
-# change both together. If they drift, classify_widgets refuses the report (rows stop lining up
-# with widgets) rather than mislabel it. BL-674.
-CONTAINERS = ("richtexteditor", "WidgetsTabber")
 DONE = ("Migrated", "Approximated", "Merged")
 BOARD_CHARTS = ("FILTER", "-")      # ts_chart of the converter's board-level rows
 FIELD_REFS = re.compile(r"\[[^\]]*\]|'[^']*'|\"[^\"]*\"|`[^`]*`")
@@ -244,10 +239,19 @@ def apply_readback(ctx):
 
 # ---------------------------------------------------------------- widgets -> report rows
 
+def note_widget(raw: dict) -> bool:
+    """A bundle widget the converter turns into a note tile with no report row, decided by the
+    converter's own predicate (``target_answers.is_note_widget``) on its own parse, so the two
+    cannot drift (BL-674)."""
+    from ts_cli.sisense.parsing import parse_widget
+    from ts_cli.sisense.target_answers import is_note_widget
+    return is_note_widget(parse_widget(raw, []))
+
+
 def classify_widgets(ctx):
     """Each data widget's row is the converter's own, in the order it reads them: one row per
     widget that is not a text or tab container, before any board-level row."""
-    data_w = [w for w in ctx["widgets"] if w.get("type") not in CONTAINERS]
+    data_w = [w for w in ctx["widgets"] if not note_widget(w)]
     rows = ctx["rows"]
     if len(rows) < len(data_w):
         raise ReportError("migration-report.json has fewer rows than the bundle has data widgets; "

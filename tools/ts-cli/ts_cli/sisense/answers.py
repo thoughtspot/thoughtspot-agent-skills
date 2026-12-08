@@ -189,6 +189,17 @@ def _note_join(note: str, msg: str) -> str:
     return (note + "; " + msg) if note else msg
 
 
+def _text_card_row(widget: dict) -> tuple:
+    """A BloX card that plots nothing -> (None, status, note). With no script it is a text banner
+    and is skipped like a rich-text widget; a script can rewrite that text (typically with the
+    dashboard's filter values) and is not run here, so it is NEEDS REVIEW."""
+    if "script" in (widget.get("unsupported") or []):
+        return None, "NEEDS REVIEW", ("BloX text card with a script: the script can rewrite the "
+                                      "text (often with the filter values) and is not carried; "
+                                      "rebuild the text by hand")
+    return None, "Skipped", "BloX card with no data fields (a text banner, not a data visual)"
+
+
 def _widget_answer(widget, idx, tab, model_name, model_fqn, norm, measures, build_answer):
     """One Sisense widget -> (answer_obj|None, tile_item|None, report_row).
 
@@ -199,9 +210,12 @@ def _widget_answer(widget, idx, tab, model_name, model_fqn, norm, measures, buil
     """
     title = widget.get("title") or f"Visual {idx + 1}"
     ct, status, note = chart_type_for(widget.get("wtype"), widget.get("subtype"))
+    if widget.get("text_card"):                       # a BloX banner: text, no data
+        ct, status, note = _text_card_row(widget)
     if ct is None:                                    # text/no-chart widget -> skip
         return None, None, {"page": tab, "visual": title, "ts_chart": "(skipped)",
-                            "status": "Skipped", "note": note}
+                            "status": status if widget.get("text_card") else "Skipped",
+                            "note": note}
     fields, bucket_tokens, missing = _resolve_fields(widget, norm)
     cols = [f["name"] for f in fields]
     if not cols:
