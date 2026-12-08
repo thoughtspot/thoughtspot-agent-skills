@@ -121,6 +121,7 @@ are roughly ordered by value÷effort.
 | BL-676 | MV count or sum of a literal over a partitioned LOD dimension translates and counts groups, not rows | 2026-12-31 |
 | BL-678 | SV direct many-to-many relationships imported as MANY_TO_ONE — left-side measures fan out silently | 2026-12-31 |
 | ~~BL-679~~ | ~~SV window PARTITION BY split on raw commas — an expression key becomes invented columns, reported TRANSLATED~~ | DONE (2026-12-04) |
+| BL-701 | SV `NON ADDITIVE BY` with more than one key keeps only the first key and reads the direction from the last — wrong balances, reported translated | 2026-12-31 |
 
 ### Tier 2 — Schedule soon
 
@@ -397,6 +398,7 @@ are roughly ordered by value÷effort.
 | BL-687 | Liveboard viz `obj_id` derived three ways; make read-back the rule (Looker half: BL-486) | 2026-12-31 |
 | BL-690 | Qlik Cloud app listing reads one page and swallows auth errors | 2026-12-31 |
 | BL-163 | Validator test coverage; Qlik smoke must fail on a missing fixture (needed before BL-428) | 2027-01-31 |
+| BL-702 | from-Databricks-MV window `PARTITION BY` an expression becomes an invented column, reported translated (BL-679's defect in the MV converter) | 2027-01-15 |
 
 ### Tier 3 — Opportunistic
 
@@ -574,6 +576,7 @@ are roughly ordered by value÷effort.
 | BL-693 | Backlog-target warning (W1) follow-ups: eight stale index rows, more deadline phrasings, mutation coverage | 2027-01-31 |
 | BL-694 | Backlog-citation readers: closure words outside W1's vocabulary, suffixed ids, the coverage-matrix exemption rule | 2027-01-31 |
 | BL-696 | Databricks round-trip leftovers from closing BL-677: a stale routing row, pass-through version wording, a catalogue-parser gap, typed date literals read as columns, dimension formula refs in `build-mv` | 2027-01-15 |
+| BL-703 | SV window leftovers from BL-679: MEDIAN/STDDEV/VARIANCE windows emitted malformed, keywords pass as plain columns, `\'` in the shared splitter, PT1 wording in the refusal | 2027-01-31 |
 
 ### Tier 4 — Deferred
 
@@ -21064,3 +21067,39 @@ and test both examples above.
 5. **`tools/ts-cli/ts_cli/databricks/mv_emit.py:146`: `build-mv` resolves a formula reference only to a measure or an LOD dimension.** `ts-convert-from-databricks-mv` writes `[formula_<dimension>]` when one dimension names another (BL-629), so `` CONCAT(`Region Plain`, name) `` lands in `skipped[]` on the way back. Loud, but unrecorded: add a coverage-matrix L-row (Cross-Measure / Cross-Dimension References, rows 58-60) and resolve dimension formulas.
 
 **Do.** Items 1-3 are one small PR. Items 4 and 5 are converter fixes, each its own PR with a regression test.
+
+## BL-701 — SV `NON ADDITIVE BY` with several keys gives wrong balances, reported translated `Tier 1`
+
+**Filed:** 2026-12-09. **Source:** the pr-ready review of the PR that shipped `ts-convert-from-snowflake-sv` 1.28.6 (BL-679), found while checking the class. **Target:** 2026-12-31.
+
+**What.** `sv_parse._extract_semi_additive` (`tools/ts-cli/ts_cli/sv_parse.py:491-510`), wrapped by `sv_window._wrap_semi_additive`, splits the key list on whitespace. Only the first token becomes the order column, and the direction comes from the last `asc`/`desc` anywhere in the list. `agents/shared/schemas/snowflake-schema.md:223-252` says the construct takes several dimensions, applied in order.
+
+- `non additive by (ACCOUNTS.YEAR_DIM asc nulls last, ACCOUNTS.MONTH_DIM asc nulls last) as SUM(accounts.BALANCE)` → `last_value ( sum ( [ACCOUNTS::BALANCE] ) , query_groups ( ) , {[ACCOUNTS::YEAR_COL]} )`: the month key is dropped, so every month of the latest year is summed.
+- `(… YEAR_DIM asc, … MONTH_DIM desc)` → `first_value ( … )`: the earliest year instead of the latest.
+- `(ACCOUNTS.YEAR_DIM, ACCOUNTS.MONTH_DIM)` → `{[ACCOUNTS::YEAR_DIM,]}`.
+
+All three are reported translated. A quoted key also reaches the resolver with its quotes on (as BL-679's window keys did before its fix), as may `NOT <ident>` at `sv_sql.py:846`. Moving the unquoting into `sv_resolve` would cover every path.
+
+**Do.** Refuse more than one key now (loud, names BL-701). Then find a faithful multi-key form, verified live, and add regression tests for the three inputs above.
+
+## BL-702 — from-Databricks-MV window `PARTITION BY` an expression becomes an invented column `Tier 2`
+
+**Filed:** 2026-12-09. **Source:** the pr-ready review and conversion-consistency audit of the PR that shipped `ts-convert-from-snowflake-sv` 1.28.6 (BL-679). **Target:** 2027-01-15.
+
+**What.** `databricks/mv_expr.py:246` → `mv_translate.py:303` (via `resolve_parts`, `:50-71`) resolves each partition key as a column. `SUM(amt) OVER (PARTITION BY DATE_TRUNC('MONTH', order_date))` becomes `group_aggregate ( sum ( [TRANSACTIONS::amt] ) , { [TRANSACTIONS::DATE_TRUNC('MONTH', order_date)] } , query_filters ( ) )`, reported translated. `id + 1`, `UPPER(cat)`, `CAST(order_date AS DATE)` and `current_date()` behave the same. A backtick-quoted key containing a comma (`` `cat, x` ``) splits in two, because `mv_expr._split_top_level` (`:83-108`) does not know backticks.
+
+**Do.** Share BL-679's plain-column refusal (`sv_window._refuse_unmappable_partition`, `_PLAIN_COL_RE`) through `formula_common` and call it in `_translate_lod`. Teach the splitter backticks. Add regression tests.
+
+## BL-703 — SV window leftovers from BL-679 `Tier 3`
+
+**Filed:** 2026-12-09. **Source:** the pr-ready review and conversion-consistency audit of the PR that shipped `ts-convert-from-snowflake-sv` 1.28.6 (BL-679). **Target:** 2027-01-31.
+
+**What.**
+
+1. **`MEDIAN`, `STDDEV` or `VARIANCE` `OVER (PARTITION BY dim)`** becomes `group_aggregate ( [ORDERS::AMOUNT] , [REGIONS::REGION] )` (`sv_window.py:25-31`, `:350-352`): the aggregate is dropped and a bare column is passed as the grouping, reported translated. The documented form is `group_aggregate ( median ( x ) , { dim } , query_filters ( ) )` (`thoughtspot-formula-patterns.md:657`); `group_stddev` and `group_variance` exist (`:707-708`).
+2. **Keywords pass as plain columns** (`sv_window.py:267`, `_PLAIN_COL_RE`): `PARTITION BY CURRENT_DATE` → `group_sum ( [ORDERS::AMOUNT] , [ORDERS::CURRENT_DATE] )`, and the same for `NULL` and `TRUE`. Reuse `sv_sql._KEYWORDS` and `_BARE_NOW_FNS`.
+3. **`formula_common.split_top_level_args` does not handle Snowflake's `\'` escape** (`formula_common.py:680-706`). The metric is still skipped, but the reason names the wrong key.
+4. **The refusal suggests a `sql_*_aggregate_op` pass-through with no flag-for-review** (`sv_window.py:255`, `:288`; PT1).
+5. **Six private splitters remain** (`snowflake_ops.py:221`, `databricks/mv_expr.py:83`, `qlik/functions.py:542`, `tableau/parsing.py:43`, `sisense/functions.py:250`, `powerbi/functions.py:271`), with different semantics; consolidate under BL-217.
+
+**Do.** Item 1 with a regression test first (a malformed formula); items 2-4 together; item 5 under BL-217.
