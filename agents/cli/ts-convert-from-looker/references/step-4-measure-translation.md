@@ -49,7 +49,7 @@ After inlining all `${}` references, translate the resulting SQL expression:
 | `NULLIF(a, 0)` (not in denominator) | `if ( a = 0 ) then null else a` |
 | SQL arithmetic | Direct TS arithmetic (`+`, `-`, `*`, `/`) |
 | `SUM(CASE WHEN cond THEN col END)` | `sum_if ( cond , [T::col] )` |
-| `COUNT(DISTINCT CASE WHEN cond THEN col END)` | `unique_count_if ( cond , [T::col] )` — also for `type: count_distinct` with `sql: CASE WHEN cond THEN ${id} END`. A missing `ELSE` is `else null`. **A source `ELSE` stays as written:** `COUNT(DISTINCT CASE WHEN cond THEN col ELSE 0 END)` is `unique count ( if cond then [T::col] else 0 )`, since the source counts the 0 as one more distinct value |
+| `COUNT(DISTINCT CASE WHEN cond THEN col END)` | `unique_count_if ( cond , [T::col] )` — also for `type: count_distinct` with `sql: CASE WHEN cond THEN ${id} END`. A missing `ELSE` is `else null`. **A source `ELSE` stays as written:** `COUNT(DISTINCT CASE WHEN cond THEN col ELSE 0 END)` is `unique count ( if ( cond ) then [T::col] else 0 )`, since the source counts the 0 as one more distinct value |
 
 ## §4b — Filtered measures (`filters:` on measures)
 
