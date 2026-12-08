@@ -94,7 +94,7 @@ safe_divide ( sum ( [ORDER_FACT::NET_REVENUE] ) , unique count ( [ORDER_FACT::OR
 |---------------------|---------------------|
 | `SUM(${TABLE}.COL)` | `sum ( [T::COL] )` |
 | `COUNT(DISTINCT ${TABLE}.COL)` | `unique count ( [T::COL] )` |
-| `COUNT(DISTINCT CASE WHEN cond THEN ${TABLE}.COL END)` | `unique_count_if ( cond , [T::COL] )` — same row as [ts-snowflake-formula-translation.md](../ts-snowflake/ts-snowflake-formula-translation.md) (`COUNT(DISTINCT CASE WHEN cond THEN x END)`). Applies in a `type: number` measure's `sql:` and to `type: count_distinct` with `sql: CASE WHEN cond THEN ${id} END`. **Never write `else 0`** (or any `else` but `null`) inside a distinct count: `unique count ( if cond then [T::COL] else 0 )` counts the 0 as one more distinct value |
+| `COUNT(DISTINCT CASE WHEN cond THEN ${TABLE}.COL END)` | `unique_count_if ( cond , [T::COL] )` — same row as [ts-snowflake-formula-translation.md](../ts-snowflake/ts-snowflake-formula-translation.md) (`COUNT(DISTINCT CASE WHEN cond THEN x END)`). Applies in a `type: number` measure's `sql:` and to `type: count_distinct` with `sql: CASE WHEN cond THEN ${id} END`. A missing `ELSE` is `else null`, which is what `unique_count_if` counts. **A source `ELSE` stays as written:** `COUNT(DISTINCT CASE WHEN cond THEN ${TABLE}.COL ELSE 0 END)` is `unique count ( if cond then [T::COL] else 0 )`, because the warehouse, and so Looker, counts the 0 as one more distinct value. Never add an `ELSE` the source lacks, and never drop one it has |
 | `AVG(${TABLE}.COL)` | `average ( [T::COL] )` |
 | `MAX(${TABLE}.COL)` | `max ( [T::COL] )` |
 | `MIN(${TABLE}.COL)` | `min ( [T::COL] )` |
@@ -178,7 +178,7 @@ Pick the `*_if` variant that matches the measure's `type:`:
 |---|---|
 | `count_distinct` | `unique_count_if ( cond , [T::COL] )` |
 | `count` | `count_if ( cond , [T::PK] )` — `[T::PK]` is the view's primary-key column (see §2) |
-| `sum` | `sum_if ( cond , [T::COL] )` |
+| `sum` | `sum_if ( cond , [T::COL] )` — **approximate until verified** (see below) |
 | `average` | `average_if ( cond , [T::COL] )` |
 | `max` | `max_if ( cond , [T::COL] )` |
 | `min` | `min_if ( cond , [T::COL] )` |
@@ -213,15 +213,18 @@ ThoughtSpot — use `unique_count_if`:
 unique_count_if ( [ORDER_FACT::ORDER_STATUS] = 'Complete' , [ORDER_FACT::ORDER_ID] )
 ```
 
-A filtered `sum` uses `sum_if`, the one form for it:
+A filtered `sum` maps to `sum_if`, and is **approximate until verified**:
 ```
 sum_if ( [ORDER_FACT::ORDER_STATUS] = 'Complete' , [ORDER_FACT::NET_REVENUE] )
 ```
 `sum_if` is `SUM(CASE WHEN cond THEN x END)` with no ELSE
 ([ts-snowflake-formula-translation.md](../ts-snowflake/ts-snowflake-formula-translation.md)),
-so a group where no row matches returns NULL, not 0. Open question, not checkable from this
-repo: whether Looker wraps a `type: sum` in `COALESCE(…, 0)`, which would make such a group
-0 in Looker.
+so a group where no row matches returns NULL in ThoughtSpot. If Looker wraps a `type: sum`
+in `COALESCE(…, 0)`, that group is 0 in Looker, and a derived measure built on it (e.g.
+`completed − returned`) is a number in Looker and NULL in ThoughtSpot. This repo cannot
+check which; the live check is BL-698 item 5. Until it is done, Step 7.5 lists every
+filtered `sum` under **approximate**, not translated, with that difference as its note. Do
+not switch to `sum ( if … else 0 )` or wrap it in `ifnull` on a guess.
 
 ---
 

@@ -49,7 +49,7 @@ After inlining all `${}` references, translate the resulting SQL expression:
 | `NULLIF(a, 0)` (not in denominator) | `if ( a = 0 ) then null else a` |
 | SQL arithmetic | Direct TS arithmetic (`+`, `-`, `*`, `/`) |
 | `SUM(CASE WHEN cond THEN col END)` | `sum_if ( cond , [T::col] )` |
-| `COUNT(DISTINCT CASE WHEN cond THEN col END)` | `unique_count_if ( cond , [T::col] )` — also for `type: count_distinct` with `sql: CASE WHEN cond THEN ${id} END`. **Never write `else 0`** inside a distinct count: the 0 counts as one more distinct value |
+| `COUNT(DISTINCT CASE WHEN cond THEN col END)` | `unique_count_if ( cond , [T::col] )` — also for `type: count_distinct` with `sql: CASE WHEN cond THEN ${id} END`. A missing `ELSE` is `else null`. **A source `ELSE` stays as written:** `COUNT(DISTINCT CASE WHEN cond THEN col ELSE 0 END)` is `unique count ( if cond then [T::col] else 0 )`, since the source counts the 0 as one more distinct value |
 
 ## §4b — Filtered measures (`filters:` on measures)
 
@@ -70,7 +70,9 @@ unique_count_if ( [ORDER_FACT::ORDER_STATUS] = 'Complete' , [ORDER_FACT::ORDER_I
 
 The measure keeps its own aggregation; use the `*_if` variant that matches its `type:`:
 `count_distinct` → `unique_count_if`, `count` → `count_if` over the view's primary-key
-column, `sum` → `sum_if`, `average` → `average_if`, `max` → `max_if`, `min` → `min_if`;
+column, `sum` → `sum_if` (**approximate until verified**: a group with no matching row is
+NULL here and may be 0 in Looker, so Step 7.5 lists it under approximate; BL-698 item 5),
+`average` → `average_if`, `max` → `max_if`, `min` → `min_if`;
 any other `type:` (`median`, `percentile`, `sum_distinct`, …) is NEEDS REVIEW, never the
 nearest `*_if`. **A filtered `count_distinct` is never `count_if`:** that counts
 matching rows, not distinct values, so on a key that repeats per row the number comes out

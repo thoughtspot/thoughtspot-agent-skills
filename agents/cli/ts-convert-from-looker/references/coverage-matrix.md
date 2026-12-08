@@ -65,7 +65,7 @@ Use this as the canonical limitations reference for audit reports and migration 
 | 37 | `CASE WHEN c THEN a ELSE b END` | `if ( c ) then a else b` |
 | 38 | `SUM(CASE WHEN cond THEN col END)` | `sum_if ( cond , [T::col] )` |
 | 39 | `COUNT(DISTINCT col)` | `unique count ( [T::col] )` |
-| 39a | `COUNT(DISTINCT CASE WHEN cond THEN col END)` — in a `type: number` measure's `sql:`, or `type: count_distinct` with `sql: CASE WHEN cond THEN ${id} END` | `unique_count_if ( cond , [T::col] )` — never `unique count ( if cond then [T::col] else 0 )`: the 0 counts as one more distinct value |
+| 39a | `COUNT(DISTINCT CASE WHEN cond THEN col END)` — in a `type: number` measure's `sql:`, or `type: count_distinct` with `sql: CASE WHEN cond THEN ${id} END` | No `ELSE`: `unique_count_if ( cond , [T::col] )` (a missing `ELSE` is `else null`). A source `ELSE` stays as written: `unique count ( if cond then [T::col] else <source else> )`, since the source counts that value as one more distinct value |
 | 40 | `UPPER(col)` / `LOWER(col)` | `sql_string_op ( "UPPER({0})" , [T::col] )` / `sql_string_op ( "LOWER({0})" , [T::col] )` — no native `upper`/`lower` in ThoughtSpot |
 | 41 | `CONCAT(a, b)` | `concat ( a , b )` |
 | 42 | Date arithmetic (`DATEADD`, `DATEDIFF`) | `add_days/diff_days/diff_months/diff_years` |
@@ -78,7 +78,7 @@ Use this as the canonical limitations reference for audit reports and migration 
 |---|---|---|
 | 45 | `filters: [field: "value"]` on `count_distinct` | `unique_count_if ( [T::FIELD] = 'value' , [T::COL] )` — never `count_if`, which counts rows, not distinct values (BL-553) |
 | 45a | `filters: [field: "value"]` on `count` | `count_if ( [T::FIELD] = 'value' , [T::PK] )` — `[T::PK]` is the view's primary-key column (row 22) |
-| 46 | `filters: [field: "value"]` on `sum` | `sum_if ( [T::FIELD] = 'value' , [T::COL] )` |
+| 46 | `filters: [field: "value"]` on `sum` | **Approximate, not mapped:** `sum_if ( [T::FIELD] = 'value' , [T::COL] )`. A group with no matching row is NULL here and may be 0 in Looker (if Looker wraps `type: sum` in `COALESCE`); list it under approximate in Step 7.5 until BL-698 item 5 checks it |
 | 47 | `filters: [field: "value"]` on `average` | `average_if ( [T::FIELD] = 'value' , [T::COL] )` |
 | 47a | `filters: [field: "value"]` on `max` / `min` | `max_if ( [T::FIELD] = 'value' , [T::COL] )` / `min_if ( … )` |
 | 47b | `filters:` on any other `type:` (`median`, `percentile`, `sum_distinct`, …) | NEEDS REVIEW — no `*_if` keeps its meaning; surface it and list it in Step 7.5, never the nearest `*_if` |
