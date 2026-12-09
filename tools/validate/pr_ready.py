@@ -282,13 +282,15 @@ _NODE_INSTALLS = frozenset({
 })
 _USES_PLUMBING = ("actions/checkout@", "actions/setup-python@")
 #: setup-node and cache only provide Node and restore the chart helpers' npm and browser
-#: caches for the installs above; they run no check. Plumbing only as exactly these steps,
-#: pinned action and `with:` both, so another use of either action stays unaccounted.
+#: caches for the installs above; they run no check. Plumbing only with exactly this
+#: `with:`, so another use of either action stays unaccounted. Keyed by action name, not
+#: by ref: which release runs is the workflow's SHA pin, which Dependabot bumps (BL-108),
+#: and a ref here made every such bump fail this check (#795).
 _LOCK = "agents/cli/ts-object-answer-chart-builder/helpers/package-lock.json"
 _EXACT_USES = {
-    "actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce": {
+    "actions/setup-node": {
         "node-version": "22", "cache": "npm", "cache-dependency-path": _LOCK},
-    "actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9": {
+    "actions/cache": {
         "path": "~/.cache/ms-playwright",
         "key": "playwright-${{ runner.os }}-${{ hashFiles('" + _LOCK + "') }}"},
 }
@@ -301,6 +303,12 @@ _STEP_KEYS = frozenset({"name", "uses", "with", "if", "run", "id"})   # id: name
 #: The aggregate `validate` job's failure condition; `exit 1` is plumbing only under it.
 _AGGREGATE_IF = ("contains(needs.*.result, 'failure') || contains(needs.*.result, 'cancelled') "
                  "|| contains(needs.*.result, 'skipped')")
+
+
+def _action_name(uses: str) -> str:
+    """`owner/repo@ref` -> `owner/repo`; without a ref, `""`, which names no plumbing action."""
+    name, at, _ = uses.partition("@")
+    return name if at else ""
 
 
 def _is_echo(line: str) -> bool:
@@ -366,7 +374,7 @@ def ci_lines_not_reproduced(repo_root: Path) -> List[str]:
             missing += [f"{label}: step key {k!r}" for k in step if k not in _STEP_KEYS]
             uses = step.get("uses")
             if uses and not str(uses).startswith(_USES_PLUMBING) \
-                    and _EXACT_USES.get(str(uses)) != (step.get("with") or {}):
+                    and _EXACT_USES.get(_action_name(str(uses))) != (step.get("with") or {}):
                 missing.append(f"{label}: uses {uses}")
             lines = _code_lines(step.get("run", ""))
             if step.get("name") == QUALITY_GATES_STEP:
