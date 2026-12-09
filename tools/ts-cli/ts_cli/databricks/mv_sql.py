@@ -354,7 +354,9 @@ _RENAME = {
     # day_number_of_week is a silent wrong number — see _DBX_WEEKDAY below.
     "WEEKOFYEAR": "week_number_of_year",
     "DAYOFYEAR": "day_number_of_year", "DATE": "date",
-    "DATE_ADD": "add_days", "ADD_MONTHS": "add_months",
+    # DATE_ADD deliberately not here (task 8b): its 3-argument unit form must not resolve
+    # the unit as a column — see _call_date_add.
+    "ADD_MONTHS": "add_months",
     "SUM": "sum", "AVG": "average", "MIN": "min", "MAX": "max",
     "COUNT": "count", "STDDEV": "stddev", "VARIANCE": "variance",
     "MEDIAN": "median",
@@ -814,6 +816,41 @@ def _datediff3(unit: str, args: list[str], resolver) -> str:
     return f'sql_int_op ( "DATEDIFF({unit}, {{0}}, {{1}})" , {args[0]} , {args[1]} )'
 
 
+#: Units of the 3-argument date_add(unit, value, expr), a timestampadd synonym (task 8b).
+_DATE_ADD_UNITS = _DATEDIFF_UNITS | {"DAYOFYEAR"}
+#: The units with an exact native form over a DATE: the functions the 2-argument DATE_ADD
+#: and ADD_MONTHS already emit (live MATCH over a DATE: M2 dbx-date-006 / dbx-date-007).
+_DATE_ADD_NATIVE = {"DAY": "add_days", "MONTH": "add_months"}
+
+
+def _call_date_add(name: str, cur: _Cursor, resolver) -> str:
+    """DATE_ADD(d, n) -> add_days(d, n). The 3-argument DATE_ADD(unit, n, d) is timestampadd:
+    a TIMESTAMP that keeps the time of day (docs.databricks.com/aws/en/sql/language-manual/
+    functions/date_add3). Its unit was resolved as a column (``add_days ( [T::day] , 1 ,
+    [T::d] )``, task 8b); it is read as a unit now, and translated only for DAY or MONTH
+    over a known DATE column (``date_only_refs``, as DATEDIFF DAY is): over a TIMESTAMP
+    nothing shows add_days or add_months keeps the time of day. Anything else is refused;
+    the MV converter knows no column types, so it refuses every 3-argument form."""
+    start = cur.i
+    kind, text = cur.peek()
+    if kind == "ident" and text.upper() in _DATE_ADD_UNITS and cur.peek(1) == ("op", ","):
+        cur.advance()
+        cur.advance()
+        rest = _call_args(cur, resolver)
+        if len(rest) == 2:
+            unit, (value, date) = text.upper(), rest
+            if unit in _DATE_ADD_NATIVE and date.strip() in (
+                    getattr(resolver, "date_only_refs", ()) or ()):
+                return _emit(_DATE_ADD_NATIVE[unit], [date, value])
+            raise UntranslatableError(
+                f"DATE_ADD({unit}, n, d) keeps the time of day; only DAY or MONTH over a "
+                "known DATE column has an exact form (add_days / add_months)")
+        cur.i = start  # two arguments: the first is a column named like a unit
+    args = _call_args(cur, resolver)
+    _need(args, 2, name)
+    return _emit("add_days", args)
+
+
 def _call_nullif(name: str, args: list[str]) -> str:
     """``NULLIF(x, 0)`` / ``nullifzero(x)`` -> the divisor marker, collapsed by
     ``_collapse_nullif_markers``."""
@@ -927,6 +964,7 @@ def _call_count_pre(name: str, cur: _Cursor, resolver) -> str:
 _PRE_ARGS = {
     "EXTRACT": _call_extract_pre, "COUNT": _call_count_pre,
     "DATEDIFF": lambda name, cur, resolver: _call_datediff(cur, resolver),
+    "DATE_ADD": _call_date_add,
     "IF": lambda name, cur, resolver: _call_if(cur, resolver),
     # `iff` is Databricks' documented synonym for `if` (BL-374)
     "IFF": lambda name, cur, resolver: _call_if(cur, resolver),

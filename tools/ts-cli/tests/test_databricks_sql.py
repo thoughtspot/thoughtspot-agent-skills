@@ -639,3 +639,51 @@ measures:
     ])
     def test_row_level_or_native_still_translates(self, sql, ts):
         assert t(sql) == ts
+
+
+def _date_resolver(path: str) -> str:
+    return _resolver(path)
+
+
+_date_resolver.date_only_refs = {"[TRANSACTIONS::order_date]"}  # type: ignore[attr-defined]
+
+
+class TestDateAddUnitForm8b:
+    """Task 8b side finding: DATE_ADD(unit, n, d) read the unit as a column —
+    add_days ( [TRANSACTIONS::day] , 1 , [TRANSACTIONS::d] )."""
+
+    @pytest.mark.parametrize("sql,ts", [
+        ("DATE_ADD(DAY, 7, order_date)", "add_days ( [TRANSACTIONS::order_date] , 7 )"),
+        ("DATE_ADD(day, -1, order_date)", "add_days ( [TRANSACTIONS::order_date] , - 1 )"),
+        ("DATE_ADD(MONTH, 1, order_date)", "add_months ( [TRANSACTIONS::order_date] , 1 )"),
+    ])
+    def test_day_and_month_over_a_date_column(self, sql, ts):
+        assert translate_sql_expr(sql, _date_resolver) == ts
+
+    @pytest.mark.parametrize("sql", [
+        "DATE_ADD(day, 1, d)",             # the audit's reproduction: d's type is unknown
+        "DATE_ADD(MONTH, 1, order_ts)",
+        "DATE_ADD(QUARTER, 1, order_date)",
+        "DATE_ADD(HOUR, 1, order_date)",
+        "DATE_ADD(WEEK, 1, order_date)",
+        "DATE_ADD(YEAR, 1, order_date)",
+        "DATE_ADD(DAYOFYEAR, 1, order_date)",
+    ])
+    def test_other_units_or_unknown_types_are_refused(self, sql):
+        with pytest.raises(UntranslatableError, match="DATE_ADD"):
+            translate_sql_expr(sql, _date_resolver)
+
+    def test_unit_is_never_resolved_as_a_column(self):
+        with pytest.raises(UntranslatableError):
+            t("DATE_ADD(day, 1, d)")
+
+    @pytest.mark.parametrize("sql,ts", [
+        ("DATE_ADD(order_date, 30)", "add_days ( [TRANSACTIONS::order_date] , 30 )"),
+        ("DATE_ADD(day, 30)", "add_days ( [TRANSACTIONS::day] , 30 )"),  # a column named day
+    ])
+    def test_two_argument_form_unchanged(self, sql, ts):
+        assert t(sql) == ts
+
+    def test_unknown_unit_is_refused(self):
+        with pytest.raises(UntranslatableError, match="DATE_ADD"):
+            t("DATE_ADD(fortnight, 1, order_date)")

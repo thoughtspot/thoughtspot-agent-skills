@@ -158,6 +158,7 @@ Resolution:
 | `hour_of_day(ts)` | `EXTRACT(HOUR FROM ts)` | `EXTRACT` form — same as `HOUR(ts)` |
 | `add_days(d, n)` | `DATE_ADD(d, n)` | |
 | `add_months(d, n)` | `ADD_MONTHS(d, n)` | |
+| `add_days(d, n)` / `add_months(d, n)` | `DATE_ADD(unit, n, d)` (3 arguments) | From-direction only. The 3-argument form is a `timestampadd` synonym: it returns a TIMESTAMP and keeps the time of day ([date_add](https://docs.databricks.com/aws/en/sql/language-manual/functions/date_add3)). `DAY` → `add_days(d, n)` and `MONTH` → `add_months(d, n)` **only when `d` is a known DATE column** (`ts formula translate` with column types; the same rule as `DATEDIFF(DAY, …)`), where the 2-argument forms are number-matched (M2 `dbx-date-006`, `dbx-date-007`). Every other unit (`QUARTER`, `HOUR`, `WEEK`, `YEAR`, …) and any `d` of unknown type is **refused**: nothing shows `add_days` or `add_months` keeps the time of day. The MV converter has no column types, so it refuses every 3-argument form. **Fixed in task 8b:** the unit was resolved as a column (`DATE_ADD(day, 1, d)` → `add_days ( [T::day] , 1 , [T::d] )`, a malformed formula). Whether an identifier names a real column is not checked (`resolve_parts` has no column list) |
 | `sql_string_op("DATE_FORMAT({0}, 'fmt')", d)` | `DATE_FORMAT(d, fmt)` | Auto-translated pass-through — format literal baked into SQL template (ts-cli v0.50.0) |
 
 ### Conditional / Logic Functions
