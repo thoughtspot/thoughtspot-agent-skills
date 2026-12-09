@@ -192,6 +192,42 @@ def _check_yaml_entry_and_tables():
         "Step 7 does not reuse the Tables the Model already uses on the update path"
 
 
+_EXPORT = "ts tml export {guid} --fqn --associated --parse --profile {profile} > {work}/current.json"
+
+
+def _check_fresh_current_export():
+    """Fix round 2, N1 and N2: the export that feeds the merge runs every time, just
+    before it, so a detour's edits or edits made during Steps 4-9 are not undone."""
+    text = _procedure()
+    merge = _subsection(text, "10U.1")
+    assert _EXPORT in merge, "10U.1 does not export the Model again before the merge"
+    assert "every run of 10U.1" in merge, "10U.1's export is not unconditional"
+    assert "--current {work}/current.json" in merge, \
+        "the merge does not read the export 10U.1 just wrote"
+    assert "equals `{guid}`" in merge, "10U.1 does not check the export's guid is {guid}"
+    assert "may have landed" not in _section(text, "Step 9"), \
+        "Step 9 still re-exports only if edits 'may have landed'"
+
+
+def _check_per_view_current():
+    """Fix round 2, N3: each view's export has its own path from Step 3.5 onward."""
+    text = _procedure()
+    assert _EXPORT in _section(text, "Step 3.5"), \
+        "Step 3.5 does not export to the view's own {work}/current.json"
+    files = _section(text, "Starting from Metric View YAML files")
+    # The item that runs Step 3.5 must name the per-view path itself: it runs before the
+    # item that puts each view's other files in <work>/<view>/.
+    item = next((chunk for chunk in files.split("\n") if "run Step 3.5" in chunk), None)
+    assert item is not None, "the YAML-files entry does not run Step 3.5"
+    block = files[files.index(item):].split("\n4. ", 1)[0]
+    assert "<work>/<view>/current.json" in block, \
+        "the YAML-files entry's Step 3.5 item does not give each view its own current.json"
+    bare = [ln for ln in text.splitlines()
+            if "current.json" in ln and "{work}/current.json" not in ln
+            and "<work>/<view>/current.json" not in ln]
+    assert not bare, f"current.json without a per-view folder: {bare[0].strip()!r}"
+
+
 def run_offline_checks(r: SmokeTestResult) -> None:
     r.step("SKILL.md: Step 3.5 asks create or update, and the master mode",
            _check_step_3_5)
@@ -207,6 +243,10 @@ def run_offline_checks(r: SmokeTestResult) -> None:
            _check_formula_column_override)
     r.step("SKILL.md: the YAML-files entry updates in place; Step 7 reuses the Model's Tables",
            _check_yaml_entry_and_tables)
+    r.step("SKILL.md: 10U.1 exports the Model again before every merge",
+           _check_fresh_current_export)
+    r.step("SKILL.md: each view's current.json has its own folder",
+           _check_per_view_current)
 
 
 def _parse_mv_yaml(dbx_profile: str, mv_fqn: str) -> tuple[str, dict]:

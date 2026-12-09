@@ -157,14 +157,17 @@ work on copies in a working directory.
    that is YAML already is copied as is. `parse-mv` reads LF and CRLF alike and expects
    UTF-8, so re-save a UTF-16 export as UTF-8. A `.sql` file with several CREATE
    statements gives one YAML file per view.
-3. For each view, run Step 3.5 before anything else. It needs only the ThoughtSpot
-   profile and the view name from step 2. It sets `{org}`, which Step 11b's record needs
-   on both paths. On **update**, the view goes through Step 10U and imports the merged
-   Model in place, so a resync from files updates the Model rather than adding one. A file with no
-   ThoughtSpot profile cannot update: use FILE at Step 10.
+3. For each view, run Step 3.5 before anything else:
+   - Set `{work}` to that view's `<work>/<view>/` folder.
+   - Its export then goes to `<work>/<view>/current.json`, so views never share one.
+   - It needs only the ThoughtSpot profile and the view name from step 2.
+   - It sets `{org}`, which Step 11b's record needs on both paths.
+   - On **update**, the view goes through Step 10U and imports the merged Model in place.
+     A resync from files then updates the Model rather than adding one.
+   - With no ThoughtSpot profile there is no update: use FILE at Step 10.
 4. Run Steps 5 to 12 once per view, each in its own `<work>/<view>/` directory
-   (`parsed.json`, `translated.json`, `current.json`, output TML), not one shared
-   `parsed.json`. On update, Step 7 reuses the Model's Tables, so Step 8B is not needed for them.
+   (`parsed.json`, `translated.json`, `<work>/<view>/current.json`, output TML), not one
+   shared `parsed.json`. On update, Step 7 reuses the Model's Tables, so Step 8B is not needed for them.
 5. Tell the user what cannot be checked without the workspace, before the Step 10 or 10U review:
    - Step 5's MV-on-MV check. With all the views' files at hand, compare each `source:`
      and join source with the other views' names; that catches the chained case among
@@ -323,15 +326,23 @@ Who wins where the Metric View and ThoughtSpot differ?
 
 Store it as `{mode}`. The rules per mode: [references/update-mode.md](references/update-mode.md).
 
-Export the Model as it is now. Step 7 reads its Tables, and Step 10U merges into it:
+**Update: export the Model as it is now.** Step 7 reads its Tables from this export.
+The view's own folder, `{work}`, is defined below.
 
 ```bash
-ts tml export {guid} --fqn --associated --parse --profile {profile} > current.json
+ts tml export {guid} --fqn --associated --parse --profile {profile} > {work}/current.json
 ```
+
+10U.1 exports again before each merge; this export does not feed the merge.
 
 **The Org:** `{org}` is the Model's Org id, `current_org.id` in `ts auth whoami --profile {profile}`.
 It is part of the last-sync store's path, so use the same value on every sync of this Model.
 Ask it on both paths: the create path records the sync too (Step 11b).
+
+**The view's folder, both paths:** `{work}` is this Metric View's own working folder,
+outside the repository and the user's files: `<work>/{view_name}/` (the scratchpad, or a
+folder the user names). Each view gets its own, so two views never share a
+`{work}/current.json`. Step 11c writes its report there too.
 
 An update runs Steps 4 to 9 as usual, then Step 10U in place of Steps 9.5 and 10.
 
@@ -617,7 +628,7 @@ and ask the same question for each.
 - **?** → go to Step 8A (search + verify)
 
 **Update path:** do not ask about a table the Model already uses. Its Table object is in
-`current.json`: the Model's `model_tables[]` entry, by `name`, with its GUID in `fqn`, and
+`{work}/current.json`: the Model's `model_tables[]` entry, by `name`, with its GUID in `fqn`, and
 the Table's TML beside it. Answer **Y** for it and reuse that Table in Step 8A: never send
 it to Step 8B, which would create a second Table object. Ask only about tables new to the
 Metric View.
@@ -813,8 +824,7 @@ reserved for the MV's filter formula. Ask the user to rename it in the Metric Vi
 **Update (Step 3.5 chose update):** run the `build-model` command above as written:
 **without** `--profile` and without `--existing-guid`, so nothing is imported and no GUID
 is stamped. Keep its `summary.json`. The build is the proposed Model; Step 10U merges it
-into Step 3.5's `current.json`. If ThoughtSpot edits may have landed since then, export
-again before Step 10U.
+into a fresh export of the live Model (10U.1).
 
 **Filter handling** is automatic: the MV `filter:` becomes an `MV Filter`
 ATTRIBUTE formula plus a model-level `filters:` block (`oper: in`,
@@ -894,9 +904,21 @@ offline and imports nothing. Rules, report layout and overrides:
 
 #### 10U.1 Merge
 
+Before every run of 10U.1, the first and each rerun, export the live Model again:
+
+```bash
+ts tml export {guid} --fqn --associated --parse --profile {profile} > {work}/current.json
+```
+
+The import starts from this export, so an older one would undo what changed since. I.e.
+edits made in ThoughtSpot during Steps 4 to 9, or a column `/ts-dependency-manager`
+removed in 10U.4. Check that the export's Model entry (`type: model`) has a `guid` that
+equals `{guid}`; stop if not. The merge takes the Model's GUID from this file, not from
+`{guid}`.
+
 ```bash
 ts semantic merge --proposed ./tml_out/{model_name}.model.tml --identity summary.json \
-  --current current.json --source databricks --mode {mode} \
+  --current {work}/current.json --source databricks --mode {mode} \
   --profile {profile} --org {org} --output-dir ./merged
 ```
 
@@ -937,7 +959,7 @@ The check asks what depends on the Model column the merge removes. It runs on ev
 the entries checked and their result.
 
 - Skip a `table:{key}` or `join:` entry. The check runs on column and formula keys only.
-- Find the Model column's display name in `current.json`:
+- Find the Model column's display name in `{work}/current.json`:
   - `column:{TABLE}::{COL}`: the `columns[]` entry with that `column_id`;
   - `formula:{id}`: the `columns[]` entry with that `formula_id`;
   - `formula_column:{id}:{name}`: `{name}`, a second column showing the formula.
@@ -969,7 +991,7 @@ The last two lines print one line on stderr and no JSON. Show the status and its
 
 **Stop on dependants.** Show them, and do not import the removal. The user either keeps
 the item or deals with the dependants first with `/ts-dependency-manager`, then reruns
-10U.1 and checks again.
+10U.1, which exports the changed Model first, and checks again.
 
 **Keep an item** with an override in 10U.6: `take: current` on the entry's `item` row,
 i.e. `{"item_key": "column:ORDERS::AMOUNT", "property": "item", "take": "current"}`. A
@@ -1223,6 +1245,7 @@ unless the user explicitly requests a logout.
 After completing Step 12 for one view, ask:
 "Convert another Metric View?" If yes: return to Step 2. Reuse the already-confirmed
 ThoughtSpot and Databricks profiles. Do not re-authenticate between views.
+Each view gets its own `{work}` folder (Step 3.5), and its own `{work}/current.json`.
 
 ---
 
