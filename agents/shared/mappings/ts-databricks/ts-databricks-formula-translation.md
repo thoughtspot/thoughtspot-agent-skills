@@ -661,7 +661,7 @@ expressions using `MEASURE()` and `ANY_VALUE()`.
 | Databricks MV `expr` | ThoughtSpot formula |
 |---|---|
 | `MEASURE(measure_name)` | `[measure_name]` |
-| `ANY_VALUE(dimension_name)` | `[dimension_name]` |
+| `ANY_VALUE(dimension_name)` | The LOD dimension's formula, inlined in brackets, when `dimension_name` is an LOD dimension (a `group_aggregate`) or a dimension built on one. **Refused** over a row-level dimension (a column, or a computed dimension with no aggregate): Databricks returns one value per group, but the inlined row value would be summed, a different number whenever a group has more than one row. It was inlined that way until task 8b, fix round 2. |
 | `MEASURE(a) / ANY_VALUE(b)` | `[a] / [b]` |
 
 **Live-verified 2026-07-09 across query grain** (see
@@ -1020,7 +1020,7 @@ natively (task 8b, fix round 1).
 | `MAX(x) OVER ()` as a dimension (whole table) | `group_aggregate ( max ( [x] ) , { } , { } )` — search-filter-blind, model-filter-aware (BL-635; live-verified 2026-11-26) |
 | A dimension `x = <MAX(…) OVER () dimension>` | `sql_bool_op ( "{0} = (SELECT MAX(…) FROM <source fqn> WHERE <MV filter>)" , [x] )` — never the `group_aggregate` comparison, whose SQL is wrong (BL-638; live-verified 2026-11-26) |
 | `MEASURE(name)` | `[name]` — cross-measure reference |
-| `ANY_VALUE(name)` | `[name]` — dimension reference from measure |
+| `ANY_VALUE(name)` | The LOD dimension's formula, inlined — dimension reference from a measure; an LOD dimension or one built on it only. **Refused** over a row-level dimension (a column, or a computed dimension with no aggregate): Databricks returns one value per group, but the inlined row value would be summed, a different number whenever a group has more than one row. It was inlined that way until task 8b, fix round 2. |
 | `MEASURE(a) / ANY_VALUE(b)` | `[a] / [b]` — cross-measure ratio |
 | `(SELECT MAX(dt) FROM <MV source> WHERE c)` | `group_aggregate ( max ( if ( c ) then [dt] else null ) , { } , { } )` — see "Scalar Subqueries over the MV Source" |
 | `(SELECT ... FROM ...)` (any other shape) | **Untranslatable** — subquery; log in Unmapped Report |

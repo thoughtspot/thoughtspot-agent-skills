@@ -983,13 +983,15 @@ class TestOrchestrator:
         assert c["ts_expr"] == ("( ( sum ( [TRANSACTIONS::x] ) ) * 2 ) + "
                                 "( ( sum ( [TRANSACTIONS::x] ) ) * 2 )")
 
-    def test_any_value_of_direct_dimension_inlines_column_ref(self):
+    def test_any_value_of_direct_dimension_is_refused(self):
+        # was sum ( [TRANSACTIONS::x] ) * ( [TRANSACTIONS::region] ), the row value summed
+        # (task 8b, fix round 2)
         dims = [_dim("region", "region", "direct")]
         measures = [_measure("m", "SUM(x) * ANY_VALUE(region)",
                              "complex_cross_measure", lod_refs=["region"])]
         out = translate_metric_view(_parsed(dims, measures), TABLES)
-        m = next(e for e in out["translated"] if e["name"] == "m")
-        assert m["ts_expr"] == "sum ( [TRANSACTIONS::x] ) * ( [TRANSACTIONS::region] )"
+        assert [s["name"] for s in out["skipped"]] == ["m"]
+        assert "ANY_VALUE(region)" in out["skipped"][0]["reason"]
 
     def test_truncated_expr_skipped_not_crashed(self):
         # A truncated SQL expression (dangling IS with no NULL/NOT NULL that
@@ -1575,4 +1577,75 @@ measures:
         assert out[0]["rev_dec"] == f"round ( ( {sum_} ) , 0.01 )"
         assert out[0]["aov_inline"] == f"round ( ( {sum_} / count ( 1 ) ) , 0.01 )"
         assert out[0]["aov"] == f"round ( ( ( {sum_} ) / ( count ( 1 ) ) ) , 0.01 )"
+
+
+class TestAnyValueOverRowLevel8bR2:
+    """Task 8b fix round 2. ANY_VALUE(dim) of a row-level dimension inlined the row value,
+    and the measure's aggregation is SUM: Databricks returns one value per group, ThoughtSpot
+    sums the per-row values. Refused. ANY_VALUE of an LOD dimension (a group_aggregate), or
+    of one built on it, the documented use, translates as before."""
+
+    MV = """
+version: 1.1
+source: cat.sch.orders
+dimensions:
+  - name: qty
+    expr: source.QTY
+  - name: qty2
+    expr: source.QTY * 2
+  - name: cat_total
+    expr: SUM(source.AMOUNT) OVER (PARTITION BY source.CAT)
+  - name: cat_share
+    expr: cat_total / 100
+measures:
+  - name: revenue
+    expr: SUM(source.AMOUNT)
+  - name: any_qty
+    expr: ANY_VALUE(qty)
+  - name: any_qty_plus
+    expr: ANY_VALUE(qty) + 1
+  - name: any_qty_cast
+    expr: CAST(ANY_VALUE(qty) AS BIGINT)
+  - name: any_qty_dec
+    expr: CAST(ANY_VALUE(qty) AS DECIMAL(10,2))
+  - name: any_qty2
+    expr: ANY_VALUE(qty2)
+  - name: sum_any
+    expr: SUM(source.QTY) + ANY_VALUE(qty)
+  - name: any_cat
+    expr: ANY_VALUE(cat_total)
+  - name: any_cat_share
+    expr: ANY_VALUE(cat_share)
+  - name: any_cat_cast
+    expr: CAST(ANY_VALUE(cat_total) AS BIGINT)
+  - name: ratio
+    expr: MEASURE(revenue) / ANY_VALUE(cat_total)
+"""
+    LOD = "group_aggregate ( sum ( [ORDERS::AMOUNT] ) , { [ORDERS::CAT] } , query_filters ( ) )"
+
+    @pytest.fixture(scope="class")
+    @classmethod
+    def out(cls):
+        from ts_cli.databricks.mv_parse import parse_metric_view
+        from ts_cli.databricks.mv_translate import translate_metric_view
+        res = translate_metric_view(parse_metric_view(cls.MV), {"source": "ORDERS"})
+        return ({e["name"]: e["ts_expr"] for e in res["translated"]},
+                {e["name"]: e["reason"] for e in res["skipped"]})
+
+    @pytest.mark.parametrize("name,dim", [
+        ("any_qty", "qty"), ("any_qty_plus", "qty"), ("any_qty_cast", "qty"),
+        ("any_qty_dec", "qty"), ("any_qty2", "qty2"), ("sum_any", "qty"),
+    ])
+    def test_any_value_of_a_row_level_dimension_is_refused(self, out, name, dim):
+        assert name not in out[0]
+        assert f"ANY_VALUE({dim})" in out[1][name]
+        assert "row-level" in out[1][name]
+
+    def test_any_value_of_an_lod_dimension_translates_as_before(self, out):
+        lod = self.LOD
+        assert out[0]["any_cat"] == f"( {lod} )"
+        assert out[0]["any_cat_share"] == "( [formula_Cat Total] / 100 )"
+        assert out[0]["ratio"] == f"( sum ( [ORDERS::AMOUNT] ) ) / ( {lod} )"
+        assert out[0]["any_cat_cast"] == (
+            f"( if ( ( {lod} ) >= 0 ) then floor ( ( {lod} ) ) else ceil ( ( {lod} ) ) )")
 

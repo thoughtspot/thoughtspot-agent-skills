@@ -794,7 +794,16 @@ def _inline_and_translate(m, parsed, tables, by_name, skip_names,
         if ref in skip_names or ref not in by_name:
             raise UntranslatableError(
                 f"references '{ref}', which was skipped or does not exist")
-        return f"( {_inline_text(by_name[ref])} )"
+        ref_entry = by_name[ref]
+        if ref_entry.get("role") == "dimension" and \
+                dimension_ref(ref_entry) not in _AGG_DIM_REFS.get():
+            # task 8b, fix round 2: the inlined row value would be summed
+            raise UntranslatableError(
+                f"ANY_VALUE({ref}) of a row-level dimension has no exact ThoughtSpot form: "
+                "Databricks returns one value per group, but the inlined row value would be "
+                "summed. ANY_VALUE translates only over an LOD dimension (a group_aggregate) "
+                "or one built on it")
+        return f"( {_inline_text(ref_entry)} )"
 
     entry["ts_expr"] = sqlf_aggregate_window_values(
         _PLACEHOLDER_RE.sub(substitute, entry["ts_expr"]))
@@ -807,10 +816,9 @@ def _inline_and_translate(m, parsed, tables, by_name, skip_names,
 def _inline_text(ref_entry: dict) -> str:
     if ref_entry["output_kind"] == "formula":
         return ref_entry["ts_expr"]
-    if ref_entry["aggregation"] is None:  # attribute column (direct dimension)
-        # ANY_VALUE(y) of a direct dimension -> the bare column reference
-        # (mapping doc: ANY_VALUE(name) -> [name]).
-        return f"[{ref_entry['table']}::{ref_entry['column']}]"
+    if ref_entry["aggregation"] is None:  # a direct dimension: refused in substitute
+        raise UntranslatableError(
+            f"'{ref_entry['name']}' is a row-level column, not an aggregate")
     # column-kind simple measure: synthesize its aggregate expression
     lower = {"AVERAGE": "average", "STD_DEVIATION": "stddev"}.get(
         ref_entry["aggregation"], ref_entry["aggregation"].lower())
