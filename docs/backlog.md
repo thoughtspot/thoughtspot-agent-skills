@@ -586,6 +586,7 @@ are roughly ordered by value÷effort.
 | BL-698 | Looker leftovers from BL-553: `filters:` value-to-condition rules, the `*_if` mapping copied six times, "8 invariants" in SKILL.md, the `isnull` example, a live check of Looker's compiled SQL, missing-`ELSE` rules, audit-mode zones, the Omni map's sum claim, base-view counts, review nits | 2027-01-31 |
 | BL-703 | SV window leftovers from BL-679: keywords pass as plain columns, `\'` in the shared splitter, PT1 wording in the refusal, private splitters (the MEDIAN/STDDEV/VARIANCE item moved to BL-705) | 2027-01-31 |
 | BL-711 | Parse source SQL with sqlglot in the Databricks and Snowflake translators, or route them through Ossie (decision first) | 2027-02-28 |
+| BL-712 | Databricks MV `ANY_VALUE` wrong-number risks: of a measure, of an LOD at a coarser grain; quotes in an LOD name slip past the pass-through check | 2027-01-31 |
 
 ### Tier 4 — Deferred
 
@@ -21307,6 +21308,18 @@ The phase 1 audit of these translators is in PR #427's terms; its fixes (Task 8b
 1. Decide between the two routes: sqlglot inside ts-cli, or translation through Ossie.
 2. If sqlglot: a spike on the Snowflake translator, which semantic-sync phase 2 changes anyway. Move one family (casts and wrapped aggregates) onto a sqlglot tree with an allowlist, and compare its output with the current translator on the `tools/formula-fidelity/` cases.
 3. Keep the spike only if it matches or beats the current translator on every case.
+
+## BL-712 — Databricks MV `ANY_VALUE` and pass-through wrong-number risks `Tier 2`
+
+**Filed:** 2026-12-10. **Source:** the third re-review of semantic-sync phase 1, Task 8b (the translator-traps fixes). All three predate that task: they behave the same on its base commit. **Target:** 2027-01-31.
+
+**What.** Three Databricks Metric View shapes can import and return a number that differs from Databricks, with no warning:
+
+1. **`ANY_VALUE` of a measure inlines the measure's group sum.** I.e. `ANY_VALUE(revenue)` becomes the `revenue` measure. If Databricks reads `revenue` there as a source column of the same name, its value is one row's, not the sum. Unverified; rare.
+2. **`ANY_VALUE` of an LOD dimension at a grain coarser than its partition.** I.e. `ANY_VALUE(cat_total)` in an Answer grouped by REGION: ThoughtSpot sums the per-category totals, while Databricks returns one category's total, picked arbitrarily. `ts-from-databricks-rules.md` (lines 370-373) cites claim B1 as live proof, but B1 tested only `MEASURE(a) / MEASURE(b)`.
+3. **Single quotes in an LOD dimension's display name hide it from the pass-through check.** I.e. an LOD named `Cat's 'Top'` lets `UPPER(top2)` and `LIKE` emit a row-level `sql_*_op` over an aggregate, because `sql_forms.py` blanks quoted text inside `[ … ]` names. What ThoughtSpot returns is unknown. Rare.
+
+**Do.** Run items 1 and 2 live against a Metric View with known values, then refuse whichever gives a different number, and correct the rules doc's citation. Item 3 needs no live run: blank only literals outside `[ … ]` names.
 
 ## BL-713 — OKF integration: knowledge tables recipe, then Model augmentation `Tier 1`
 
