@@ -131,6 +131,21 @@ Write the overrides as a JSON list and pass the file with `--overrides`:
 `item_key` and `property` are copied from the report row.
 An override naming no row stops the merge (exit 1).
 
+A `formula_column:` row is the exception: an override on it names no row, so it stops the merge.
+That entry is a second column showing a formula.
+To keep it, keep its formula with an override on `formula:{id}`.
+I.e. `formula_column:formula_Margin:Margin Copy` is kept by `{"item_key": "formula:formula_Margin", "property": "item", "take": "current"}`.
+Do not drop the override and import the removal instead.
+
+## Removals and the dependency check
+
+Each removal is checked before import: what depends on the Model column it removes?
+SKILL.md Step 10U.4 runs `ts dependency cascade-preview` on that column.
+A removal counts as checked only on exit 0 with `"status": "PREVIEW"`.
+Dependants, or `"status": "BLOCKED"`, stop it.
+Any other outcome means "not checked", and the item is kept with `take: current`.
+An override can add a removal, so the check runs again after each rerun.
+
 ## Exit codes
 
 | Code | Meaning | Next |

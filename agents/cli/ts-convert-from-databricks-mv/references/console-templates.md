@@ -97,9 +97,10 @@ Formula expressions (R1, approve each):
 Formulas skipped at translate time:
   ⚠ {name}: OMITTED — {reason}                          # translated.json skipped[]
 
-Removals and their dependants:
-  ✓ {item key}: no dependants
+Removals and their dependants (Step 10U.4):
+  ✓ {item key}: checked, no dependants
   ✗ {item key}: {n} dependant(s): {names}. Not removed until resolved.
+  ⚠ {item key}: not checked ({status or stderr line}). Kept with take: current.
 
 Mode a only, before --confirm-clear:
   ⚠ Confirming clears {len(pending_clears)} value(s) Databricks does not supply,

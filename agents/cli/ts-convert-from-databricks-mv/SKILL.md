@@ -157,9 +157,15 @@ work on copies in a working directory.
    that is YAML already is copied as is. `parse-mv` reads LF and CRLF alike and expects
    UTF-8, so re-save a UTF-16 export as UTF-8. A `.sql` file with several CREATE
    statements gives one YAML file per view.
-3. Run Steps 5 to 12 once per view, each in its own `<work>/<view>/` directory
-   (`parsed.json`, `translated.json`, output TML), not one shared `parsed.json`.
-4. Tell the user what cannot be checked without the workspace, before the Step 10 review:
+3. For each view, run Step 3.5 before anything else. It needs only the ThoughtSpot
+   profile and the view name from step 2. It sets `{org}`, which Step 11b's record needs
+   on both paths. On **update**, the view goes through Step 10U and imports the merged
+   Model in place, so a resync from files updates the Model rather than adding one. A file with no
+   ThoughtSpot profile cannot update: use FILE at Step 10.
+4. Run Steps 5 to 12 once per view, each in its own `<work>/<view>/` directory
+   (`parsed.json`, `translated.json`, `current.json`, output TML), not one shared
+   `parsed.json`. On update, Step 7 reuses the Model's Tables, so Step 8B is not needed for them.
+5. Tell the user what cannot be checked without the workspace, before the Step 10 or 10U review:
    - Step 5's MV-on-MV check. With all the views' files at hand, compare each `source:`
      and join source with the other views' names; that catches the chained case among
      them, not a Metric View outside the set;
@@ -167,7 +173,7 @@ work on copies in a working directory.
    - column data types, which Step 8B reads with `DESCRIBE TABLE` (BL-636);
    - that the source tables exist under the names the YAML uses.
    - the numbers: Step 11c compares the Model with the Metric View on the warehouse.
-5. Tables and import, by what is available:
+6. Tables and import, by what is available:
    - **A ThoughtSpot profile and existing Tables** for the sources: Step 8A as usual, then
      Steps 9 to 11. Step 8C (adding missing columns) needs `DESCRIBE TABLE`, so a missing
      column goes to the user instead.
@@ -316,6 +322,12 @@ Who wins where the Metric View and ThoughtSpot differ?
 - **a** and **c** are explicit choices.
 
 Store it as `{mode}`. The rules per mode: [references/update-mode.md](references/update-mode.md).
+
+Export the Model as it is now. Step 7 reads its Tables, and Step 10U merges into it:
+
+```bash
+ts tml export {guid} --fqn --associated --parse --profile {profile} > current.json
+```
 
 **The Org:** `{org}` is the Model's Org id, `current_org.id` in `ts auth whoami --profile {profile}`.
 It is part of the last-sync store's path, so use the same value on every sync of this Model.
@@ -604,6 +616,12 @@ and ask the same question for each.
 - **N** → skip search, go to Step 8B (create)
 - **?** → go to Step 8A (search + verify)
 
+**Update path:** do not ask about a table the Model already uses. Its Table object is in
+`current.json`: the Model's `model_tables[]` entry, by `name`, with its GUID in `fqn`, and
+the Table's TML beside it. Answer **Y** for it and reuse that Table in Step 8A: never send
+it to Step 8B, which would create a second Table object. Ask only about tables new to the
+Metric View.
+
 ---
 
 ### Step 8A: Discover and verify existing ThoughtSpot Table objects (Y and ? paths)
@@ -792,15 +810,11 @@ Metric View entry each formula came from; Step 10U and Step 11b read it.
 An MV dimension or measure named `__filter__` stops the build (exit 1): that name is
 reserved for the MV's filter formula. Ask the user to rename it in the Metric View.
 
-**Update (Step 3.5 chose update):** first export the Model as it is now:
-
-```bash
-ts tml export {guid} --fqn --associated --parse --profile {profile} > current.json
-```
-
-Then run the `build-model` command above as written: **without** `--profile` and
-without `--existing-guid`, so nothing is imported and no GUID is stamped. Keep its
-`summary.json`. The build is the proposed Model; Step 10U merges it into `current.json`.
+**Update (Step 3.5 chose update):** run the `build-model` command above as written:
+**without** `--profile` and without `--existing-guid`, so nothing is imported and no GUID
+is stamped. Keep its `summary.json`. The build is the proposed Model; Step 10U merges it
+into Step 3.5's `current.json`. If ThoughtSpot edits may have landed since then, export
+again before Step 10U.
 
 **Filter handling** is automatic: the MV `filter:` becomes an `MV Filter`
 ATTRIBUTE formula plus a model-level `filters:` block (`oper: in`,
@@ -918,32 +932,51 @@ merge review". "Needs a decision" comes first.
 
 #### 10U.4 Check each removal for dependants
 
-For every entry in `removals`:
+The check asks what depends on the Model column the merge removes. It runs on every
+`removals` entry not checked yet, here and after each rerun in 10U.6. Keep a list of
+the entries checked and their result.
 
 - Skip a `table:{key}` or `join:` entry. The check runs on column and formula keys only.
-- A physical column, `column:{TABLE}::{COL}`: take the Table's GUID (its `model_tables[]`
-  `fqn` in `current.json`) and the column's `db_column_name` (from that Table's TML there).
-
-  ```bash
-  ts columns impact --column "{column display name}" --physical-col "{db_column_name}" \
-    --model {guid} --table {table_guid} --profile {profile}
-  ```
-
-  A dependant exists when `unique_affected_objects` is above 0.
-- A formula, `formula:{id}`: preview the Model column that shows it. Administrators only;
-  it changes nothing.
+- Find the Model column's display name in `current.json`:
+  - `column:{TABLE}::{COL}`: the `columns[]` entry with that `column_id`;
+  - `formula:{id}`: the `columns[]` entry with that `formula_id`;
+  - `formula_column:{id}:{name}`: `{name}`, a second column showing the formula.
+- Preview the delete of that Model column. Administrators only; it changes nothing.
 
   ```bash
   ts dependency cascade-preview {guid} --column "{column display name}" --profile {profile}
   ```
 
-  A dependant exists when `objects` is not empty. A `formula_column:{id}:{name}` entry
-  is a second column showing a formula: preview it the same way, by `{name}`.
+**Read the result.** A removal counts as checked only on exit 0 with `"status": "PREVIEW"`:
+
+| Outcome | Result | Next |
+|---|---|---|
+| Exit 0, `"status": "PREVIEW"`, `objects` empty | Checked: no dependants | The removal may be imported |
+| Exit 0, `"status": "PREVIEW"`, `objects` not empty | Checked: dependants | Stop (below) |
+| `"status": "BLOCKED"` | Checked: Sets or Spotter feedback in `attached` would go too | Stop (below) |
+| Anything else | Not checked | Keep the item (below), and tell the user why |
+
+"Anything else" covers:
+
+- `"status": "REFUSED"`, i.e. "Deleting columns linked to filters is not allowed";
+- `"status": "PREVIEW_FAILED"`;
+- `"status": "NOT_AVAILABLE"`: cascade delete is switched off on the cluster;
+- an HTTP failure, or a display name that matches 0 or 2 columns;
+- the refusal to a user who is not an administrator.
+
+The last two lines print one line on stderr and no JSON. Show the status and its
+`details`, or the stderr line.
 
 **Stop on dependants.** Show them, and do not import the removal. The user either keeps
-the item (an override, `take: current`, property `item`) or deals with the dependants
-first with `/ts-dependency-manager`. A user who is not an administrator cannot run the
-preview; keep the formula with an override.
+the item or deals with the dependants first with `/ts-dependency-manager`, then reruns
+10U.1 and checks again.
+
+**Keep an item** with an override in 10U.6: `take: current` on the entry's `item` row,
+i.e. `{"item_key": "column:ORDERS::AMOUNT", "property": "item", "take": "current"}`. A
+`formula_column:` entry is the exception: an override on its row stops the merge
+(exit 1, "names no row"). To keep it, keep its formula with an override on `formula:{id}`,
+which keeps the formula and every column showing it. Never drop that override and import
+the removal instead.
 
 #### 10U.5 Mode a: confirm the clears
 
@@ -969,7 +1002,10 @@ ThoughtSpot's value, `take: proposed` takes Databricks'. Write them to
 ```
 
 Rerun 10U.1 with `--overrides ./merged-overrides.json` (and `--confirm-clear`, if
-confirmed). Show the new report. Repeat until the user types `done`, with exit 0.
+confirmed). Show the new report. An override can add a removal: in modes b and c, every
+removal comes from one (i.e. `take: proposed` on a "removed from the source" row). So after
+each rerun, run 10U.4 on every `removals` entry not checked yet. Repeat until the user
+types `done`, with exit 0.
 
 Then go to [Step 11](#step-11-import-the-model). If the user wants files only, keep
 `./merged/merged.model.tml` for manual import, skip Step 11b's record (nothing was
@@ -1031,9 +1067,12 @@ Model's `guid:` at the document root, so the import updates it in place.
 
 1. **R1 gate:** every `expr` row in the merge report's "Needs a decision" has the
    user's approval (Step 10U.3).
-2. **Lint:** `ts tml lint --file ./merged/merged.model.tml`. Do not import until it
+2. **Every removal checked:** each `column:`, `formula:` and `formula_column:` entry in
+   the last report's `removals` was checked in 10U.4 with no dependants. Otherwise go back
+   to 10U.4.
+3. **Lint:** `ts tml lint --file ./merged/merged.model.tml`. Do not import until it
    reports `"clean": true`.
-3. **Import:**
+4. **Import:**
 
    ```bash
    ts tml import --file ./merged/merged.model.tml --no-create-new --profile {profile}

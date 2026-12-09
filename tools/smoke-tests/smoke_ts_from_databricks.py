@@ -127,6 +127,71 @@ def _check_update_import():
         "SKILL.md still rebuilds with --existing-guid; an update merges instead"
 
 
+def _subsection(text: str, heading: str) -> str:
+    """The text from a `#### {heading}` line to the next `#### `, `### ` or `## ` heading."""
+    start = text.find(f"\n#### {heading}")
+    if start < 0:
+        raise AssertionError(f"SKILL.md has no '#### {heading}' heading")
+    rest = text[start + 1:]
+    ends = [i for i in (rest.find("\n#### ", 1), rest.find("\n### ", 1),
+                        rest.find("\n## ", 1)) if i > 0]
+    return rest[:min(ends)] if ends else rest
+
+
+def _reference(name: str) -> str:
+    return (SKILL_DIR / "references" / name).read_text(encoding="utf-8")
+
+
+def _check_dependency_check_fails_closed():
+    """Fix round 1, Important 1 and 2: a removal counts as checked only on a PREVIEW;
+    every other outcome keeps the item, and physical columns use the same preview."""
+    sec = _subsection(_procedure(), "10U.4")
+    assert "ts dependency cascade-preview {guid} --column" in sec, \
+        "10U.4 does not preview the Model column with cascade-preview"
+    assert "ts columns impact" not in sec and "unique_affected_objects" not in sec, \
+        "10U.4 still reads ts columns impact, which counts the Table column's dependants"
+    assert 'checked only on exit 0 with `"status": "PREVIEW"`' in sec, \
+        "10U.4 does not count a removal as checked only on exit 0 with status PREVIEW"
+    for outcome in ("BLOCKED", "REFUSED", "PREVIEW_FAILED", "NOT_AVAILABLE"):
+        assert outcome in sec, f"10U.4 does not say what {outcome} means"
+    assert "not checked" in sec.lower(), "10U.4 has no 'not checked' outcome"
+    template = _reference("console-templates.md")
+    assert "not checked" in template.lower(), \
+        "the Step 10U console template has no 'not checked' line"
+
+
+def _check_every_removal_checked():
+    """Fix round 1, Important 3: a removal an override makes is checked too."""
+    text = _procedure()
+    rerun = _subsection(text, "10U.6")
+    assert "10U.4" in rerun, "10U.6 does not run 10U.4 again after a rerun"
+    gate = _section(text, "Step 11")
+    assert "every removal" in gate.lower(), \
+        "Step 11's update gate does not require every removal checked"
+
+
+def _check_formula_column_override():
+    """Fix round 1, Minor 1: an override on a formula_column row names no row (exit 1);
+    keeping one means keeping its formula."""
+    needle = "override on `formula:{id}`"
+    assert needle in _subsection(_procedure(), "10U.4"), \
+        "10U.4 does not say a formula_column: removal is kept through formula:{id}"
+    assert needle in _reference("update-mode.md"), \
+        "update-mode.md does not say a formula_column: removal is kept through formula:{id}"
+
+
+def _check_yaml_entry_and_tables():
+    """Fix round 1, Important 4 and Minor 6: a resync from files updates in place, and
+    an update reuses the Model's Tables."""
+    text = _procedure()
+    files = _section(text, "Starting from Metric View YAML files")
+    for step in ("Step 3.5", "Step 10U", "{org}"):
+        assert step in files, f"the YAML-files entry does not run {step}"
+    step7 = _section(text, "Step 7")
+    assert "update path" in step7.lower() and "model_tables" in step7, \
+        "Step 7 does not reuse the Tables the Model already uses on the update path"
+
+
 def run_offline_checks(r: SmokeTestResult) -> None:
     r.step("SKILL.md: Step 3.5 asks create or update, and the master mode",
            _check_step_3_5)
@@ -134,6 +199,14 @@ def run_offline_checks(r: SmokeTestResult) -> None:
            _check_merge_and_record)
     r.step("SKILL.md: update import uses --no-create-new, not --existing-guid",
            _check_update_import)
+    r.step("SKILL.md: a removal counts as checked only on a cascade-preview PREVIEW",
+           _check_dependency_check_fails_closed)
+    r.step("SKILL.md: every removal is checked, overrides included, before import",
+           _check_every_removal_checked)
+    r.step("SKILL.md + update-mode.md: a formula_column removal is kept via formula:{id}",
+           _check_formula_column_override)
+    r.step("SKILL.md: the YAML-files entry updates in place; Step 7 reuses the Model's Tables",
+           _check_yaml_entry_and_tables)
 
 
 def _parse_mv_yaml(dbx_profile: str, mv_fqn: str) -> tuple[str, dict]:
