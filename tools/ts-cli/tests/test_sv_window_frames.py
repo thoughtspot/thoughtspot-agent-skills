@@ -61,7 +61,8 @@ def test_a_column_named_range_is_not_the_frame():
         _tw("PARTITION BY products.range ORDER BY d ROWS BETWEEN UNBOUNDED PRECEDING AND CURRENT ROW")
     assert _tw('ORDER BY d ROWS BETWEEN 2 PRECEDING AND CURRENT ROW') == \
         "moving_sum ( [T::x] , 2 , 0 , [T::d] )"
-    assert _tw('PARTITION BY t."Price Range"') == 'group_sum ( [T::x] , [T::t."Price Range"] )'
+    # quotes stripped before the resolver, as the SV expression path does (BL-212)
+    assert _tw('PARTITION BY t."Price Range"') == 'group_sum ( [T::x] , [T::t.Price Range] )'
 
 
 def test_multi_column_excluding_keeps_every_order_column():
@@ -107,4 +108,4 @@ def test_order_items_and_frames_are_read_whole(spec):
 
 def test_order_item_modifiers_and_quoted_keys():
     assert _tw("ORDER BY t.d ASC NULLS FIRST") == "cumulative_sum ( [T::x] , [T::t.d] )"
-    assert _tw('ORDER BY dates."Order Date"') == 'cumulative_sum ( [T::x] , [T::dates."Order Date"] )'
+    assert _tw('ORDER BY dates."Order Date"') == 'cumulative_sum ( [T::x] , [T::dates.Order Date] )'

@@ -114,13 +114,18 @@ are roughly ordered by value÷effort.
 | ~~BL-451~~ | ~~Smoke-test ALLOWLIST cites closed or unrelated BL items and `check_smoke_tests` passes~~ | DONE (2026-12-04) |
 | BL-460 | Tableau: unknown functions pass through verbatim and are dropped unreported — generic survivor catch | PARTIAL — catch + UNION done 2026-11-08 (ts-cli 0.211.0); remains: mappings after a live check, wrong-arity and nested-LOD survivors, RANK_*/RUNNING_* conversion, 2026-12-31 |
 | ~~BL-545~~ | ~~from-powerbi / from-qlik run `ts tml lint` and `ts tml import` with positional files, which both commands reject, so neither converter has a working lint gate~~ | DONE (2026-11-08) |
-| BL-599 | Qlik `Count(DISTINCT …)` inside a larger expression is emitted untranslated, marked Migrated | 2027-01-15 |
-| BL-553 | Looker filtered `count_distinct` maps to `count_if` (counts rows, not distinct values) | 2026-12-31 |
-| BL-554 | Snowflake SV parser drops every dimension when a view has a root-level LOD fact | 2026-12-31 |
+| BL-599 | Qlik `Count(DISTINCT …)` inside a larger expression is emitted untranslated, marked Migrated (PARKED 2026-12-09: fix branch has one Blocker left; see BL-707) | 2027-01-31 |
+| ~~BL-553~~ | ~~Looker filtered `count_distinct` maps to `count_if` (counts rows, not distinct values)~~ | DONE (2026-12-04 — the PR that shipped `ts-convert-from-looker` 1.0.9) |
+| BL-554 | Snowflake SV parser drops every dimension when a view has a root-level LOD fact (PARKED 2026-12-09: fix branch has one Blocker left) | 2027-01-31 |
 | ~~BL-677~~ | ~~to-databricks-mv refuses every real `sql_*_op` pass-through (wrong names, one-arg form only); from-MV Models cannot round-trip~~ | DONE (2026-12-04, #786) |
-| BL-676 | MV count or sum of a literal over a partitioned LOD dimension translates and counts groups, not rows | 2026-12-31 |
-| BL-678 | SV direct many-to-many relationships imported as MANY_TO_ONE — left-side measures fan out silently | 2026-12-31 |
-| BL-679 | SV window PARTITION BY split on raw commas — an expression key becomes invented columns, reported TRANSLATED | 2026-12-31 |
+| BL-676 | MV count or sum of a literal over a partitioned LOD dimension translates and counts groups, not rows | PARTIAL — the shapes are refused and premise passes flagged (ts-convert-from-databricks-mv 1.22.2, ts-cli 0.230.3); remains: the live probe, BL-699, 2026-12-31 |
+| BL-699 | Live probe of MV LOD-condition grain (five cases), plus Snowflake SV's possible same class | 2026-12-31 |
+| BL-678 | SV direct many-to-many relationships imported as MANY_TO_ONE — left-side measures fan out silently (PARKED 2026-12-09: needs redesign) | 2027-01-31 |
+| ~~BL-679~~ | ~~SV window PARTITION BY split on raw commas — an expression key becomes invented columns, reported TRANSLATED~~ | DONE (2026-12-04) |
+| BL-701 | SV `NON ADDITIVE BY` with more than one key keeps only the first key and reads the direction from the last — wrong balances, reported translated | 2026-12-31 |
+| BL-707 | Formula translators rewrite text inside string literals: `ts formula translate` collapses spacing and misreads `\'` in non-SQL dialects; Qlik `<>` → `!=` inside literals | 2026-12-31 |
+| BL-708 | Qlik `&` → `concat`: ThoughtSpot `concat` is NULL on any NULL argument; whether Qlik's `&` reads NULL as empty text is unverified — a possible wrong value, reported OK | 2027-01-15 |
+| BL-702 | from-Databricks-MV window `PARTITION BY` an expression becomes an invented column, reported translated (BL-679's defect in the MV converter) | 2026-12-31 |
 
 ### Tier 2 — Schedule soon
 
@@ -397,6 +402,9 @@ are roughly ordered by value÷effort.
 | BL-687 | Liveboard viz `obj_id` derived three ways; make read-back the rule (Looker half: BL-486) | 2026-12-31 |
 | BL-690 | Qlik Cloud app listing reads one page and swallows auth errors | 2026-12-31 |
 | BL-163 | Validator test coverage; Qlik smoke must fail on a missing fixture (needed before BL-428) | 2027-01-31 |
+| BL-697 | Tableau `agg ( if c then x else 0 )` becomes `agg_if` for sum, count, average and distinct count, changing the number with no review flag | 2026-12-31 |
+| BL-705 | SV `MEDIAN`, `STDDEV` or `VARIANCE` `OVER (PARTITION BY dim)` drops the aggregate and emits a malformed `group_aggregate`, reported translated | 2027-01-15 |
+| BL-706 | from-Databricks-MV `__MVREF_n__` placeholder is substituted inside string literals: a literal spelling one becomes a measure's formula, reported translated | 2027-01-15 |
 
 ### Tier 3 — Opportunistic
 
@@ -445,7 +453,7 @@ are roughly ordered by value÷effort.
 | BL-257 | `build-sv` has no `facts()` emitter — a fact block cannot survive a round trip | with BL-031 |
 | BL-258 | two `parse-sv` defects on the hand-written-DDL path (implicit `references T`; comment-preceded metric) | with BL-248 and BL-255 |
 | ~~BL-259~~ | ~~`sv_build_model.py:43` stamps `aggregation: SUM` on an already-aggregated formula — **question unresolved**~~ | RESOLVED (2026-09-08) |
-| BL-260 | `PARTITION BY EXCLUDING` maps to nothing on a qualified reference; `LAG`/`LEAD` unrecorded | next formula pass, with BL-242 |
+| BL-260 | Unordered `PARTITION BY EXCLUDING` is refused, not translated; `LAG`/`LEAD` unrecorded | next formula pass, with BL-242 |
 | BL-269 | `build_blend_plan` disagrees with its own previous run on identical input — weakens the corpus-diff regression instrument | next Tableau converter pass |
 | BL-271 | table-calc warnings name entries that are not in the output they describe (last-wins keys vs per-occurrence warnings) | next Tableau converter pass |
 | BL-272 | five mutually inconsistent handlings of "non-numeric token in TWB XML"; degradation channel exists in one extractor of six | next Tableau converter pass |
@@ -574,6 +582,8 @@ are roughly ordered by value÷effort.
 | BL-693 | Backlog-target warning (W1) follow-ups: eight stale index rows, more deadline phrasings, mutation coverage | 2027-01-31 |
 | BL-694 | Backlog-citation readers: closure words outside W1's vocabulary, suffixed ids, the coverage-matrix exemption rule | 2027-01-31 |
 | BL-696 | Databricks round-trip leftovers from closing BL-677: a stale routing row, pass-through version wording, a catalogue-parser gap, typed date literals read as columns, dimension formula refs in `build-mv` | 2027-01-15 |
+| BL-698 | Looker leftovers from BL-553: `filters:` value-to-condition rules, the `*_if` mapping copied six times, "8 invariants" in SKILL.md, the `isnull` example, a live check of Looker's compiled SQL, missing-`ELSE` rules, audit-mode zones, the Omni map's sum claim, base-view counts, review nits | 2027-01-31 |
+| BL-703 | SV window leftovers from BL-679: keywords pass as plain columns, `\'` in the shared splitter, PT1 wording in the refusal, private splitters (the MEDIAN/STDDEV/VARIANCE item moved to BL-705) | 2027-01-31 |
 
 ### Tier 4 — Deferred
 
@@ -3806,6 +3816,7 @@ from-looker (shipped 2026-07-09) has an undated `ALLOWLIST` exemption in
 check_smoke_tests.py; this backlog item is the dated exit that exemption's comment
 should reference. Author `tools/smoke-tests/smoke_ts_convert_from_looker.py` on the
 first live LookML verification (needs a LookML fixture project).
+The smoke test must assert that the fixture's filtered `count_distinct`, `completed_order_count`, translates to `unique_count_if ( [ORDER_FACT::ORDER_STATUS] = 'Complete' , [ORDER_FACT::ORDER_ID] )` and not `count_if` (BL-553).
 
 **Target:** 2027-01-31 (was "first live-verification pass against a real or fixture Looker project"; dated 2026-12-04 per the 2026-12-03 full audit, finding 6.2, since an event-style target is never checked).
 
@@ -10784,28 +10795,28 @@ because it moves a number.
 
 **Target:** opportunistic — fold into the next `sv_build_model.py` edit. Nothing blocks on it.
 
-## BL-260 — `PARTITION BY EXCLUDING` maps to nothing when the dimension reference is qualified: the modifier is mis-parsed as part of a table alias `Tier 3`
+## BL-260 — `PARTITION BY EXCLUDING` on a window with no `ORDER BY` maps to nothing: it is refused, not translated `Tier 3`
 
 **Filed:** 2026-09-08.
 **Source:** the round-trip fidelity study — `docs/reviews/2026-09-08-sv-patterns-roundtrip-fidelity.md`
 (the `window_metrics` per-pattern section). Raw captures at
 `.svrt/work/window_metrics/translate.log`, `skipped.json` (**`.svrt/` is gitignored**).
-**Affects:** `tools/ts-cli/ts_cli/sv_translate.py` (`_parse_window_spec`),
+**Affects:** `tools/ts-cli/ts_cli/sv_window.py` (`_refuse_unmappable_partition`; `sv_translate.py` until the window code moved),
 `agents/cli/ts-convert-from-snowflake-sv/references/coverage-matrix.md` row 24.
 **Status:** OPEN.
 
 Coverage-matrix row 24 maps `PARTITION BY EXCLUDING` to
-`group_aggregate(… query_groups()-{dim})`. On a **qualified** dimension reference the
-translator instead absorbs the `EXCLUDING` keyword into the table alias and skips the
-construct:
+`group_aggregate(… query_groups()-{dim})`. The translator does not emit that form. Since
+ts-cli 0.230.2 (BL-679), a mapped aggregate's `PARTITION BY EXCLUDING` window with no `ORDER BY` is
+skipped with a reason that cites BL-260 (any other such window is skipped too, though an earlier
+check, such as an unmapped function, can give its own reason), whether the dimension reference is qualified (the
+spelling `GET_DDL` emits) or not. Before that, the two spellings failed differently: a
+qualified reference was skipped as an unknown table alias, and an unqualified one was
+emitted as the column `[T::EXCLUDING dim]` and reported translated. On a running or moving
+window, `EXCLUDING` translates when it names the `ORDER BY` columns (BL-242).
 
-```
-unknown table alias 'EXCLUDING daily_sales' in reference 'EXCLUDING daily_sales.date'
-```
-
-So for the qualified spelling — which is what `GET_DDL` emits — the construct maps to
-nothing. It is at least a **loud** skip, unlike BL-242 on the same code path, which is why
-this is Tier 3 and that is Tier 1.
+So the unordered construct maps to nothing. It is a **loud** skip, unlike BL-242 on the
+same code path, which is why this is Tier 3 and that is Tier 1.
 
 Contributes to row 28's now-measured result: of three window-metrics-referencing-metrics on a
 live fixture, **0 of 3 survive** — two skipped at translate (this defect, plus `LAG` being
@@ -10817,8 +10828,9 @@ fixture"; it is corrected in the same pass as this filing.
 ts-snowflake-formula-translation.md"* — a correct, loud refusal, but one no matrix row
 predicts. An unmapped row is added in the same pass; no code change is claimed for it here.
 
-**Approach.** Strip the `EXCLUDING` keyword in `_parse_window_spec` before the remainder is
-resolved as a column reference, and add a fixture with the qualified spelling.
+**Approach.** Replace the refusal in `sv_window._refuse_unmappable_partition` with
+`group_aggregate ( agg , query_groups ( ) - { dims } , query_filters ( ) )`, verified live, and
+add fixtures with the qualified and unqualified spellings.
 
 **Target:** next formula pass, with BL-242 (same function).
 
@@ -17442,9 +17454,24 @@ Each is a doc or template fix unless noted. None is known to produce a wrong num
 
 **Do.** Translate the inner expression and handle the call anywhere in the measure, through `formula_common.unique_count_formula`; route `If` to `unique_count_if`. Tests for compound, nested, `If` and scalar-wrapped cases. Correct the doc rows.
 
-**Target:** 2027-01-15. *(Re-dated 2026-12-04: the 2026-11-30 target lapsed with the item not started; `qlik/functions.py` still anchors the distinct-count match to the whole measure. No change in scope.)*
+**Target:** ~~2027-01-15~~ 2027-01-31 (re-dated on parking, 2026-12-09). *(Earlier re-date 2026-12-04: the 2026-11-30 target lapsed with the item not started; `qlik/functions.py` still anchors the distinct-count match to the whole measure. No change in scope.)*
 
-## BL-553 — Looker: a `count_distinct` measure with `filters:` maps to `count_if`, which counts rows `Tier 1`
+**Status: PARKED 2026-12-09.** A fix was built on local branch `fix/bl-599-qlik-nested-distinct` (four review rounds; not pushed). It lifts each `Count(DISTINCT …)` out of the measure, translates its argument, routes a two-argument `If` (or a `Null()` else) to `unique_count_if` and refuses any other else, refuses `&`, `TOTAL`, a nested aggregation or `Aggr` inside it, and adds a Qlik output check (`qlik/survivor.py`). Its last review found one Blocker, so it did not ship: on `ts formula translate`, the engine's comment scanner reads `\'` as an escaped quote, which Qlik, Tableau and DAX do not have, so after a literal ending in a backslash (`'C:\'`) the next literal's `/*` or `//` is stripped as a comment. With the branch's lift, `Count(DISTINCT If(Path = 'C:\' or Tag = '/*' or Tag = '*/', Code))` translates with a condition dropped, where main says NEEDS_REVIEW. The branch also introduced a loud Tableau regression (a run of two or more spaces or tabs between `CASE` and `WHEN`, which main used to collapse first, now yields `( =`; `CASE \n WHEN` already did on main; fix: `\bCASE\b\s+(?!WHEN\b)(\S.*?)\s+WHEN\b` in `tableau/conditionals.py`) and claimed "every dialect" for a whitespace fix that applies to five. The literal-rewrite defects on main today are BL-707; the Qlik `&` NULL question is BL-708.
+
+**On main today, found by the branch's reviews** (the branch fixes or guards some of them; they stay open while it is parked):
+- Qlik `like`, `precedes`, `$(…)` and `//` pass through unchanged and are reported OK on the `ts qlik build-model` path, which runs no output check on main (`If(Region like 'E*', 1, 0)`, `Sum(Sales) * $(vRate)`, `Sum(Sales) // note`).
+- `&` → `concat` NULL semantics, row-level and in Set Analysis: BL-708.
+- An `If` with no else is emitted with none (`If(Region = 'x', 1)` → `if (Region = 'x') then 1`); whether ThoughtSpot accepts it is unrecorded. Loud if not.
+- An unclosed bracket in a `&` operand: `'x' & (Text(Sum(a))` is TRANSLATED as `concat ( 'x' , (to_string(sum(a)) )` by `ts formula translate`. Loud at import.
+- The Set Analysis path spells `unique count(` by hand, and a `*/` inside a literal closes the `/* TODO review … */` marker early.
+- `Count(NODISTINCT x)` is TRANSLATED as `count([TABLE::NODISTINCT] [TABLE::x])` (loud).
+- `ts formula translate --from tableau " / 7 ) + if ( mod ( 6 + 7 - "` crashes with `max() iterable argument is empty`; the engine claims never to raise.
+- Power BI, Sisense, Snowflake SV, Databricks MV and dbt run no output check before reporting a formula Migrated, and `unique_count_if (` is spelled by hand in `period_comparison/emit.py`, `databricks/mv_translate.py` and `powerbi/gated.py` (BL-563 bans only a hand-built `unique count (`). Candidate for `check_converter_parity`.
+- The `guard=False` comment in `formula_translate/adapters.py` overstates: `Sum(Over)` gets a different verdict on `ts formula translate` and on `build-model`.
+
+**Branch-only, carry if resumed** (the branch's own BL-700): the lift drops an empty trailing `If` argument (`Count(DISTINCT If(Status='A',CustomerID,))`); the new guard passes unbalanced parentheses (`Count(DISTINCT x))`) and falsely refuses `Sum(Sales) /* Total sales */` as a bare TOTAL on `build-model`; `qlik/distinct.py` `_close_of` duplicates `formula_common.close_paren`; the `_translate` docstring is out of date; and whether Qlik reads a bare `Total`, `All`, `Distinct` or `NoDistinct` as the qualifier where a field has that name is unverified (`qlik/survivor.py`). The branch removes the `qlik/functions.py:286` line BL-563 cites, so update BL-563 when it merges. To resume: merge main, re-bump ts-cli past main, drop the branch's BL-700 and BL-706 sections (BL-706 is on main; BL-700's items are in the two lists above) and repoint its 14 BL-700 citations (including the refusal reason at `qlik/distinct.py:124` and the test at `tests/test_qlik_functions.py:567`) to BL-599, or restart from these lists.
+
+## BL-553 — Looker: a `count_distinct` measure with `filters:` maps to `count_if`, which counts rows — DONE `Tier 1`
 
 **Filed:** 2026-11-11. **Source:** the 2026-11-08/11 fix wave (PRs #720–#725) and its reviews.
 
@@ -17453,6 +17480,8 @@ Each is a doc or template fix unless noted. None is known to produce a wrong num
 **Do.** Map to `unique_count_if` in all four places; fix the I1 template and the `is_null` form. Skill PATCH bump.
 
 **Target:** 2026-12-31. *(Re-dated 2026-12-04: the 2026-11-30 target lapsed with the item not started; all four Looker docs still map a filtered distinct count to `count_if`; the fix is doc-only plus a skill PATCH bump. No change in scope.)*
+
+**Done (2026-12-04, the PR that shipped `ts-convert-from-looker` 1.0.9).** A filtered `count_distinct` now maps to `unique_count_if ( cond , col )` in the mapping doc (§6, §6a), Step 3, Step 4 §4b, Step 5's SQL View example, coverage-matrix row 45, the audit report and the I5 checklist; §6 gives the `*_if` variant for each filtered `type:`. `unique_count_if` is in `thoughtspot-formula-patterns.md` "Conditional Aggregates" and was live-probed 2026-10-08 (Power BI mapping doc) and 2026-11-18 (`ts-recipe-answer-period-comparison` open item #4). Step 5's example gained its `columns[]` entries (I1) and `!= null` in place of `not is_null(…)`. Doc-only: no `ts_cli` code translates LookML, but runs of the skill emitted `count_if` by following these docs, so a Model converted with skill 1.0.8 or earlier that has a filtered distinct count should be re-checked. The fixture `skilltest-orders` gained a filtered `count_distinct` (`completed_order_count`) and its expected `unique_count_if` translation (mapping doc §9); BL-115's smoke test must assert it.
 
 ## BL-554 — Snowflake SV: a root-level LOD fact makes `parse_sv_ddl` drop every real dimension `Tier 1`
 
@@ -17463,6 +17492,15 @@ Each is a doc or template fix unless noted. None is known to produce a wrong num
 **Do.** Anchor the dimensions-block match to the top-level clause; add a fixture with a root-level LOD fact and assert the real dimensions survive, or refuse LOD views loudly until BL-543 lands.
 
 **Target:** 2026-12-31. *(Re-dated 2026-12-04: the 2026-11-30 target lapsed with the item not started; `parse_sv_ddl` is untouched since #508 and no test covers a root-level LOD fact. The refuse-loudly option is small. No change in scope.)*
+
+**Status: PARKED 2026-12-09.** A fix was built on local branch `fix/bl-554-sv-lod-fact-dimensions` (two review rounds; not pushed). It rebuilt the SV parser on the shared Snowflake lexer (`sql_forms`), added a `ddl-structure` lint check and refused LOD consumers (`ts_cli/sv_lod.py`). Its last re-review found the points below, so it did not ship:
+
+- **Blocker (also on main):** a comment between a clause keyword and its `(` (`dimensions /* x */ (`, or `metrics -- x` then `(` on the next line) hides the whole block with `unsupported: []`. On main the scans are `snowflake_ops._extract_clause` (`snowflake_ops.py:202`) and `sv_parse._EXTENSION_RE` (`sv_parse.py:147-150`), which match `keyword\s*\(` on text that still holds comments. The branch's own scans (`_top_level_clause_spans`, `_top_level_match`, branch-only) have the same gap; blanking comments with the branch's lexer before them fixed it (~12 lines, tried by the reviewer).
+- **Silent wrong number, also on main:** `ORDERS.TOTAL_AMOUNT as SUM(orders.AMOUNT) -- non additive by (orders.ORDER_DATE desc)` translates to `first_value ( sum ( [ORDERS::AMOUNT] ) , query_groups ( ) , {[ORDERS::ORDER_DATE]} )` with no annotation: a total becomes one date's value. `_NON_ADDITIVE_RE` (`sv_parse.py:90-93`) is searched over text that still holds comments (`:494`). Same class as BL-255, but this case gives a wrong number, so it belongs here.
+- **Should-fix:** update mode (Mode C) never runs the new LOD stop, so refused entries are reported as removed and dropped from the existing Model (with BL-319); LOD names matched by name only refuse a physical column of the same name (`orders.AMOUNT` vs LOD `AMOUNT`) and function names (`YEAR`); a `NON ADDITIVE BY` order column naming an LOD is still translated as a column; a CA extension whose JSON fails to parse is dropped silently, and the branch's `\"` decoding newly reaches that path.
+- **Leftovers:** an LOD inside a metric is skipped without naming BL-543; `_skip_string_literal` (`sv_window.py:45-57`) handles `''` only; on the branch, a quoted LOD name is read as `null` and `$$` text is newly refused, and `ts-convert-to-snowflake-sv`'s lint table does not list the branch's `ddl-structure` check; Step 12.5 has no rule for verified queries naming a skipped entry; `escape_comment` (`sv_build_sv.py:71-73`) does not escape `\`.
+
+Resume from that branch (merge main first, and drop its own BL-704, whose items are folded in here and in BL-678) or restart from this list. **Target:** 2027-01-31 (re-dated on parking).
 
 ## BL-555 — `build_answer` emits no axis encoding for SCATTER, BUBBLE, WATERFALL, PARETO, CANDLESTICK, WHISKER_SCATTER `Tier 2`
 
@@ -20860,7 +20898,7 @@ and test both examples above.
 
 ## BL-676 — Metric View: a count or sum of a literal over a partitioned LOD dimension is translated, and counts groups, not rows `Tier 1`
 
-**Filed:** 2026-12-04. **Source:** `docs/audit/2026-12-03-full.md`, finding 17.1. **Target:** 2026-12-31.
+**Filed:** 2026-12-04. **Status:** PARTIAL (2026-12-04, in the PR that shipped ts-convert-from-databricks-mv 1.22.2 and ts-cli 0.230.3). **Shipped:** a condition on a partitioned LOD is classified by the aggregate around it, in the new `databricks/mv_lod_grain.py`. MIN, MAX and COUNT(DISTINCT), with or without `FILTER`, and a running or moving MIN or MAX translate. Any other aggregate translates only when it also reads a column of the MV's source table that is not one of that LOD's own partition keys, outside any `group_aggregate` or string literal, directly or through a dimension; for a running or moving aggregate only its value argument is read, never the window's sort column, and a joined table's column does not count. Such a measure carries a `pending_verification` annotation. All six shapes below, plus their windowed forms, a condition on a dimension built on the LOD, one comparing it to a whole-table LOD or a scalar subquery, one adding only the LOD's partition key (physical or computed) or a joined table's column, are skipped with the reason. Coverage-matrix row 103 and `ts-databricks-formula-translation.md` ("A measure over a partitioned LOD dimension") corrected. **Open:** the live probe of `count_if ( [LOD] > x , 1 )` (the Do step below). No live call was made, so no faithful ThoughtSpot form was established: the shapes are refused, not translated, and the row-level premise behind the passes is unprobed. The probe is BL-699, which closes this item. **Source:** `docs/audit/2026-12-03-full.md`, finding 17.1. **Target:** 2026-12-31.
 
 **What.** `mv_translate._refuse_aggregates_over_lods` (#775) refuses SUM, AVG and COUNT over a partitioned LOD dimension, but `_ROW_SAFE_AGGS` exempts "condition", and `_enclosing_function` stops at the condition before it reaches the aggregate. The exemption is sound only when another argument reads a row-level column. With a literal value, the LOD is the aggregate's only column input. Reproduced on `5a81a884` with `region_total: SUM(source.amount) OVER (PARTITION BY region)`: `COUNT(1) FILTER (WHERE region_total > 100)`, `COUNT(*) FILTER (…)`, `SUM(CASE WHEN … THEN 1 ELSE 0 END)` and `COUNT(CASE WHEN … THEN 1 END)` all translate with no annotation, while `SUM(region_total)` is refused. On the module's own premise, Databricks counts source rows and ThoughtSpot counts regions. Step 11c `ts databricks verify` would likely catch it, but the YAML-files path (BL-641) runs no verify. Coverage-matrix row 103 states the same overbroad rule.
 
@@ -20880,15 +20918,26 @@ and test both examples above.
 
 **What.** Snowflake's 2026-11-13 Preview lets a semantic-view relationship reference columns that are not a key on the other table, deduplicated as many-to-many (`orders(promo_code) REFERENCES promotions(promo_code)`). `sv_build_model._collect_joins` (:297-303) hard-codes `MANY_TO_ONE` / `LEFT_OUTER` for every relationship and never checks that the right side is a declared key, so left-side measures double-count with no warning. ThoughtSpot rejects MANY_TO_MANY joins (14528, BL-397). For Power BI and Sisense the maintainer chose to omit the join and flag it NEEDS REVIEW, pointing at a warehouse bridge table. Not live-verified.
 
-**Do.** When a relationship's `to_cols` are not the to-table's `primary key` or a `unique` set, flag NEEDS REVIEW and emit no join. Document the case in `ts-from-snowflake-rules.md` (join mapping, ~:1000-1041). Unit test that the gate fires.
+**Do.** *(First attempt failed review; see the Status below for the fix directions.)* When a relationship's `to_cols` are not the to-table's `primary key` or a `unique` set, flag NEEDS REVIEW and emit no join. Document the case in `ts-from-snowflake-rules.md` (join mapping, ~:1000-1041). Unit test that the gate fires.
 
-## BL-679 — SV window PARTITION BY is split on raw commas: an expression key becomes invented columns `Tier 1`
+**Status: PARKED 2026-12-09.** A gate was built on local branch `fix/bl-678-sv-many-to-many` (not pushed). Its review found four Blockers, so it did not ship: the gate dropped joins added in Steps 7 and 7.5; a table left with no join still emitted its cross-table formulas; in update mode (Mode C) an import would remove a live join that C4 never shows for approval (build-model prints NEEDS REVIEW in the same call that imports); and a non-key column whose written and resolved names differ passed as a key, so the join was still emitted as `MANY_TO_ONE` with nothing reported (low confidence). Needs a redesign, not a fix round. The review's fix directions:
+
+- Steps 7 and 7.5 record the confirmed key on the TO entry and copy `unique_keys`, or a relationship carries a verified cardinality the gate honours; test both flows.
+- Refuse by default: exit non-zero before import while `joins_needing_review` is non-empty unless the user chooses otherwise, and flag every column and formula that depends on an omitted relationship or an unreachable table (or fall back to separate Models, as Step 7 Option 4 does).
+- In Mode C, list `joins_needing_review` as a join change in C4 and require approval; refuse an `--existing-guid` import while the list is non-empty.
+- When a key column's written and resolved names differ, flag NEEDS REVIEW instead of passing.
+
+Same class: four files in three skills still teach `MANY_TO_MANY`, which ThoughtSpot rejects (14528, I20): `agents/cli/ts-convert-from-snowflake-sv/references/step-7-join-discovery.md:94`, `agents/cli/ts-convert-from-looker/SKILL.md:415` with `references/step-6-model-joins.md:121`, and `agents/cli/ts-convert-from-tableau/references/step-5-tml-generation.md:223`. **Target:** 2027-01-31 (re-dated on parking).
+
+## BL-679 — SV window PARTITION BY is split on raw commas: an expression key becomes invented columns — DONE `Tier 1`
 
 **Filed:** 2026-12-04. **Source:** `docs/audit/2026-12-03-full.md`, finding 4.1. **Target:** 2026-12-31.
 
 **What.** `sv_window._parse_partition_cols` (:142-144) splits on a raw comma. `SUM(orders.AMOUNT) OVER (PARTITION BY DATE_TRUNC('MONTH', orders.ORDER_DATE))` comes back TRANSLATED as `group_sum ( [ORDERS::AMOUNT] , [ORDERS::DATE_TRUNC('MONTH'] , [ORDERS::ORDER_DATE)] )`, with no review flag. ORDER BY uses a paren-aware splitter and refuses expression keys (#776). `sv_window._split_top_level` (:169) is not quote-aware either, and at least four `_split_top_level` copies (sv_window, snowflake_ops, qlik/functions, databricks/mv_expr) plus `formula_common._split_top_level_args` differ in quote handling (the BL-200 / BL-376 / BL-597 class).
 
 **Do.** Split with a quote- and paren-aware splitter, refuse non-identifier partition items, and test a function-call key and a quoted-literal key. Consolidating the copies onto `formula_common` can follow as its own PR.
+
+**Status:** DONE 2026-12-04 (this PR, branch `fix/bl-679-sv-partition-by-split`; ts-cli 0.230.2). `sv_window._parse_partition_cols` and `_parse_order_cols` split with the shared `formula_common.split_top_level_args` (quote, double-quote and parenthesis aware); the local paren-only `sv_window._split_top_level` is removed. `_translate_window`'s `group_*` path refuses any partition key that is not a plain column, naming the key, and refuses a mapped aggregate's unordered `PARTITION BY EXCLUDING` window, qualified or not, with a BL-260 reason (an earlier check, such as an unmapped function, can skip other such windows first) (an unqualified `EXCLUDING dim` was emitted as the column `[T::EXCLUDING dim]`). `PARTITION BY` and `ORDER BY` keys reach the resolver without their double quotes, and `EXCLUDING` keys are compared with the `ORDER BY` keys without quotes (`sv_window._key_name`, reusing `sv_sql._unquote_ident` as the expression path does, BL-212), so `orders."Ship, Mode"` gives `[ORDERS::Ship, Mode]` and `orders."DATE"` finds its declared dimension. A key with a dot inside a quoted segment (`"regions.REGION"`) is refused, checked per segment through `sv_sql._split_dotted`, since unquoted it would resolve as table `regions`, column `REGION` (re-review). Tests: `tests/test_sv_window_partition_split.py` (47 of its 54 cases fail on the pre-BL-679 code `871e5eb0`, and the 11 dot-inside-quotes cases fail on `1d3ca4c8`; 6 of the other 7 guard plain-column partitions, and one pins the expression path's output that a quoted window key must match). Not done here, as the item says: consolidating the other `_split_top_level` copies (`snowflake_ops`, `qlik/functions`, `databricks/mv_expr`) onto `formula_common`.
 
 ## BL-680 — `ts alias` builds the Model reference with spaces intact; a spaced Model name is likely a silent no-op `Tier 2`
 
@@ -21062,3 +21111,147 @@ and test both examples above.
 5. **`tools/ts-cli/ts_cli/databricks/mv_emit.py:146`: `build-mv` resolves a formula reference only to a measure or an LOD dimension.** `ts-convert-from-databricks-mv` writes `[formula_<dimension>]` when one dimension names another (BL-629), so `` CONCAT(`Region Plain`, name) `` lands in `skipped[]` on the way back. Loud, but unrecorded: add a coverage-matrix L-row (Cross-Measure / Cross-Dimension References, rows 58-60) and resolve dimension formulas.
 
 **Do.** Items 1-3 are one small PR. Items 4 and 5 are converter fixes, each its own PR with a regression test.
+
+## BL-697 — Tableau `else 0` conditional aggregates mapped to `*_if` change the number `Tier 2`
+
+**Filed:** 2026-12-09. **Source:** the pr-ready review of the PR that shipped `ts-convert-from-looker` 1.0.9 (BL-553), found while checking the class. **Target:** 2026-12-31.
+
+**What.** `convert_agg_if` (`tools/ts-cli/ts_cli/tableau/conditionals.py:535-540`, `:609`) rewrites `agg ( if c then x else 0 )` to `agg_if ( c , x )` for sum, count, average and unique count. Every one can change the number:
+
+- `SUM(IF [Type] = 'A' THEN [Score] ELSE 0 END)` becomes `sum_if ( [Type] = 'A' , [Score] )`, which is `SUM(CASE WHEN … END)` with no ELSE. On a group with no A row Tableau gives 0 and this gives NULL.
+
+- `AVG(IF [Type] = 'A' THEN [Score] ELSE 0 END)` becomes `average_if ( [Type] = 'A' , [Score] )`. On rows A=10, B=20 Tableau gives 5; this gives 10.
+- `COUNT(IF … ELSE 0 END)` becomes `count_if`, but Tableau counts every row.
+- `COUNTD(IF … ELSE 0 END)` becomes `unique_count_if`, but Tableau counts the 0 as a value.
+
+Nothing flags it; it adds only an `agg_if_converted` transform note. The doc row is `agents/shared/mappings/tableau/tableau-formula-translation.md:39`, and `tools/ts-cli/tests/test_tableau_translate.py:2145-2147` pins the average case. Same class as BL-553: a conditional aggregate mapped to an `*_if` that counts or averages different rows.
+
+**Do.** Convert only `else null` or a missing `else`. Keep any other shape, `else 0` for sum included, as `agg ( if … else … )` or send it to review. Fix the doc row and the pinned test, and add regression tests for the three shapes above.
+
+## BL-698 — Looker converter leftovers from BL-553 `Tier 3`
+
+**Filed:** 2026-12-09. **Source:** the pr-ready review and conversion-consistency audit of the PR that shipped `ts-convert-from-looker` 1.0.9 (BL-553). **Target:** 2027-01-31.
+
+**What.**
+
+1. **No rule for turning a `filters:` value into a condition.** `agents/shared/mappings/looker/lookml-to-ts-formula-translation.md` §6 and coverage-matrix rows 45-48 cover only `field: "value"` (`=`) and `"-NULL"` (`!= null`). There is nothing for negation (`"-Complete"`), lists, wildcards, `EMPTY`, numeric ranges or relative dates. If Looker compiles `"-Complete"` to `(status <> 'Complete' OR status IS NULL)`, a plain `!= 'Complete'` drops NULL-status rows silently. Check Looker's generated SQL live, then add the rows.
+2. **The filtered-measure `*_if` mapping is written out in six places:** mapping doc §6, `SKILL.md`, `step-3-parse-fields.md`, `step-4-measure-translation.md`, the coverage matrix and `audit-mode-report.md`. BL-553 happened because four copies carried the same wrong rule. Point `SKILL.md` and Step 3 at §6 (`.claude/rules/content-structure.md`).
+3. **`agents/cli/ts-convert-from-looker/SKILL.md`'s 6e says "Run through all 8 invariants"** and lists I1-I8. The invariants doc now declares I1-I23 and more. Point at the doc instead of counting.
+4. **`agents/shared/schemas/thoughtspot-formula-patterns.md:116`'s `unique_count_if` example uses `not ( isnull ( … ) )`.** Looker open item #13 records `isnull` as rejected on some clusters. Probe it and make the shared doc and the skill agree.
+5. **Live checks the review could not make from the repo:** that Looker compiles a filtered `count_distinct` to `COUNT(DISTINCT CASE WHEN … THEN col END)`; whether `type: sum` is wrapped in `COALESCE(…, 0)` (if so, `sum_if` returns NULL where Looker returns 0); and an import of the fixture's new `completed_order_count` measure.
+6. **No missing-`ELSE` rule for `COUNT`, `AVG`, `MAX` or `MIN` over `CASE WHEN c THEN x END`.** The CASE row (`agents/shared/mappings/looker/lookml-to-ts-formula-translation.md:86`, `agents/cli/ts-convert-from-looker/references/step-4-measure-translation.md:47`, coverage-matrix row 37 at `:65`) maps only the form with an `ELSE`, so a run must invent one, and `else 0` changes all four; state that a missing `ELSE` is `else null`, as row 39a now does for a distinct count.
+7. **Audit mode's zone rules still call these CLEAN:** `agents/cli/ts-convert-from-looker/references/audit-mode-report.md:69-70` puts every `count` (including one on a view with no primary key) and every filtered measure (including `median`, `percentile`, `sum_distinct`) in CLEAN, and `:23` lists `count` as directly translatable. Move them to review, and list a filtered `sum` (`:27`) as approximate until item 5 is checked.
+8. **Two claims contradict mapping doc §6 on a filtered `sum`.** `docs/function-maps/ts-omni-function-mapping.md:471` calls the `*_if` family equivalent to the Looker map's `sum ( if … )` form, which this PR removed and which differs on a group with no matching row (0 against NULL); drop the reference or note the difference. (BL-697's own "only for sum is the number unchanged" was corrected in the same PR.)
+9. **A joined view's measures may count different rows.** As understood, a Looker explore query starts from the base view, so `type: count` on a joined `customer_dim` counts only customers with an order; the Model template's `join_progressive: true` (`agents/cli/ts-convert-from-looker/references/step-6-model-joins.md:84`) queries `CUSTOMER_DIM` alone and counts every customer. Check live and document the difference or the fix.
+10. **Nits from the same review.**
+    - NEEDS REVIEW has no tier in Step 7.5's template (`references/step-7-review-templates.md:18-33`) and no stated disposition (emitted or not) at mapping doc `:186-188`, `SKILL.md:266-267` and coverage-matrix `:45`, `:84`.
+    - "which is never NULL" (mapping doc `:47`) is a Looker requirement on keys, not enforced by LookML; say so.
+    - The shared I5 rule (`agents/shared/schemas/ts-model-conversion-invariants.md:159`) still names only `unique count ( [TABLE::col] )` for a distinct count; add `unique_count_if` for a filtered one.
+    - The I5 checklist lines (`agents/cli/ts-convert-from-looker/SKILL.md:436`, `:451`) decide "filtered" by `filters:` alone, while row 39a maps a `count_distinct` with a `CASE` in its `sql:` to `unique_count_if`.
+    - BL-115's assertion (`docs/backlog.md:3811`) pins the physical spelling `[ORDER_FACT::ORDER_STATUS]`, but Steps 5c and 6b reference Title Case display names; assert the function and its columns, not the exact text.
+
+11. **The approximate flag covers only a sum with `filters:`; the question applies to every `type: sum`.** If Looker wraps `type: sum` in `COALESCE(…, 0)`, these also differ on a group with no rows (0 in Looker, NULL in ThoughtSpot) yet are listed as translated: a `type: sum` whose `sql:` is `CASE WHEN … THEN ${x} END` (row 38, Step 4 `:51`); a derived measure that inlines a filtered sum (`completed − returned`); and a plain `type: sum` over all-NULL or join-only groups. Item 5's check settles all three; until then flag on `type: sum`, not on `filters:`, in the eight places the rule is written (SKILL.md twice, Step 3, Step 4, the coverage matrix, the mapping doc twice, the Step 7 template). Add "never drop a source `ELSE`" to row 38 and Step 4 `:51` too.
+12. **The Looker map turns `x / NULLIF(y, 0)` into `safe_divide`** (`lookml-to-ts-formula-translation.md:37`, `:85`, `:88`, `:370`; `step-4-measure-translation.md:45`; coverage rows 34-35; `SKILL.md:831-834`). `safe_divide` returns 0 where Looker returns NULL. BL-357's rule (zero only when the source asks for zero: plain `[x] / [y]`) fixed Snowflake and Databricks but not Looker. The fixture's `average_order_value` and §9 use this form; `open-items.md:13-14` calls it verified. Row 88's `if [T::A] = 0 then null else [T::A]` also lacks the mandatory `if ( … )` parentheses. `docs/function-maps/ts-omni-function-mapping.md:470` points at this form.
+13. **Qlik CA01 (`qlik-thoughtspot-formula-translation.md:65`) maps `Sum(If(cond, expr))` to `sum_if`;** if Qlik's `Sum` over no values is 0, a no-match group differs (the translator flags `If` for review, so only hand translations are exposed). BL-599's plan to route `Count(DISTINCT If(…))` to `unique_count_if` must route only a two-argument `If` or a `Null()` else (the BL-599 branch does this).
+14. **Wording:** BL-697's "Do" says "the three shapes above" (there are four, sum included); item 8 says "which this PR removed" (read: the PR that shipped `ts-convert-from-looker` 1.0.9).
+**Do.** Item 3 is a one-line fix. Items 1, 4, 5 and 9 need one live session against Looker and ThoughtSpot. Item 2 goes with whichever PR next edits §6. Items 6, 7, 8 and 10 are doc fixes for one PR.
+
+## BL-699 — Live probe of MV LOD-condition grain `Tier 1`
+
+**Filed:** 2026-12-09. **Source:** the pr-ready review of the BL-676 PR (Should-fix 2 and the Nits), and the conversion-consistency audit of that branch. **Target:** 2026-12-31.
+
+**What.** `ts databricks translate-formulas` decides whether a measure filtered on a partitioned LOD dimension counts source rows or groups in ThoughtSpot (`tools/ts-cli/ts_cli/databricks/mv_lod_grain.py`, BL-676). Both halves of that rule are inference, not observation. The refusals rest on the 2026-11-16 derived-table probe (`group_aggregate` compiles to one row per group), which never probed an LOD inside a `*_if` condition. The passes rest on the premise that a source-table column read outside the LOD makes ThoughtSpot evaluate the aggregate per source row; each pass carries a `pending_verification` annotation saying so. Until the probe runs, the refusals may be over-cautious and the passes may be wrong.
+
+6. **A lone `]` in a name still passes the grain check, as on main.** The MV translator writes names unescaped (`mv_translate.py:134-135`, `:169`), so `` `p]'x` `` becomes `[ORDERS::p]'x]`. The reference parser stops at the first `]`, `refs.bracketed_name` sees no bracket, and the leftover `'` opens a literal that swallows the LOD. `` MAX(source.`p]'x`) + SUM(region_total) `` and the BL-676 COUNT shape translate with no annotation; so do display names like `Owner]'s flag` or `Amount ]) net`. Fix: decide from the names, not by re-reading the output. Have the translator record each emitted reference whose name holds `[` or `]` and refuse an LOD-touching measure whose text (or a dimension it reads) contains one, or refuse every LOD-touching measure in an MV with any bracketed name. Test a lone `]` followed by an apostrophe. Two loud nits from the same review: a literal holding the LOD's exact reference text counts as a use (`mv_lod_grain.py:269`), and the bracket skip reason quotes a run-on fragment instead of the dimension title.
+**Do.**
+
+1. **Probe five cases** on a scratch Model with the `ts agentql generate-sql` recipe, with `region_total = group_aggregate ( sum ( [T::amount] ) , { [T::region] } , query_filters ( ) )`, and compare each against the Databricks count over the same seed data:
+   1. a literal only: `count_if ( [formula_Region Total] > 100 , 1 )`;
+   2. the LOD's partition key only: `count_if ( [formula_Region Total] > 100 and [T::region] = 'A' , 1 )`;
+   3. a source column constant within the group (one value per region, but not the key);
+   4. a joined dimension column, with the dimension joined on the partition key (`chan.description` over `PARTITION BY channel_key`), and once joined on another key. Include a table joined **one-to-one on the source's own key** (an order-extension table on `order_id`: `COUNT(1) FILTER (WHERE region_total > 100 AND ext.is_gift)`): its column varies per source row, so this is the case most likely to lift the joined-table refusal, which today also skips `SUM(ext.discount)` under the condition and a self-join alias column such as `prev.amount` (re-review of 5b64f75f);
+   5. a windowed form: `cumulative_sum ( if ( [formula_Region Total] > 100 ) then 1 else 0 , [T::order_date] )`, and its `moving_sum` form.
+
+   Record the generated SQL and the numbers. If a case counts source rows, lift its refusal in `mv_lod_grain.py`; if a premise case (3) counts groups, refuse it. Drop the `pending_verification` annotation for what the probe settles, and correct `ts-databricks-formula-translation.md` ("A measure over a partitioned LOD dimension") and coverage-matrix row 103. Then close BL-676.
+2. ~~**Helper reuse (review Nit, BL-217).**~~ **DONE 2026-12-09 (the BL-676 PR, second review round).** It was a Blocker, not a Nit: `_mask_for_scan` ran the Databricks SQL literal masker over ThoughtSpot formula text, so an apostrophe inside `[...]` (a table name through the tables map, or a display name) opened a fake literal and turned the check off. The scan mask is now built from `formula_translate/refs.py` `split_literals` (the lexer `bracket_refs` uses, with `[...]` opaque), parentheses and the window's value argument are found with `formula_common.close_paren` and `split_top_level_args` on that mask, `lod_partition_keys` uses the same mask, and `_find_all` skips a reference inside a string literal. `_first_arg_end` is gone; `_close_of` is a two-line wrapper over `close_paren`. Partition keys are compared case-insensitively. A `[...]` reference is opaque only when its name holds no bracket: the translator writes `Amount [USD]` as `[formula_Amount [USD]]`, the scan's `REF_GRAMMAR` reads the `]]` as an escaped `]` and runs on, and the check turned off, BL-629's SUM/AVG refusal included (re-review of 9adcaae3). So a measure that uses a partitioned LOD is refused when its formula, or a dimension formula it reads, holds a name with a bracket (`refs.bracketed_name`; how ThoughtSpot escapes a bracket inside a reference is unverified), and when `bracket_refs` sees an LOD reference the scan cannot locate. Lifting that refusal needs the escape probed live.
+3. **Snowflake SV, possibly the same class.** `sv_window.py:337-344` emits `group_*` for a window. Determine whether a Semantic View dimension can carry a partitioned window that a metric then counts or sums under a condition; if it can, the SV converter needs the same guard, with a test.
+
+## BL-701 — SV `NON ADDITIVE BY` with several keys gives wrong balances, reported translated `Tier 1`
+
+**Filed:** 2026-12-09. **Source:** the pr-ready review of the PR that shipped `ts-convert-from-snowflake-sv` 1.28.6 (BL-679), found while checking the class. **Target:** 2026-12-31.
+
+**What.** `sv_parse._extract_semi_additive` (`tools/ts-cli/ts_cli/sv_parse.py:491-510`), wrapped by `sv_window._wrap_semi_additive`, splits the key list on whitespace. Only the first token becomes the order column, and the direction comes from the last `asc`/`desc` anywhere in the list. `agents/shared/schemas/snowflake-schema.md:223-252` says the construct takes several dimensions, applied in order.
+
+- `non additive by (ACCOUNTS.YEAR_DIM asc nulls last, ACCOUNTS.MONTH_DIM asc nulls last) as SUM(accounts.BALANCE)` → `last_value ( sum ( [ACCOUNTS::BALANCE] ) , query_groups ( ) , {[ACCOUNTS::YEAR_COL]} )`: the month key is dropped, so every month of the latest year is summed.
+- `(… YEAR_DIM asc, … MONTH_DIM desc)` → `first_value ( … )`: the earliest year instead of the latest.
+- `(ACCOUNTS.YEAR_DIM, ACCOUNTS.MONTH_DIM)` → `{[ACCOUNTS::YEAR_DIM,]}`.
+- A single quoted key with a space: `non additive by (accounts."Order Date" asc nulls last)` → `{[ACCOUNTS::"Order]}`, because the whitespace split at `sv_parse.py:498` cuts inside the quotes. "Refuse more than one key" does not catch it: it is one key.
+
+All four are reported translated. A quoted key also reaches the resolver with its quotes on (as BL-679's window keys did before its fix), as may `NOT <ident>` at `sv_sql.py:846`. Moving the unquoting into `sv_resolve` would cover every path, but only if the new code splits names with quotes in mind or refuses a quoted segment that contains a dot, as `sv_window._key_name` does since the BL-679 re-review: `"regions.REGION"` is one column, and unquoted it reads as table `regions`, column `REGION`.
+
+**Expression-path sibling (same class, present before BL-679).** `sv_sql._ident_unit` unquotes at `sv_sql.py:237` and resolves at `:254`, so `MAX("regions.REGION")` → `max ( [REGIONS::REGION] )`, reported translated. Whether Snowflake accepts an unqualified quoted name with a dot here is unverified (`snowflake-schema.md:566` limits SV field names, not physical columns); refuse it as the window path does.
+
+**Do.** Refuse more than one key now (loud, names BL-701), and tokenize the key list quote-aware so a quoted key with a space stays whole. Then find a faithful multi-key form, verified live, and add regression tests for the four inputs above and the expression-path sibling.
+
+## BL-702 — from-Databricks-MV window `PARTITION BY` an expression becomes an invented column `Tier 1`
+
+**Filed:** 2026-12-09. **Source:** the pr-ready review and conversion-consistency audit of the PR that shipped `ts-convert-from-snowflake-sv` 1.28.6 (BL-679). **Target:** 2026-12-31. Tier 1, as BL-679 was: it is the same silent wrong output, in the sibling converter (raised from Tier 2 by the BL-679 re-review).
+
+**What.** `databricks/mv_expr.py:246` → `mv_translate.py:303` (via `resolve_parts`, `:50-71`) resolves each partition key as a column. `SUM(amt) OVER (PARTITION BY DATE_TRUNC('MONTH', order_date))` becomes `group_aggregate ( sum ( [TRANSACTIONS::amt] ) , { [TRANSACTIONS::DATE_TRUNC('MONTH', order_date)] } , query_filters ( ) )`, reported translated. `id + 1`, `UPPER(cat)`, `CAST(order_date AS DATE)` and `current_date()` behave the same. A backtick-quoted key containing a comma (`` `cat, x` ``) splits in two, because `mv_expr._split_top_level` (`:83-108`) does not know backticks.
+
+**Do.** Share BL-679's plain-column refusal (`sv_window._refuse_unmappable_partition`) through `formula_common` and call it in `_translate_lod`. Do not reuse `_PLAIN_COL_RE` as it is: it knows only Snowflake's `"…"` quoting, so it would refuse every Databricks backtick-quoted key. The shared test must take the dialect's quote character (`` ` `` for Databricks). Teach the splitter backticks. Add regression tests, including a backtick-quoted plain key that must still translate.
+
+## BL-703 — SV window leftovers from BL-679 `Tier 3`
+
+**Filed:** 2026-12-09. **Source:** the pr-ready review and conversion-consistency audit of the PR that shipped `ts-convert-from-snowflake-sv` 1.28.6 (BL-679). **Target:** 2027-01-31.
+
+**What.**
+
+1. *Moved to BL-705* (`MEDIAN`, `STDDEV` or `VARIANCE` windows emitted malformed and reported translated), since a malformed formula reported translated is not opportunistic work.
+2. **Keywords pass as plain columns** (`sv_window.py:269`, `_PLAIN_COL_RE`): `PARTITION BY CURRENT_DATE` → `group_sum ( [ORDERS::AMOUNT] , [ORDERS::CURRENT_DATE] )`, `ORDER BY CURRENT_DATE` → `cumulative_sum ( [ORDERS::AMOUNT] , [ORDERS::CURRENT_DATE] )`, and the same for `NULL` and `TRUE`. Reuse `sv_sql._KEYWORDS` and `_BARE_NOW_FNS`. The check must test the **raw** key, before `_key_name` unquotes it: a quoted `"CURRENT_DATE"` is a column of that name and must still resolve, as it does since BL-679.
+3. **`formula_common.split_top_level_args` does not handle Snowflake's `\'` escape** (`formula_common.py:680-706`). The metric is still skipped, but the reason names the wrong key.
+4. **The refusal suggests a `sql_*_aggregate_op` pass-through with no flag-for-review** (`sv_window.py:257`, `:316`; PT1).
+5. **Six private splitters remain** (`snowflake_ops.py:221`, `databricks/mv_expr.py:83`, `qlik/functions.py:542`, `tableau/parsing.py:43`, `sisense/functions.py:250`, `powerbi/functions.py:271`), with different semantics; consolidate under BL-217.
+
+6. **Wording nits from the BL-679 narrow re-review.** (a) Coverage row 24 and its copies (`CHANGELOG.md:9`, BL-260, the BL-679 status line) say a mapped aggregate's unordered EXCLUDING window gets the BL-260 reason; a key refused first (a quoted name containing a dot) gets its own reason. Add "or a key refused first". (b) `_key_name`'s docstring (`sv_window.py:277`) says it runs "only after the plain-column test"; ORDER BY (`:252`) and EXCLUDING (`:326`) keys reach it first, so `ORDER BY "a" || "." || "b"` gets the dot reason instead of "ordered by an expression", and `regions."a.b"` is told it "names one column, not a table and a column". The module docstring's "knows nothing about how identifiers are resolved" (`:7`) is now loose. (c) `ts-from-snowflake-rules.md:558` says `"DATE"` resolves to the declaring dimension; only `orders."DATE"` does (a one-part name takes `sv_resolve.py:394-401`, which ignores dimensions). Write `orders."DATE"`.
+**Do.** Items 2-4 together; item 5 under BL-217. (Item 1 is BL-705.)
+
+## BL-705 — SV `MEDIAN`, `STDDEV` or `VARIANCE` window emitted malformed, reported translated `Tier 2`
+
+**Filed:** 2026-12-09. **Source:** the pr-ready review of the PR that shipped `ts-convert-from-snowflake-sv` 1.28.6 (BL-679), filed as BL-703 item 1 and moved here by the re-review. **Target:** 2027-01-15.
+
+**What.** `MEDIAN`, `STDDEV` or `VARIANCE` `OVER (PARTITION BY dim)` becomes `group_aggregate ( [ORDERS::AMOUNT] , [REGIONS::REGION] )` (`tools/ts-cli/ts_cli/sv_window.py:26-32`, the `_AGG_TO_GROUP` map; `:371-380`, the `group_*` path): the aggregate is dropped and a bare column is passed as the grouping, and the metric is reported translated. The documented form is `group_aggregate ( median ( x ) , { dim } , query_filters ( ) )` (`agents/shared/schemas/thoughtspot-formula-patterns.md:657`); `group_stddev` and `group_variance` exist (`:707-708`).
+
+**Do.** Add a regression test for each of the three functions first (a malformed formula today). Emit `group_stddev` / `group_variance` and the full `group_aggregate ( median ( … ) , { … } , query_filters ( ) )` form, or refuse until the form is verified live.
+
+## BL-706 — Databricks MV `__MVREF_n__` placeholder substituted inside string literals `Tier 2`
+
+**Filed:** 2026-12-09. **Source:** a review of the BL-599 fix branch (parked), found while checking the class of its placeholder-collision Blocker. Present on main. **Target:** 2027-01-15.
+
+**What.** `tools/ts-cli/ts_cli/databricks/mv_translate.py:483` replaces each `MEASURE(name)` with an identifier-shaped stand-in, `__MVREF_n__`, which is substituted back across the whole translated text through `_PLACEHOLDER_RE` (`:501`, applied at `:785`), string literals included. So `SUM(CASE WHEN source.REGION = '__MVREF_0__' THEN source.REVENUE END) + MEASURE(Rev)` translates with nothing skipped, to `sum ( if ( [FACT_ORDERS::REGION] = '( sum ( [FACT_ORDERS::REVENUE] ) )' ) then … )`: the comparison now tests a different string. A wrong value that nothing reports, on contrived input.
+
+A sibling: a literal `'__MVREF_1__'` in a measure with one `MEASURE(Rev)` raises an uncaught `IndexError` at `mv_translate.py:778`, so `ts databricks translate-formulas` exits 1 with a traceback and writes no output.
+
+**Do.** Substitute placeholders only outside literals and `[refs]` in the translated text. A NUL-delimited stand-in (as `sv_sql.py` uses) is not a drop-in: the MV stand-in is written into the source before `mv_sql.tokenize`, which rejects `\x00` and special-cases `__MVREF_n__` (`mv_sql.py:100`, `:289`). Regression tests: the input above, `__MVREF_0__` as a backtick-quoted column name, and the `IndexError` case.
+
+## BL-707 — Formula translators rewrite text inside string literals `Tier 1`
+
+**Filed:** 2026-12-09. **Source:** reviews of the BL-599 fix branch (parked); each case below was reproduced on main. **Target:** 2026-12-31.
+
+**What.** Rewrites reach inside a string literal, a `[field name]` or a quoted identifier and change what a comparison tests or which column is read. Nothing reports the change (the status is TRANSLATED, or APPROXIMATED for an unrelated note):
+
+1. **`ts formula translate` collapses spacing inside literals** for every dialect with comments (Snowflake, Databricks, DAX, Tableau, Qlik): `formula_translate/engine.py:48` runs `re.sub(r"[ \t]+", " ", …)` over the whole source, so `IF [Region] = 'a  b' THEN 1 END` (Tableau), `CASE WHEN region = 'a  b' THEN 1 END` (Snowflake) and `IF(T[Region] = "a  b", 1, 0)` (DAX) compare with `'a b'`, and `[Sales  Region]` becomes `[TABLE::Sales Region]`. Quoted identifiers too: `SUM("Sales  Amount")` (Snowflake) and ``SUM(`Sales  Amount`)`` (Databricks) read `[TABLE::Sales Amount]`, a different column. It also raises the note "comments were removed before translating" when there was no comment. This undoes BL-611's whitespace fix for DAX on this command.
+2. **The engine's comment scanner reads `\'` as an escaped quote in every dialect** (`refs._QUOTED`, `refs.py:23`). Qlik, Tableau and DAX have no backslash escape, so after a literal ending in a backslash the next literal is read as code and a `/*` or `//` inside it is stripped, dropping a condition. DAX double-quoted strings too: `IF(T[Path] = "C:\" || T[Tag] = "/*" || T[Tag] = "*/", 1, 0)` → `(if ([T::Path] = "C:\\" or [T::Tag] = ' ') then 1 else 0)`.
+3. **Qlik `<>` → `!=` inside literals and field names** (`qlik/functions.py:350`, a whole-text `replace`): `If(Region = 'a<>b', 1, 0)` compares with `'a!=b'`.
+4. **Sisense collapses whitespace over the whole output** (`sisense/functions.py:416`, `re.sub(r"\s+", " ", out)`): `IF([Region] = 'a  b', 1, 0)` → `if ([TABLE::Region] = 'a b') then 1 else 0`, on the converter's own path.
+
+**Do.** (1) and (2): return the source unchanged when no comment is found; when one is, collapse only between the literal and `[ref]` spans the scanner keeps; give Qlik, Tableau and DAX the doubled-quote grammar Tableau's own pre-transform uses (`tableau/pre_transforms.py:28-30`; check DAX, where `'…'` is a table name), or refuse when a comment is found in a source with a backslash inside a literal. Add backtick identifiers to the spans kept for Databricks (`refs._QUOTED` has no backtick form). The parked BL-599 branch (`engine.py` in commit `72db541c`) has a tested version of the first half, but it needs the `tableau/conditionals.py` `CASE` regex fix recorded in BL-599 alongside it, or `CASE  WHEN` breaks. (3): run the replace through `_map_code`, as the branch does (`c0272f89`, `qlik/functions.py:375`). (4): collapse outside literals only. Tests per dialect: a double space, a tab and `<>` inside a literal; a double space inside a quoted identifier; a backslash-ended literal followed by a literal holding `/*`.
+
+## BL-708 — Qlik `&` → `concat` may turn a NULL operand into a NULL result `Tier 1`
+
+**Filed:** 2026-12-09. **Source:** reviews of the BL-599 fix branch (parked); reproduced on main. **Target:** 2027-01-15.
+
+**What.** The Qlik translators map `&` to ThoughtSpot `concat`, which returns NULL when any argument is NULL. Qlik's `&` is understood to read NULL as empty text; nothing in the repo records it, and the mapping doc's string-concatenation section (`agents/shared/mappings/qlik/qlik-thoughtspot-formula-translation.md:35-40`) is silent on NULL. If so, `FirstName & ' ' & LastName` → `concat ( FirstName , ' ' , LastName )` blanks every row with a NULL part, and `Count({<Year={2024}>} DISTINCT FirstName & LastName)` → `unique count(if (Year = 2024) then concat ( FirstName , LastName ) else null)` miscounts. Both are reported OK on main.
+
+**Do.** Check Qlik's NULL rule for `&` in a Qlik app. If it reads NULL as empty, wrap each non-literal operand (`ifnull ( x , '' )`) in every Qlik `&` path, record the rule in the mapping doc, and add tests with a NULL operand.
+
