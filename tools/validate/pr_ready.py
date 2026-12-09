@@ -40,17 +40,19 @@ same set CI runs, the way CI runs it, and every run writes down what it ran:
    The workflow is then classified (`ci_lines_not_reproduced`): every key of the
    workflow, of each job and of each step must be one the classifier understands
    (no `env`, `defaults`, `shell`, `working-directory`, job-level `uses`, ...); every
-   action must be checkout or setup-python; every code line must be run here or be
+   action must be checkout or setup-python, or setup-node or cache pinned to a full
+   commit SHA with exactly the `with:` below; every code line must be run here or be
    known plumbing (the PR-base fetch, CI's exact pip installs, print-only echoes,
    `exit 1` under the aggregate gate's own condition); and the scoped quality-gates
    step must match CI's shape line by line. Anything else — a new job, a new step,
    a `python` instead of `python3` — is a FAIL row (`ci-superset`);
    `tests/test_pr_ready.py` runs the same classifier on the committed workflow.
    **What it does not see:** a step's `if:` condition (pr-ready runs every step
-   unconditionally, so a condition can only make CI run less than this), an
-   action's `with:` inputs (the suite's Python is read from them for "Not
-   reproduced locally", nothing more), and what the validators, scripts and tests
-   the lines call actually do.
+   unconditionally, so a condition can only make CI run less than this),
+   checkout's and setup-python's refs and `with:` inputs (the suite's Python is
+   read from them for "Not reproduced locally", nothing more), whether a pinned
+   SHA is a release of its action, how many times a plumbing step appears, and
+   what the validators, scripts and tests the lines call actually do.
 4. **pip-audit** runs when installed, as WARN: it audits this interpreter's
    environment, not the fresh install CI audits, so a hit here may be in a package
    the PR cannot affect and a pass here does not prove CI's.
@@ -282,13 +284,15 @@ _NODE_INSTALLS = frozenset({
 })
 _USES_PLUMBING = ("actions/checkout@", "actions/setup-python@")
 #: setup-node and cache only provide Node and restore the chart helpers' npm and browser
-#: caches for the installs above; they run no check. Plumbing only as exactly these steps,
-#: pinned action and `with:` both, so another use of either action stays unaccounted.
+#: caches for the installs above; they run no check. Plumbing only pinned to a full
+#: commit SHA and with exactly this `with:`, so a tag or branch ref, or another use of
+#: either action, stays unaccounted. Any SHA, not one listed here: Dependabot bumps the
+#: pin (BL-108), and a listed SHA made every such bump fail this check (#795).
 _LOCK = "agents/cli/ts-object-answer-chart-builder/helpers/package-lock.json"
 _EXACT_USES = {
-    "actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce": {
+    "actions/setup-node": {
         "node-version": "22", "cache": "npm", "cache-dependency-path": _LOCK},
-    "actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9": {
+    "actions/cache": {
         "path": "~/.cache/ms-playwright",
         "key": "playwright-${{ runner.os }}-${{ hashFiles('" + _LOCK + "') }}"},
 }
@@ -301,6 +305,16 @@ _STEP_KEYS = frozenset({"name", "uses", "with", "if", "run", "id"})   # id: name
 #: The aggregate `validate` job's failure condition; `exit 1` is plumbing only under it.
 _AGGREGATE_IF = ("contains(needs.*.result, 'failure') || contains(needs.*.result, 'cancelled') "
                  "|| contains(needs.*.result, 'skipped')")
+
+
+_FULL_SHA = re.compile(r"[0-9a-f]{40}")
+
+
+def _pinned_action(uses: str) -> str:
+    """`owner/repo@<40-hex sha>` -> `owner/repo`; any other ref (a tag, a branch, none,
+    a second `@`) -> `""`, which names no plumbing action."""
+    name, _, ref = uses.partition("@")
+    return name if _FULL_SHA.fullmatch(ref) else ""
 
 
 def _is_echo(line: str) -> bool:
@@ -366,7 +380,7 @@ def ci_lines_not_reproduced(repo_root: Path) -> List[str]:
             missing += [f"{label}: step key {k!r}" for k in step if k not in _STEP_KEYS]
             uses = step.get("uses")
             if uses and not str(uses).startswith(_USES_PLUMBING) \
-                    and _EXACT_USES.get(str(uses)) != (step.get("with") or {}):
+                    and _EXACT_USES.get(_pinned_action(str(uses))) != (step.get("with") or {}):
                 missing.append(f"{label}: uses {uses}")
             lines = _code_lines(step.get("run", ""))
             if step.get("name") == QUALITY_GATES_STEP:

@@ -719,6 +719,42 @@ def test_a_new_step_ci_runs_is_caught(tmp_path, which):
     assert _mutated(tmp_path, orig.replace(_ANCHOR, _MUTATIONS[which] + _ANCHOR, 1))
 
 
+def _uses_line(orig, action):
+    return next(l for l in orig.splitlines(keepends=True) if f"uses: {action}@" in l)
+
+
+@pytest.mark.parametrize("action", ["actions/setup-node", "actions/cache"])
+def test_a_bumped_plumbing_action_sha_is_still_plumbing(tmp_path, action):
+    # a Dependabot bump changes only the ref; the step still does what `with:` says (#795)
+    orig = WORKFLOW.read_text(encoding="utf-8")
+    line = _uses_line(orig, action)
+    head, _, _ = line.partition("@")
+    assert _mutated(tmp_path, orig.replace(line, f"{head}@{'0' * 40} # vX\n", 1)) == []
+
+
+@pytest.mark.parametrize("old,new", [
+    ('node-version: "22"', 'node-version: "20"'),
+    ("path: ~/.cache/ms-playwright", "path: ~/.cache"),
+])
+def test_a_changed_plumbing_action_with_is_caught(tmp_path, old, new):
+    orig = WORKFLOW.read_text(encoding="utf-8")
+    assert old in orig
+    assert _mutated(tmp_path, orig.replace(old, new, 1))
+
+
+@pytest.mark.parametrize("uses", [
+    "actions/setup-node-extra@v1", "actions/setup-node/sub@v1", "evil/setup-node@v1", "actions/setup-node",
+    # a tag, a branch or a malformed ref would run whatever it points at that day (BL-108)
+    "actions/setup-node@v7", "actions/setup-node@main", "actions/setup-node@refs/heads/main",
+    "actions/setup-node@", "actions/setup-node@" + "0" * 40 + "@x", "actions/setup-node@" + "A" * 40,
+])
+def test_a_different_action_with_the_plumbing_with_is_caught(tmp_path, uses):
+    orig = WORKFLOW.read_text(encoding="utf-8")
+    line = _uses_line(orig, "actions/setup-node")
+    head, _, _ = line.partition("uses: ")
+    assert _mutated(tmp_path, orig.replace(line, f"{head}uses: {uses}\n", 1))
+
+
 _PYTEST_STEP_HEAD = "        if: ${{ !cancelled() }}\n        run: |\n          pytest tools/ts-cli/tests/"
 
 
