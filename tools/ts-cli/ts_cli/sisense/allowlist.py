@@ -17,12 +17,13 @@ later is refused until someone decides which list it belongs on.
 
 A script runs in the browser and can rewrite any query (``beforequery``), so a widget or
 dashboard script is refused unless nothing is left once its comments are stripped. Stripping
-is deliberately naive, in one left-to-right pass as JavaScript reads comments, so a `/*` inside a
-`//` comment cannot hide the lines after it. Before the first token it removes only what
-JavaScript reads as a comment (it keeps `<!--`, `-->` and a hashbang, which only flags more), so
-the first token's first character always survives and a script with code in it never comes back
-empty. A comment marker inside a string can strip more or less than JavaScript would, but only
-after that first token.
+is deliberately naive: one left-to-right pass over `//` and `/* */` comments, so a `/*` inside a
+`//` comment cannot hide the lines after it. Up to the first token, or the first `<!--`, `-->` or
+hashbang (kept, not read as comments), it removes exactly what JavaScript reads as those comments,
+plus an unterminated `/*` to the end of the script, which JavaScript rejects. So the first
+character of that token or marker survives, and a script with code in it never comes back empty.
+A comment marker inside a string, template or regular expression can strip more or less than
+JavaScript would, but only after that character.
 """
 from __future__ import annotations
 
