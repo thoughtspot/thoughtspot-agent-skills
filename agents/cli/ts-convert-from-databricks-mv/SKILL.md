@@ -308,6 +308,15 @@ Does {catalog}.{schema}.{view_name} already have a ThoughtSpot Model?
   update — yes: give its GUID, or a name to search for
 ```
 
+**The view's folder, both paths:** `{work}` is this Metric View's own working folder,
+outside the repository and the user's files: `<work>/{view_name}/` (the scratchpad, or a
+folder the user names). Each view gets its own, so two views never share a
+`{work}/current.json`. Step 11c writes its report there too. Create it now:
+
+```bash
+mkdir -p "{work}"
+```
+
 **Update:** take the Model's GUID from the user. Or search by name with
 `ts metadata search --subtype WORKSHEET --name "%{name}%" --profile {profile}`, and let the user pick.
 A Model is never matched by name automatically: the user confirms the GUID.
@@ -326,23 +335,18 @@ Who wins where the Metric View and ThoughtSpot differ?
 
 Store it as `{mode}`. The rules per mode: [references/update-mode.md](references/update-mode.md).
 
-**Update: export the Model as it is now.** Step 7 reads its Tables from this export.
-The view's own folder, `{work}`, is defined below.
+**Update: export the Model as it is now**, into the view's folder:
 
 ```bash
-ts tml export {guid} --fqn --associated --parse --profile {profile} > {work}/current.json
+ts tml export {guid} --fqn --associated --parse --profile {profile} > "{work}/current.json"
 ```
 
-10U.1 exports again before each merge; this export does not feed the merge.
+Step 7 reads the Model's Tables from this export. It does not feed the merge: 10U.1
+exports again before each merge.
 
 **The Org:** `{org}` is the Model's Org id, `current_org.id` in `ts auth whoami --profile {profile}`.
 It is part of the last-sync store's path, so use the same value on every sync of this Model.
 Ask it on both paths: the create path records the sync too (Step 11b).
-
-**The view's folder, both paths:** `{work}` is this Metric View's own working folder,
-outside the repository and the user's files: `<work>/{view_name}/` (the scratchpad, or a
-folder the user names). Each view gets its own, so two views never share a
-`{work}/current.json`. Step 11c writes its report there too.
 
 An update runs Steps 4 to 9 as usual, then Step 10U in place of Steps 9.5 and 10.
 
@@ -907,7 +911,7 @@ offline and imports nothing. Rules, report layout and overrides:
 Before every run of 10U.1, the first and each rerun, export the live Model again:
 
 ```bash
-ts tml export {guid} --fqn --associated --parse --profile {profile} > {work}/current.json
+ts tml export {guid} --fqn --associated --parse --profile {profile} > "{work}/current.json"
 ```
 
 The import starts from this export, so an older one would undo what changed since. I.e.
@@ -918,7 +922,7 @@ equals `{guid}`; stop if not. The merge takes the Model's GUID from this file, n
 
 ```bash
 ts semantic merge --proposed ./tml_out/{model_name}.model.tml --identity summary.json \
-  --current {work}/current.json --source databricks --mode {mode} \
+  --current "{work}/current.json" --source databricks --mode {mode} \
   --profile {profile} --org {org} --output-dir ./merged
 ```
 
@@ -990,15 +994,21 @@ The last two lines print one line on stderr and no JSON. Show the status and its
 `details`, or the stderr line.
 
 **Stop on dependants.** Show them, and do not import the removal. The user either keeps
-the item or deals with the dependants first with `/ts-dependency-manager`, then reruns
-10U.1, which exports the changed Model first, and checks again.
+the item or deals with the dependants first with `/ts-dependency-manager`.
+
+After that detour, delete that item's override from `./merged-overrides.json`, if it has
+one. In modes b and c it has: the `take: proposed` that made the removal. The detour
+removed the item in ThoughtSpot, so the fresh export lacks it. Left in, the override
+names no row of the rerun's report, and the merge stops with exit 1. Then rerun 10U.1,
+which exports the changed Model first, and check again.
 
 **Keep an item** with an override in 10U.6: `take: current` on the entry's `item` row,
 i.e. `{"item_key": "column:ORDERS::AMOUNT", "property": "item", "take": "current"}`. A
 `formula_column:` entry is the exception: an override on its row stops the merge
 (exit 1, "names no row"). To keep it, keep its formula with an override on `formula:{id}`,
-which keeps the formula and every column showing it. Never drop that override and import
-the removal instead.
+which keeps the formula and every column showing it. Do not drop that `formula:{id}` override
+and import the removal instead. (This is not the detour above, where the item is already
+gone from ThoughtSpot and its override has to go.)
 
 #### 10U.5 Mode a: confirm the clears
 

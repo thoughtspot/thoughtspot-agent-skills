@@ -192,7 +192,7 @@ def _check_yaml_entry_and_tables():
         "Step 7 does not reuse the Tables the Model already uses on the update path"
 
 
-_EXPORT = "ts tml export {guid} --fqn --associated --parse --profile {profile} > {work}/current.json"
+_EXPORT = 'ts tml export {guid} --fqn --associated --parse --profile {profile} > "{work}/current.json"'
 
 
 def _check_fresh_current_export():
@@ -202,7 +202,7 @@ def _check_fresh_current_export():
     merge = _subsection(text, "10U.1")
     assert _EXPORT in merge, "10U.1 does not export the Model again before the merge"
     assert "every run of 10U.1" in merge, "10U.1's export is not unconditional"
-    assert "--current {work}/current.json" in merge, \
+    assert '--current "{work}/current.json"' in merge, \
         "the merge does not read the export 10U.1 just wrote"
     assert "equals `{guid}`" in merge, "10U.1 does not check the export's guid is {guid}"
     assert "may have landed" not in _section(text, "Step 9"), \
@@ -228,6 +228,36 @@ def _check_per_view_current():
     assert not bare, f"current.json without a per-view folder: {bare[0].strip()!r}"
 
 
+def _check_detour_override():
+    """Fix round 3, NB1: after /ts-dependency-manager removes an item in ThoughtSpot, its
+    `take: proposed` override names no row of the rerun (modes b and c exit 1), so it is
+    deleted first; the formula_column rule that keeps an override is scoped apart."""
+    sec = _subsection(_procedure(), "10U.4")
+    stop = sec[sec.index("**Stop on dependants.**"):].split("**Keep an item**", 1)[0]
+    assert "delete that item's override from `./merged-overrides.json`" in stop, \
+        "'Stop on dependants' does not delete the removed item's override before the rerun"
+    assert "names no row" in stop, "'Stop on dependants' does not say why the override goes"
+    keep = sec[sec.index("**Keep an item**"):].split("\n\n", 1)[0]
+    assert "Do not drop that `formula:{id}` override" in keep, \
+        "the keep-an-item rule is not scoped to the formula:{id} override"
+    assert "Never drop that override" not in sec, \
+        "10U.4 still says never to drop an override, unscoped"
+    mode = _reference("update-mode.md")
+    assert "delete that item's override" in mode, \
+        "update-mode.md does not say to delete the override of an item removed in ThoughtSpot"
+
+
+def _check_work_defined_first():
+    """Fix round 3, NB2: {work} is defined and created before Step 3.5's first export."""
+    sec = _section(_procedure(), "Step 3.5")
+    export = sec.find(_EXPORT)
+    assert export >= 0, "Step 3.5 has no export to {work}/current.json"
+    define = sec.find("`{work}` is this Metric View's own working folder")
+    assert 0 <= define < export, "Step 3.5 uses {work} before it defines it"
+    mkdir = sec.find('mkdir -p "{work}"')
+    assert 0 <= mkdir < export, "Step 3.5 does not create {work} before the export"
+
+
 def run_offline_checks(r: SmokeTestResult) -> None:
     r.step("SKILL.md: Step 3.5 asks create or update, and the master mode",
            _check_step_3_5)
@@ -247,6 +277,10 @@ def run_offline_checks(r: SmokeTestResult) -> None:
            _check_fresh_current_export)
     r.step("SKILL.md: each view's current.json has its own folder",
            _check_per_view_current)
+    r.step("SKILL.md + update-mode.md: a detour deletes the removed item's override",
+           _check_detour_override)
+    r.step("SKILL.md: Step 3.5 defines and creates {work} before the first export",
+           _check_work_defined_first)
 
 
 def _parse_mv_yaml(dbx_profile: str, mv_fqn: str) -> tuple[str, dict]:

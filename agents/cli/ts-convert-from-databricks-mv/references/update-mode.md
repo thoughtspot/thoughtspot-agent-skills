@@ -135,7 +135,7 @@ A `formula_column:` row is the exception: an override on it names no row, so it 
 That entry is a second column showing a formula.
 To keep it, keep its formula with an override on `formula:{id}`.
 I.e. `formula_column:formula_Margin:Margin Copy` is kept by `{"item_key": "formula:formula_Margin", "property": "item", "take": "current"}`.
-Do not drop the override and import the removal instead.
+Do not drop that `formula:{id}` override and import the removal instead.
 
 ## Removals and the dependency check
 
@@ -145,6 +145,13 @@ A removal counts as checked only on exit 0 with `"status": "PREVIEW"`.
 Dependants, or `"status": "BLOCKED"`, stop it.
 Any other outcome means "not checked", and the item is kept with `take: current`.
 An override can add a removal, so the check runs again after each rerun.
+
+The user can deal with the dependants first, i.e. with `/ts-dependency-manager`.
+That removes the item in ThoughtSpot, so the next export lacks it.
+Before the rerun, delete that item's override from the overrides file, if it has one.
+In modes b and c it has: the `take: proposed` that made the removal.
+Left in, it names no row, and the merge stops with exit 1.
+This is not the `formula_column:` case above, where the item is still in ThoughtSpot.
 
 ## Exit codes
 
