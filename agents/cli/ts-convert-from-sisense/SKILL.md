@@ -86,9 +86,11 @@ Read `mapping.json`.
 #### When a Sisense table becomes a hand-written SQL view
 The CLI does not emit SQL views. When you rebuild a Sisense custom table or cube as a
 ThoughtSpot SQL view that `UNION`s timestamp columns from several sources, cast every
-timestamp branch to one type. On Snowflake use `::TIMESTAMP_NTZ`: a union mixing NTZ with
-TZ/LTZ columns fails there. On Databricks the union succeeds but reads the values in the
-session time zone, so cast there too when the sources disagree (open-item #10).
+timestamp branch to one type. On Snowflake a union of `TIMESTAMP_NTZ` with `TIMESTAMP_TZ`
+fails, and one of NTZ with `TIMESTAMP_LTZ` succeeds but reads the NTZ values in the session
+time zone; Databricks behaves like the LTZ case. A plain `::TIMESTAMP_NTZ` cast keeps each
+value's wall-clock time and drops its offset, so when the sources carry different offsets
+convert first: `CONVERT_TIMEZONE('UTC', col)::TIMESTAMP_NTZ` on Snowflake (open-item #10).
 
 ### Step 2 — Validate & import the model
 
@@ -286,6 +288,7 @@ never in the script.
 
 | Version | Date | Summary |
 |---|---|---|
+| 1.2.1 | 2026-12-09 | **SQL views that `UNION` timestamps (Step 1).** A note for a Sisense table rebuilt by hand as a ThoughtSpot SQL view: cast every timestamp branch to one type, converting to UTC first when the sources carry different offsets. Snowflake behaviour live-verified (open-item #10). Guidance only; the CLI emits no SQL view. |
 | 1.2.0 | 2026-12-02 | **One-page HTML migration report (Step 4).** `agents/cli/ts-convert-from-sisense/scripts/render_report_html.py` renders a `--target-model` run's `migration-report.json` as one self-contained page: each data widget's outcome is its row status, NEEDS REVIEW is counted separately and never shown as carried (nor are its values counted as bound), every converter note is printed in full, a title two widgets or two tiles share is reported as ambiguous and never matched, a drill-through table counts with the widgets, only the Liveboard the run wrote is read (ts-cli 0.228.5 records it in the report), and the page says preview unless `--readback` shows a tile returned rows. Report-specific facts come from `--notes`. Display only: emitted TML and classifications are unchanged. |
 | 1.1.1 | 2026-11-27 | **A change of meaning needs approval (R1, BL-640).** If a converted formula was edited by hand during the run to get past an import error, a lint finding or a number mismatch, and its meaning now differs from the source, the step before import lists each one (source, formula, the difference) and waits for the user to approve it. The rule is in `ts-model-conversion-invariants.md` R1. |
 | 1.1.0 | 2026-11-27 | **Bind a dashboard to an existing Model (`build-liveboard --target-model`).** Fields resolve by table instance + column through role copies and relation keys; Sisense `count` is a distinct count; widget filters, tab sets, titles, rich text, layout and jump-to-dashboard drills are carried; chips use the exported-Liveboard shape (`in` / `not in`) with `excluded_visualizations`; `verify-render` lists suspect tiles. Cascading dashboard filter groups (Region > Country > City) become one chip per level instead of being dropped; measures show full values, not ThoughtSpot's abbreviated default. Viz binding uses the Model's exported `obj_id`, and a derived obj_id now drops parentheses and commas as the server does. Rebuilt live from a 31-widget dashboard (lint clean, import OK, every tile renders); the report flags what still needs a decision there. An allowlist at every level of the dashboard export and of the target Model (its filters, join types, join_progressive, column properties and warehouse tables) decides what is carried; anything not read or not verified is NEEDS REVIEW on the chip and every tile it affects, and an accounting gate names any plotted field a tile does not show. |
