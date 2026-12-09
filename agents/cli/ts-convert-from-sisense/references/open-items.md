@@ -154,3 +154,26 @@ the obj_id. Other punctuation (`_`, `-`, `.`, `&`, `/`) is unverified, and two M
 carried custom obj_ids. The `--target-model` path is unaffected (it uses the exported obj_id); the
 derived path (`--model-fqn`, every converter) may still mis-bind a name with other punctuation.
 Fix by sampling server-generated obj_ids for those characters.
+
+## #10 — UNION of timestamps in a hand-written SQL view — VERIFIED 2026-12-09 (Snowflake)
+
+When a Sisense cube is rebuilt as a ThoughtSpot SQL view (a custom table, or several Sisense
+tables unioned into one event table), the timestamp branches must share one type. First seen
+on a production Snowflake migration (2026-11-26), where casting every branch to
+`::TIMESTAMP_NTZ` fixed the import.
+
+Probed live on Snowflake 2026-12-09 (temporary tables in the scratch schema):
+- `TIMESTAMP_NTZ` `UNION ALL` `TIMESTAMP_TZ` fails: `001790 … inconsistent data type for
+  result columns for set operator input branches, expected TIMESTAMP_TZ(9), got
+  TIMESTAMP_NTZ(9)`.
+- `TIMESTAMP_NTZ` `UNION ALL` `TIMESTAMP_LTZ` succeeds and returns LTZ: the NTZ value
+  `10:00` came back as `10:00-08:00`, read in the session time zone. No error, so nothing
+  warns that the NTZ values were reinterpreted.
+- Casting every branch to `::TIMESTAMP_NTZ` succeeds, but keeps each value's wall-clock time
+  and drops its offset: `10:00 +05:00` became `10:00`. Values with different offsets are no
+  longer comparable, so convert first: `CONVERT_TIMEZONE('UTC', col)::TIMESTAMP_NTZ`.
+
+Databricks (probed 2026-11-26): a `UNION ALL` of `TIMESTAMP` and `TIMESTAMP_NTZ` returns
+`TIMESTAMP`, reading the values in the session time zone, like the Snowflake LTZ case.
+
+The CLI emits no SQL view, so this is guidance in SKILL.md (Step 1), not a converter change.
