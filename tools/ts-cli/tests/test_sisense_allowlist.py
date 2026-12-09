@@ -39,6 +39,16 @@ def test_comment_markers_inside_strings_cannot_empty_a_script():
     assert script_problem('"/*"; widget.on("beforequery", f); "*/"')
 
 
+def test_a_block_comment_marker_inside_a_line_comment_cannot_hide_code():
+    # comments are read left to right: a `/*` after `//` is comment text, not an opener
+    assert script_problem("// calls /api/v1/*\nwidget.on('ready', f);")
+    assert script_problem("// /*\nwidget.on('beforequery', f);\n// */")
+    assert script_problem("// TODO /* old\n" + _BEFOREQUERY)
+    assert script_problem("/* a // b */ widget.on('beforequery', f);")
+    assert script_problem("/* a // b */\n// c /* d\n") is None
+    assert script_problem("/*\n line\n*/\n// x\n") is None
+
+
 def test_widget_script_rewriting_the_query_makes_the_tile_needs_review():
     # review round 4, blocker 3: the script adds a filter Sisense applies and the tile would not
     bundle = {"dashboard": {"title": "Acme", "filters": []}, "widgets": [_widget(script=_BEFOREQUERY)]}
