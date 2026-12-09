@@ -824,3 +824,128 @@ def test_a_partition_key_cased_differently_is_still_a_key():
     done, skipped = _run_mv(mv)
     assert "c1_partition_key" not in done, done.get("c1_partition_key")
     assert "BL-676" in skipped["c1_partition_key"]
+
+
+# --- re-review of 9adcaae3: a bracket inside a name ------------------------------------
+# The translator writes `Amount [USD]` as [formula_Amount [USD]] and a backticked column
+# `price [usd]` as [ORDERS::price [usd]]. REF_GRAMMAR reads the `]]` as an escaped `]`,
+# so the scan mask ran on past the name and hid the LOD (or the aggregate around it),
+# and the check passed SUM/COUNT over a partitioned LOD silently. Such a measure is
+# refused (refs.bracketed_name: how ThoughtSpot escapes a bracket is unverified, BL-699).
+_BRACKET_MV = """
+version: 1.1
+source: cat.sch.orders
+dimensions:
+  - name: region
+    expr: source.region
+  - name: region_total
+    expr: SUM(source.amount) OVER (PARTITION BY region)
+  - name: amount_usd
+    expr: source.amount / 100
+    display_name: "AMOUNT_TITLE"
+  - name: owner_flag
+    expr: UPPER(source.owner)
+    display_name: "OWNER_TITLE"
+  - name: region_label
+    expr: UPPER(source.region)
+    display_name: "LABEL_TITLE"
+  - name: order_date
+    expr: source.order_date
+measures:
+  - name: max_amount_sum_lod
+    expr: MAX(amount_usd) + SUM(region_total)
+  - name: max_amount_c1
+    expr: MAX(amount_usd) + COUNT(1) FILTER (WHERE region_total > 100)
+  - name: min_owner_avg_lod
+    expr: MIN(owner_flag) + AVG(region_total)
+  - name: max_owner_c1
+    expr: MAX(owner_flag) + COUNT(1) FILTER (WHERE region_total > 100)
+  - name: distinct_owner_c1
+    expr: COUNT(DISTINCT owner_flag) + COUNT(1) FILTER (WHERE region_total > 100)
+  - name: label_key_c1
+    expr: COUNT(1) FILTER (WHERE region_label = 'A' AND region_total > 100)
+  - name: max_owner_key_c1
+    expr: MAX(owner_flag) + COUNT(1) FILTER (WHERE region = 'A' AND region_total > 100)
+  - name: win_label_case
+    expr: SUM(CASE WHEN region_label = 'A' AND region_total > 100 THEN 1 ELSE 0 END)
+    window:
+      - order: order_date
+        range: cumulative
+        semiadditive: last
+  - name: price_sum_lod
+    expr: MAX(source.`PRICE_COL`) + SUM(region_total)
+  - name: no_lod
+    expr: SUM(amount_usd)
+"""
+_BRACKET_REFUSED = ("max_amount_sum_lod", "max_amount_c1", "min_owner_avg_lod",
+                    "max_owner_c1", "distinct_owner_c1", "label_key_c1",
+                    "max_owner_key_c1", "win_label_case", "price_sum_lod")
+# main's BL-629 rule (an additive aggregate over a partitioned LOD) on the plain names
+_BL629 = ("max_amount_sum_lod", "min_owner_avg_lod", "price_sum_lod")
+
+
+def _bracket_mv(amount, owner, label, price):
+    return (_BRACKET_MV.replace("AMOUNT_TITLE", amount).replace("OWNER_TITLE", owner)
+            .replace("LABEL_TITLE", label).replace("PRICE_COL", price))
+
+
+def test_bracket_fixture_control_without_brackets():
+    # the same measures with plain names: every one refused, the SUMs/AVG by BL-629
+    done, skipped = _run_mv(_bracket_mv("Amount Usd", "Owner Flag", "Region Label",
+                                        "price usd"))
+    for name in _BRACKET_REFUSED:
+        assert name not in done, (name, done.get(name, {}).get("ts_expr"))
+    for name in _BL629:
+        assert "aggregates the partitioned LOD dimension" in skipped[name], name
+    for name in set(_BRACKET_REFUSED) - set(_BL629):
+        assert "BL-676" in skipped[name], name
+    assert done["no_lod"]["ts_expr"] == "sum ( [formula_Amount Usd] )"
+
+
+@pytest.mark.parametrize("amount, owner, label, price", [
+    ("Amount [USD]", "Owner [flag]", "Region [label]", "price [usd]"),
+    ("Amount [USD]", "Revenue (net) [EUR]", "Region [label]", "price [usd]"),
+])
+def test_a_bracket_in_a_name_does_not_turn_the_lod_check_off(amount, owner, label, price):
+    done, skipped = _run_mv(_bracket_mv(amount, owner, label, price))
+    for name in _BRACKET_REFUSED:
+        assert name not in done, (name, done.get(name, {}).get("ts_expr"))
+        assert "partitioned LOD dimension [formula_Region Total]" in skipped[name], name
+        assert "holds a bracket" in skipped[name], name
+        assert "BL-699" in skipped[name], name
+    # a bracketed name with no partitioned LOD in the measure is not this check's business
+    assert "no_lod" in done
+
+
+def test_a_bracket_in_a_dimension_the_measure_reads_is_refused_too():
+    # the bracket sits in a dimension formula read through, not in the measure's own text
+    from ts_cli.databricks.mv_lod_grain import refuse_aggregates_over_lods
+    dims = {"[formula_Region Total]":
+            "group_aggregate ( sum ( [T::price [usd]] ) , { [T::region] } , { } )",
+            "[formula_Rt2]": "[formula_Region Total] * 2"}
+    translated = [{"name": "key_only", "role": "measure", "annotations": [],
+                   "ts_expr": "count_if ( [formula_Rt2] > 1 and [T::region] = 'A' , 1 )"}]
+    skipped, skip_names = [], set()
+    refuse_aggregates_over_lods(translated, skipped, skip_names, set(dims), dims, "T")
+    assert skip_names == {"key_only"}
+    assert "holds a bracket" in skipped[0]["reason"]
+
+
+def test_an_lod_the_scan_cannot_locate_is_refused():
+    # the consistency guard: bracket_refs sees the LOD, the scan's own lexer does not
+    from ts_cli.databricks.mv_lod_grain import _check
+    expr = "count_if ( [formula_Owner [flag]] = 'X' and [formula_Region Total] > 100 , 1 )"
+    reason, note = _check(expr, "[formula_Region Total]", {}, set(), "T")
+    assert reason and "could not locate" in reason and "BL-699" in reason
+    assert note is None
+
+
+def test_an_lod_reference_inside_a_string_literal_is_not_a_use():
+    mv = _LOD_MV + """  - name: lit_only
+    expr: COUNT(1) FILTER (WHERE region <> '[formula_Region Total]')
+"""
+    done, skipped = _run_mv(mv)
+    assert "lit_only" not in skipped, skipped.get("lit_only")
+    assert done["lit_only"]["ts_expr"] == (
+        "count_if ( [ORDERS::region] != '[formula_Region Total]' , 1 )")
+    assert not done["lit_only"].get("annotations")

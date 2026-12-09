@@ -24,10 +24,16 @@ Two rules (BL-629 review, BL-676):
   probe (BL-699).
 
 Every scan reads ThoughtSpot formula text with the shared ThoughtSpot lexer
-(`formula_translate/refs.py` `split_literals`, the one `bracket_refs` uses), so a
-`[ … ]` reference is opaque: an apostrophe in `[OWNER'S ORDERS::amount]` or
-`[formula_Region's Total]` opens no string literal. Parentheses and arguments are then
-found with `formula_common.close_paren` and `split_top_level_args` on that mask.
+(`formula_translate/refs.py` `split_literals`, the one `bracket_refs` uses), so an
+apostrophe in `[OWNER'S ORDERS::amount]` or `[formula_Region's Total]` opens no string
+literal. Parentheses and arguments are then found with `formula_common.close_paren` and
+`split_top_level_args` on that mask. A `[ … ]` reference is opaque only when its name
+holds no bracket: the translator writes `Amount [USD]` as `[formula_Amount [USD]]`, and
+`REF_GRAMMAR` reads its `]]` as an escaped `]`, so the reference runs on and hides what
+follows. A measure that uses a partitioned LOD is therefore refused when its formula, or
+a dimension formula it reads, holds a name with a bracket (`refs.bracketed_name`: how
+ThoughtSpot escapes a bracket inside a reference is unverified), and when `bracket_refs`
+sees an LOD reference that this scan cannot locate (BL-699).
 
 Pure functions, no I/O.
 """
@@ -36,7 +42,8 @@ from __future__ import annotations
 import re
 
 from ts_cli.formula_common import close_paren, split_top_level_args
-from ts_cli.formula_translate.refs import REF_GRAMMAR, bracket_refs, split_literals
+from ts_cli.formula_translate.refs import (REF_GRAMMAR, bracket_refs, bracketed_name,
+                                           split_literals)
 
 _AGGREGATES = {"sum", "average", "count", "min", "max", "median", "stddev", "variance",
                "unique count", "sum_if", "count_if", "average_if", "min_if", "max_if",
@@ -62,6 +69,16 @@ _LOD_COND_REASON = (
     "ThoughtSpot's {fn} would take each group once (inferred from the derived-table "
     "probe, not live-probed: BL-699). Only MIN, MAX and COUNT(DISTINCT) are unaffected; "
     "a hand-built form must still count source rows")
+_BRACKETED_NAME_REASON = (
+    "uses the partitioned LOD dimension {ref}, and the name {name} holds a bracket: how "
+    "ThoughtSpot escapes a bracket inside a reference is unverified, so the row-versus-"
+    "group grain check (BL-629, BL-676) cannot read this formula and the measure is "
+    "refused rather than translated unchecked (BL-699). Rename the column or display "
+    "name without '[' or ']'")
+_UNLOCATED_REASON = (
+    "uses the partitioned LOD dimension {ref}, but the row-versus-group grain check "
+    "(BL-629, BL-676) could not locate that reference in the formula, so the measure is "
+    "refused rather than translated unchecked (BL-699)")
 _PREMISE_NOTE = (
     "filters on the partitioned LOD dimension {ref} inside {fn}; translated on the "
     "premise that its source-table input {col} makes ThoughtSpot evaluate {fn} once per "
@@ -185,12 +202,32 @@ def _row_level_read(text: str, dim_exprs: dict[str, str], keys: set[str],
     return None
 
 
+def _bracketed_name_read(expr: str, dim_exprs: dict[str, str]) -> str | None:
+    """The first reference whose name holds a bracket in expr or in any dimension formula
+    it reads, directly or through another (found by plain text, since such a name is
+    exactly what the lexers disagree on), or None."""
+    texts, seen = [expr], set()
+    while texts:
+        text = texts.pop()
+        name = bracketed_name(text)
+        if name:
+            return name
+        for ref, inner in dim_exprs.items():
+            if inner and ref not in seen and ref in text:
+                seen.add(ref)
+                texts.append(inner)
+    return None
+
+
 def _check(expr: str, ref: str, dim_exprs: dict[str, str], keys: set[str],
            source_node: str) -> tuple[str | None, dict | None]:
     """(refusal reason, premise annotation) for the uses of `ref` in expr."""
     note = None
     masked = _mask_for_scan(expr)
-    for p in _find_all(expr, ref, masked):
+    found = _find_all(expr, ref, masked)
+    if not found and ref[1:-1].strip() in bracket_refs(expr):
+        return _UNLOCATED_REASON.format(ref=ref), None    # the two lexers disagree
+    for p in found:
         fn, in_condition, open_pos = _enclosing_aggregate(expr, p)
         if _grain_agnostic(fn):
             continue
@@ -229,8 +266,14 @@ def refuse_aggregates_over_lods(translated: list, skipped: list, skip_names: set
             continue
         expr = entry.get("ts_expr") or ""
         notes = []
+        used = sorted(r for r in lod_refs if r in expr)      # plain text: the loud side
+        bracketed = _bracketed_name_read(expr, dim_exprs) if used else None
         for ref in sorted(lod_refs):
-            reason, note = _check(expr, ref, dim_exprs, keys[ref], source_node)
+            if bracketed:                # no scan below can be trusted on this formula
+                reason, note = _BRACKETED_NAME_REASON.format(ref=used[0],
+                                                             name=bracketed), None
+            else:
+                reason, note = _check(expr, ref, dim_exprs, keys[ref], source_node)
             if reason:
                 translated.remove(entry)
                 skipped.append({"name": entry["name"], "role": "measure",
