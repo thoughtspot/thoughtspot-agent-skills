@@ -237,6 +237,54 @@ def ts_row_passthroughs(text: str) -> list[tuple[str, str, list[str]]]:
     return found
 
 
+# ---------------------------------------------------------------------------
+# String comparisons are case-insensitive in ThoughtSpot (task 8b, trap 6; BL-333)
+# ---------------------------------------------------------------------------
+#
+# ThoughtSpot lowercases both sides of `=`, `!=`, `in`, `<` / `>`, `contains` and `strpos`
+# (thoughtspot-formula-patterns.md, "String comparison is case-insensitive", live
+# 2026-10-06/07). Accepted in BL-333, so the formula is not changed: each converter adds
+# this note to the formula's annotations, where the skill's review step reads it.
+
+#: The per-formula review note.
+STRING_CASE_NOTE = ("approximate: ThoughtSpot compares strings ignoring case; this can match "
+                    "more rows on mixed-case data than the source does (BL-333)")
+_TS_COMPARISONS = frozenset({"=", "!=", "<", ">", "<=", ">="})
+#: ThoughtSpot calls whose value is text, so a comparison with one compares strings.
+_TS_TEXT_CALLS = frozenset({"concat", "substr", "left", "right", "to_string", "sql_string_op"})
+#: ThoughtSpot calls that compare strings themselves.
+_TS_CASELESS_CALLS = frozenset({"contains", "strpos"})
+
+
+def _ts_is_text(toks: list, start: int | None) -> bool:
+    """True when the operand starting at ``start`` is a string literal or a text call."""
+    if start is None or not 0 <= start < len(toks):
+        return False
+    kind, tok = toks[start][0], toks[start][1]
+    return kind in ("sq", "dq") or (kind == "word" and tok.lower() in _TS_TEXT_CALLS)
+
+
+def ts_compares_strings(text: str | None) -> bool:
+    """True when ThoughtSpot formula ``text`` compares strings where the text shows it: a
+    comparison with a string literal or a text call (``concat``, ``substr``, …) on either
+    side, or a ``contains`` / ``strpos`` call. Not seen: a comparison of two columns (the
+    text has no types). A ``sql_*_op`` template is not read; the warehouse runs it."""
+    toks = [t for t in _ts_scan(text or "") if t[0] not in ("ws", "comment")]
+    for j, (kind, tok, _s, _e) in enumerate(toks):
+        if kind == "word" and tok.lower() in _TS_CASELESS_CALLS \
+                and toks[j + 1:j + 2] and toks[j + 1][:2] == ("op", "("):
+            return True
+        if kind == "op" and tok in _TS_COMPARISONS and j > 0 and (
+                _ts_is_text(toks, j + 1) or _ts_is_text(toks, _ts_primary_start(toks, j - 1))):
+            return True
+    return False
+
+
+def string_case_note(ts_expr: str | None) -> str | None:
+    """``STRING_CASE_NOTE`` when ``ts_expr`` compares strings, else None."""
+    return STRING_CASE_NOTE if ts_compares_strings(ts_expr) else None
+
+
 def ts_literal_token_text(token: str) -> str:
     """The text ThoughtSpot reads from one of its own string-literal tokens: in a
     single-quoted literal a doubled quote stays two quotes and ``\\x`` is ``x``; in a

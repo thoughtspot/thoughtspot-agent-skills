@@ -551,10 +551,10 @@ review both.
   (BL-638) writes the source table's name and the MV filter into the formula as
   text: tell the user to edit both per environment, and that lineage does not
   see them. These feed the Step 10 `⚠ WINDOW` markers. Also surface
-  every `week_start_assumption` — the Monday-week-start advisory (`formula_week.week_start_note`, BL-334 item 2): a formula calling `start_of_week`, `day_number_of_week`, `week_number_of_*` or `diff_weeks` is built on a Monday week, and the note says what each function rests on (on Databricks `start_of_week` compiles to `date_trunc('WEEK')`, fixed to Monday, so it is exact under a Monday-start Model calendar; whether a non-default Model calendar changes any of them is unverified). No calendar argument is emitted — the Model's calendar applies. It is advisory: the formula's status does not change.
+  every `week_start_assumption` — the Monday-week-start advisory (`formula_week.week_start_note`, BL-334 item 2): a formula calling `start_of_week`, `day_number_of_week`, `week_number_of_*` or `diff_weeks` is built on a Monday week, and the note says what each function rests on (on Databricks `start_of_week` compiles to `date_trunc('WEEK')`, fixed to Monday, so it is exact under a Monday-start Model calendar; whether a non-default Model calendar changes any of them is unverified). No calendar argument is emitted — the Model's calendar applies. It is advisory: the formula's status does not change. Also surface every `string_case_approximate`: the formula compares strings (`=`, `!=`, `in { }`, `<`/`>`, `contains`, `strpos`, or `STARTSWITH`/`ENDSWITH` as `strpos`/`substr`), which ThoughtSpot does ignoring case, so it can match more rows on mixed-case data (BL-333). Advisory too; a comparison of two columns is not detected.
 - The `filter` entry (when present) becomes the model-level filter in Step 9. Surface its
-  `annotations[]` too (a week-dependent filter carries `week_start_assumption`; the CLI
-  also prints it as `NOTE: MV Filter:`).
+  `annotations[]` too (a week-dependent filter carries `week_start_assumption`, a string
+  comparison `string_case_approximate`; the CLI also prints it as `NOTE: MV Filter:`).
 
 **Semantic caveats (live-verified):**
 
@@ -1273,7 +1273,7 @@ BIGINT arithmetic near the limits. See `agents/shared/mappings/ts-databricks/ts-
 
 ### String comparisons become case-insensitive (BL-333)
 
-ThoughtSpot lowercases both sides of every string comparison (`=`, `!=`, `in { }`, `<`/`>`, `contains`, `strpos`; live-probed 2026-10-06/07). A source comparison that is case-sensitive (Databricks' default `UTF8_BINARY` collation) therefore matches more rows after conversion: `'abc'` now equals `'ABC'`, and ordering comparisons can change. This is an accepted, documented trade-off. Where exact case matters for a specific formula, hand-edit it to `sql_bool_op ( "{0} = {1}" , [col] , 'x' )` (or `CONTAINS({0}, {1})`). See `agents/shared/schemas/thoughtspot-formula-patterns.md` → "String comparison is case-insensitive".
+ThoughtSpot lowercases both sides of every string comparison (`=`, `!=`, `in { }`, `<`/`>`, `contains`, `strpos`; live-probed 2026-10-06/07). A source comparison that is case-sensitive (Databricks' default `UTF8_BINARY` collation) therefore matches more rows after conversion: `'abc'` now equals `'ABC'`, and ordering comparisons can change. This is an accepted, documented trade-off. Where exact case matters for a specific formula, hand-edit it to `sql_bool_op ( "{0} = {1}" , [col] , 'x' )` (or `CONTAINS({0}, {1})`). See `agents/shared/schemas/thoughtspot-formula-patterns.md` → "String comparison is case-insensitive". `ts databricks translate-formulas` annotates each formula and filter that compares a string with a literal or a text expression (`string_case_approximate`).
 
 ## Changelog
 

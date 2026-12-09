@@ -8,6 +8,7 @@ from __future__ import annotations
 import pytest
 
 from ts_cli.databricks.mv_sql import UntranslatableError, translate_sql_expr
+from ts_cli.formula_text import STRING_CASE_NOTE
 from ts_cli.databricks.mv_translate import (
     make_resolver,
     resolve_parts,
@@ -122,7 +123,8 @@ class TestTranslateFilter:
         out = translate_filter("status != 'cancelled'", TABLES)
         assert out == {"name": "MV Filter", "column_type": "ATTRIBUTE",
                        "ts_expr": "[TRANSACTIONS::status] != 'cancelled'",
-                       "annotations": []}
+                       "annotations": [{"kind": "string_case_approximate",
+                                        "detail": STRING_CASE_NOTE}]}  # task 8b, trap 6
 
     def test_filter_not_and_in(self):
         out = translate_filter(
@@ -585,7 +587,8 @@ class TestBL315DayGrainOffset:
             "moving_sum ( if ( [TRANSACTIONS::observation] = 'current' ) then "
             "[TRANSACTIONS::x] else null , 364 , -364 , [TRANSACTIONS::dt] )")
         kinds = [a["kind"] for a in out["annotations"]]
-        assert kinds == ["row_lag_approximation", "one_row_per_period"]  # day/day is live-verified
+        assert kinds == ["row_lag_approximation", "one_row_per_period",  # day/day is live-verified
+                         "string_case_approximate"]  # observation = 'current' (task 8b)
 
     def test_week_offset_at_day_grain_counts_days(self):
         out = translate_window_measure(
@@ -756,7 +759,9 @@ class TestScalarSubquery:
         assert out["ts_expr"] == (
             "sum_if ( [TRANSACTIONS::observation] = 'budget' and "
             f"[TRANSACTIONS::dt] <= {GA} , [TRANSACTIONS::x] )")
-        assert [a["kind"] for a in out["annotations"]] == ["scalar_subquery"]
+        # observation = 'budget' compares strings (task 8b, trap 6)
+        assert [a["kind"] for a in out["annotations"]] == [
+            "string_case_approximate", "scalar_subquery"]
 
     def test_no_where_clause(self):
         sc = dict(LAST_ACTUAL, where=None, agg="SUM", arg="x")
@@ -1419,3 +1424,65 @@ def test_count_distinct_over_message_names_the_source_not_the_internal_label():
     with pytest.raises(UntranslatableError) as e:
         translate_sql_expr("COUNT(DISTINCT customer_id) OVER ()", make_resolver(TABLES))
     assert "COUNT(DISTINCT …) OVER ()" in str(e.value) and "UNIQUE_COUNT" not in str(e.value)
+
+
+class TestStringCaseNote8b:
+    """Task 8b, trap 6: a formula comparing strings carries a `string_case_approximate`
+    annotation; the formula itself is unchanged (BL-333)."""
+
+    MV = """
+version: 1.1
+source: cat.sch.orders
+filter: source.STATUS != 'Cancelled'
+dimensions:
+  - name: is_west
+    expr: source.REGION = 'West'
+  - name: not_gold
+    expr: source.TIER NOT IN ('Gold', 'Platinum')
+  - name: has_pro
+    expr: contains(source.PRODUCT, 'Pro')
+  - name: pos_b
+    expr: LOCATE('b', source.PRODUCT)
+  - name: big
+    expr: source.AMOUNT > 100
+  - name: like_a
+    expr: source.PRODUCT LIKE 'A%'
+measures:
+  - name: west_orders
+    expr: SUM(CASE WHEN source.REGION = 'abc' THEN 1 ELSE 0 END)
+  - name: west_share
+    expr: MEASURE(west_orders) / COUNT(1)
+"""
+
+    @pytest.fixture(scope="class")
+    @classmethod
+    def out(cls):
+        from ts_cli.databricks.mv_parse import parse_metric_view
+        from ts_cli.databricks.mv_translate import translate_metric_view
+        return translate_metric_view(parse_metric_view(cls.MV), {"source": "ORDERS"})
+
+    @staticmethod
+    def _kinds(entry):
+        return [a["kind"] for a in entry["annotations"]]
+
+    @pytest.mark.parametrize("name", ["is_west", "not_gold", "has_pro", "pos_b",
+                                      "west_orders", "west_share"])
+    def test_string_comparison_is_annotated(self, out, name):
+        from ts_cli.databricks.mv_translate import STRING_CASE_KIND
+        entry = {e["name"]: e for e in out["translated"]}[name]
+        notes = [a for a in entry["annotations"] if a["kind"] == STRING_CASE_KIND]
+        assert len(notes) == 1 and "ignoring case" in notes[0]["detail"]
+
+    @pytest.mark.parametrize("name", ["big", "like_a"])
+    def test_number_comparison_and_like_are_not(self, out, name):
+        from ts_cli.databricks.mv_translate import STRING_CASE_KIND
+        entry = {e["name"]: e for e in out["translated"]}[name]
+        assert STRING_CASE_KIND not in self._kinds(entry)
+
+    def test_filter_is_annotated(self, out):
+        from ts_cli.databricks.mv_translate import STRING_CASE_KIND
+        assert STRING_CASE_KIND in self._kinds(out["filter"])
+
+    def test_formula_is_unchanged(self, out):
+        entry = {e["name"]: e for e in out["translated"]}["west_orders"]
+        assert entry["ts_expr"] == "sum ( if ( [ORDERS::REGION] = 'abc' ) then 1 else 0 )"

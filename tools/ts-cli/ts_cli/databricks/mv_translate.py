@@ -32,6 +32,7 @@ from ts_cli.databricks.mv_latest_period import (
 from ts_cli.databricks.mv_lod_grain import refuse_aggregates_over_lods
 from ts_cli.databricks.mv_sql import UntranslatableError, translate_sql_expr
 from ts_cli.sql_forms import sqlf_aggregate_window_values
+from ts_cli.formula_text import string_case_note
 from ts_cli.formula_week import week_start_note
 from ts_cli.databricks.mv_window_translate import translate_window_measure
 
@@ -240,20 +241,23 @@ def _entry(name: str, role: str, output_kind: str, column_type: str,
             "comment": meta.get("comment"),
             "synonyms": list(meta.get("synonyms") or []),
             "format": meta.get("format"),
-            "annotations": _with_week_note(annotations, ts_expr)}
+            "annotations": _with_review_notes(annotations, ts_expr)}
 
 
 #: Annotation kind carrying ``formula_week.week_start_note`` (BL-334 item 2).
 WEEK_START_KIND = "week_start_assumption"
+#: Annotation kind carrying ``formula_text.string_case_note`` (task 8b, trap 6; BL-333).
+STRING_CASE_KIND = "string_case_approximate"
 
 
-def _with_week_note(annotations: list[dict] | None, ts_expr: str | None) -> list[dict]:
-    """``annotations`` plus the shared Monday-week-start advisory when ``ts_expr``
-    calls a week-dependent function — a review flag, never a skip."""
+def _with_review_notes(annotations: list[dict] | None, ts_expr: str | None) -> list[dict]:
+    """``annotations`` plus the shared advisories ``ts_expr`` calls for: the Monday week
+    start and a string comparison ThoughtSpot runs ignoring case. Review flags, never a skip."""
     out = list(annotations or [])
-    note = week_start_note(ts_expr, "databricks")
-    if note and not any(a.get("kind") == WEEK_START_KIND for a in out):
-        out.append({"kind": WEEK_START_KIND, "detail": note})
+    for kind, note in ((WEEK_START_KIND, week_start_note(ts_expr, "databricks")),
+                       (STRING_CASE_KIND, string_case_note(ts_expr))):
+        if note and not any(a.get("kind") == kind for a in out):
+            out.append({"kind": kind, "detail": note})
     return out
 
 
@@ -343,7 +347,7 @@ def translate_filter(filter_sql: str, tables: dict) -> dict:
     # Same annotations[] channel as translated[] entries, so the skill's review
     # step surfaces a week-dependent filter too (BL-334 review).
     return {"name": "MV Filter", "column_type": "ATTRIBUTE", "ts_expr": ts,
-            "annotations": _with_week_note([], ts)}
+            "annotations": _with_review_notes([], ts)}
 
 
 _COLUMN_AGG = {"SUM": "SUM", "AVG": "AVERAGE", "MIN": "MIN", "MAX": "MAX",
@@ -785,7 +789,7 @@ def _inline_and_translate(m, parsed, tables, by_name, skip_names,
         _PLACEHOLDER_RE.sub(substitute, entry["ts_expr"]))
     # The week note must see the INLINED text: MEASURE(mon_rev) / 2 carries the
     # referenced measure's start_of_week only after substitution (BL-334 review).
-    entry["annotations"] = _with_week_note(entry["annotations"], entry["ts_expr"])
+    entry["annotations"] = _with_review_notes(entry["annotations"], entry["ts_expr"])
     return entry
 
 

@@ -272,6 +272,16 @@ whose `expr` contains `LEAST(...)` or `GREATEST(...)`, classify the result as a
 
 ### String Functions
 
+> **Each translated formula that compares strings is annotated** (`approximate:` in the
+> entry's `annotations`, from `ts snowflake translate-formulas`). ThoughtSpot compares strings
+> ignoring case (BL-333), so `=`, `!=`, `<`/`>`, `contains` and `strpos` (and `IN`,
+> `STARTSWITH` and `ENDSWITH`, which become those) can match more rows than the source does on
+> mixed-case data. The formula is not changed. Detected: a comparison with a string literal or
+> a text call (`concat`, `substr`, `left`, `right`, `to_string`, `sql_string_op`), and every
+> `contains` or `strpos`. Not detected: two columns compared with each other, since the
+> translator does not know column types. A `LIKE` stays the warehouse's own operator and is
+> not flagged.
+
 | ThoughtSpot → Snowflake | Snowflake → ThoughtSpot |
 |---|---|
 | `concat ( [a] , [b] )` → `CONCAT(a, b)` | `CONCAT(a, b)` → `concat ( [a] , [b] )` |

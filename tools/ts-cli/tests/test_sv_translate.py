@@ -1544,3 +1544,70 @@ class TestDistinctCountDegeneracyGuard:
         e = out["AVG_N"]
         assert any("grouping a measure by itself" in a for a in e["annotations"]), e
         assert "group_aggregate ( count" not in (e["ts_expr"] or ""), e
+
+
+# --- task 8b, trap 6: a string comparison carries an "approximate" note (BL-333) -----------
+
+_CASE_DDL = """
+create or replace semantic view ACME_SALES
+  tables ( ORDERS )
+  relationships ( )
+  dimensions (
+    ORDERS.IS_WEST as ORDERS.REGION = 'West',
+    ORDERS.IS_GOLD as ORDERS.TIER IN ('Gold', 'Platinum'),
+    ORDERS.HAS_PRO as CONTAINS(ORDERS.PRODUCT, 'Pro'),
+    ORDERS.STARTS_A as STARTSWITH(ORDERS.PRODUCT, 'A'),
+    ORDERS.ENDS_X as ENDSWITH(ORDERS.PRODUCT, 'X'),
+    ORDERS.AFTER_M as ORDERS.REGION > 'M',
+    ORDERS.IS_BIG as ORDERS.AMOUNT > 100,
+    ORDERS.LIKE_A as ORDERS.PRODUCT LIKE 'A%',
+    ORDERS.SAME_CITY as ORDERS.SHIP_CITY = ORDERS.BILL_CITY
+  )
+  metrics ( ORDERS.WEST_ORDERS as SUM(CASE WHEN ORDERS.REGION = 'abc' THEN 1 ELSE 0 END) );
+"""
+
+
+class TestStringCaseNote:
+    @pytest.fixture(scope="class")
+    @classmethod
+    def by_name(cls):
+        from ts_cli.sv_translate import translate_sv_formulas
+        out = translate_sv_formulas(parse_sv_ddl(_CASE_DDL))
+        assert not out["skipped"]
+        return {e["name"]: e for e in out["translated"]}
+
+    @pytest.mark.parametrize("name", ["IS_WEST", "IS_GOLD", "HAS_PRO", "STARTS_A", "ENDS_X",
+                                      "AFTER_M", "WEST_ORDERS"])
+    def test_string_comparison_is_annotated(self, by_name, name):
+        from ts_cli.formula_text import STRING_CASE_NOTE
+        assert STRING_CASE_NOTE in by_name[name]["annotations"]
+        assert "ignoring case" in STRING_CASE_NOTE and "approximate" in STRING_CASE_NOTE
+
+    @pytest.mark.parametrize("name", ["IS_BIG", "LIKE_A"])
+    def test_number_comparison_and_like_pass_through_are_not(self, by_name, name):
+        from ts_cli.formula_text import STRING_CASE_NOTE
+        assert STRING_CASE_NOTE not in by_name[name]["annotations"]
+
+    def test_formula_is_unchanged(self, by_name):
+        assert by_name["WEST_ORDERS"]["ts_expr"] == \
+            "sum ( if ( [ORDERS::REGION] = 'abc' ) then 1 else 0 )"
+
+    def test_column_to_column_comparison_is_not_seen(self, by_name):
+        # documented limit: the formula text carries no column types
+        from ts_cli.formula_text import STRING_CASE_NOTE
+        assert STRING_CASE_NOTE not in by_name["SAME_CITY"]["annotations"]
+
+    @pytest.mark.parametrize("ts,compares", [
+        ("'Abc' = [T::s]", True),                         # literal on the left
+        ("left ( [T::s] , 2 ) = [T::t]", True),           # a text call against a column
+        ('[T::s] != "it\'s"', True),                      # double-quoted literal
+        ("strpos ( [T::s] , 'b' )", True),
+        ("[T::n] >= 5", False),
+        ("[T::d] >= to_date ( '2024-01-01' , 'yyyy-MM-dd' )", False),
+        ("sql_bool_op ( \"{0} = 'A'\" , [T::s] )", False),  # the warehouse compares
+        ("if ( [T::s] != null ) then 'a' else 'b'", False),
+    ])
+    def test_detector(self, ts, compares):
+        from ts_cli.formula_text import string_case_note, ts_compares_strings
+        assert ts_compares_strings(ts) is compares
+        assert (string_case_note(ts) is not None) is compares
