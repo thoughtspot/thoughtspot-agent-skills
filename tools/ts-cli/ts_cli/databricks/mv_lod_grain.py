@@ -23,14 +23,20 @@ Two rules (BL-629 review, BL-676):
   nor is the refused shape's group count, which is inferred from the derived-table
   probe (BL-699).
 
+Every scan reads ThoughtSpot formula text with the shared ThoughtSpot lexer
+(`formula_translate/refs.py` `split_literals`, the one `bracket_refs` uses), so a
+`[ … ]` reference is opaque: an apostrophe in `[OWNER'S ORDERS::amount]` or
+`[formula_Region's Total]` opens no string literal. Parentheses and arguments are then
+found with `formula_common.close_paren` and `split_top_level_args` on that mask.
+
 Pure functions, no I/O.
 """
 from __future__ import annotations
 
 import re
 
-from ts_cli.databricks.mv_expr import mask_string_literals
-from ts_cli.formula_translate.refs import bracket_refs
+from ts_cli.formula_common import close_paren, split_top_level_args
+from ts_cli.formula_translate.refs import REF_GRAMMAR, bracket_refs, split_literals
 
 _AGGREGATES = {"sum", "average", "count", "min", "max", "median", "stddev", "variance",
                "unique count", "sum_if", "count_if", "average_if", "min_if", "max_if",
@@ -41,6 +47,7 @@ _GRAIN_AGNOSTIC = ("min", "max", "unique count", "min_if", "max_if", "unique_cou
 _WINDOWED = ("cumulative_", "moving_")
 _FN_BEFORE_RE = re.compile(r"(unique count|[a-z_]+)\s*$")
 _BRACES_RE = re.compile(r"\{([^{}]*)\}")
+_REF_RE = re.compile(REF_GRAMMAR)
 
 _LOD_AGG_REASON = (
     "aggregates the partitioned LOD dimension {ref} with {fn}: in Databricks the window "
@@ -62,19 +69,18 @@ _PREMISE_NOTE = (
     "the Metric View.")
 
 
+def _blank(token: str) -> str:
+    return token[0] + " " * (len(token) - 2) + token[-1]
+
+
 def _mask_for_scan(expr: str) -> str:
-    """Same-length copy with string literals and [ … ] reference contents blanked, so a
-    bracket or comma inside one is not read as formula syntax."""
-    masked = list(mask_string_literals(expr))
-    depth = 0
-    for i, ch in enumerate(masked):
-        if ch == "[":
-            depth += 1
-        elif ch == "]":
-            depth -= 1
-        elif depth:
-            masked[i] = " "
-    return "".join(masked)
+    """Same-length copy of ThoughtSpot formula text with the inside of every string
+    literal and [ … ] reference blanked (delimiters kept), so a bracket, comma, quote or
+    parenthesis inside one is not read as formula syntax. Literals and references are
+    found by split_literals, which reads a reference first: a quote inside one opens
+    nothing (BL-369)."""
+    return "".join(_blank(seg) if lit else _REF_RE.sub(lambda m: _blank(m.group(0)), seg)
+                   for lit, seg in split_literals(expr))
 
 
 def _call_at(masked: str, open_pos: int) -> str | None:
@@ -84,29 +90,8 @@ def _call_at(masked: str, open_pos: int) -> str | None:
 
 def _close_of(masked: str, open_pos: int) -> int:
     """Index of the ')' matching masked[open_pos], or the end of the text."""
-    depth = 0
-    for i in range(open_pos, len(masked)):
-        if masked[i] == "(":
-            depth += 1
-        elif masked[i] == ")":
-            depth -= 1
-            if not depth:
-                return i
-    return len(masked)
-
-
-def _first_arg_end(masked: str, open_pos: int, close: int) -> int:
-    """Index of the first top-level ',' in the call opened at masked[open_pos], else its
-    closing ')'."""
-    depth = 0
-    for i in range(open_pos + 1, close):
-        if masked[i] == "(":
-            depth += 1
-        elif masked[i] == ")":
-            depth -= 1
-        elif masked[i] == "," and not depth:
-            return i
-    return close
+    close = close_paren(masked, open_pos)
+    return close if close >= 0 else len(masked)
 
 
 def _grain_agnostic(fn: str | None) -> bool:
@@ -169,8 +154,8 @@ def lod_partition_keys(ref: str, dim_exprs: dict[str, str],
     seen.add(ref)
     expr = dim_exprs.get(ref) or ""
     keys: set[str] = set()
-    for group in _BRACES_RE.findall(mask_string_literals(expr)):
-        keys.update(_refs(group))
+    for m in _BRACES_RE.finditer(_mask_for_scan(expr)):
+        keys.update(_refs(expr[m.start(1):m.end(1)]))
     for inner in _refs(expr):
         if dim_exprs.get(inner):
             keys |= lod_partition_keys(inner, dim_exprs, seen)
@@ -182,13 +167,14 @@ def _row_level_read(text: str, dim_exprs: dict[str, str], keys: set[str],
     """The first column of the MV's source table that text reads, outside any
     group_aggregate and string literal, directly or through a translated dimension, and
     that is not a partition key; None if there is none. A joined table's column, an
-    unknown reference and a partition key (physical or computed) do not count (refusing
+    unknown reference and a partition key (physical or computed; keys are lower-cased,
+    since a Databricks identifier may be written in either case) do not count (refusing
     is the loud side)."""
     for ref in _refs(_outside_group_aggregates(text)):
         if ref in seen:
             continue
         seen.add(ref)
-        if ref in keys:
+        if ref.lower() in keys:
             continue                     # constant within the group, even if computed
         if dim_exprs.get(ref):           # a formula dimension: read through it
             found = _row_level_read(dim_exprs[ref], dim_exprs, keys, source_node, seen)
@@ -204,7 +190,7 @@ def _check(expr: str, ref: str, dim_exprs: dict[str, str], keys: set[str],
     """(refusal reason, premise annotation) for the uses of `ref` in expr."""
     note = None
     masked = _mask_for_scan(expr)
-    for p in _find_all(expr, ref):
+    for p in _find_all(expr, ref, masked):
         fn, in_condition, open_pos = _enclosing_aggregate(expr, p)
         if _grain_agnostic(fn):
             continue
@@ -213,7 +199,12 @@ def _check(expr: str, ref: str, dim_exprs: dict[str, str], keys: set[str],
         close = _close_of(masked, open_pos)
         # a running or moving aggregate adds its value argument only; the rest is the
         # window (sort column, bounds), which the aggregate never reads per row
-        end = _first_arg_end(masked, open_pos, close) if fn.startswith(_WINDOWED) else close
+        end = close
+        if fn.startswith(_WINDOWED):
+            inner = masked[open_pos + 1:close]
+            args = split_top_level_args(inner)
+            if args:
+                end = open_pos + 1 + len(inner) - len(inner.lstrip()) + len(args[0])
         col = _row_level_read(expr[open_pos + 1:end], dim_exprs, keys, source_node, set())
         if col is None:
             return _LOD_COND_REASON.format(ref=ref, fn=fn), None
@@ -231,7 +222,8 @@ def refuse_aggregates_over_lods(translated: list, skipped: list, skip_names: set
     differs. Flag one that passes only on that row-level read. dim_exprs maps each
     translated dimension's reference to its ts_expr (None for a direct column dimension);
     source_node is the ThoughtSpot node of the MV's source table."""
-    keys = {ref: lod_partition_keys(ref, dim_exprs) for ref in lod_refs}
+    keys = {ref: {k.lower() for k in lod_partition_keys(ref, dim_exprs)}
+            for ref in lod_refs}
     for entry in list(translated):
         if entry.get("role") != "measure":
             continue
@@ -251,9 +243,13 @@ def refuse_aggregates_over_lods(translated: list, skipped: list, skip_names: set
             entry.setdefault("annotations", []).extend(notes)
 
 
-def _find_all(text: str, sub: str) -> list[int]:
-    out, i = [], text.find(sub)
+def _find_all(text: str, ref: str, masked: str) -> list[int]:
+    """Where the reference `ref` starts in text, outside string literals (masked is
+    _mask_for_scan(text), where a reference keeps its '[' and a literal's inside is
+    blank)."""
+    out, i = [], text.find(ref)
     while i != -1:
-        out.append(i)
-        i = text.find(sub, i + 1)
+        if masked[i] == "[":
+            out.append(i)
+        i = text.find(ref, i + 1)
     return out

@@ -715,3 +715,112 @@ def test_a_dimension_built_on_two_lods_carries_both_lods_keys():
     refuse_aggregates_over_lods(translated, skipped, skip_names, set(dims), dims, "T")
     assert skip_names == {"channel_key", "region_key"}
     assert [e["name"] for e in translated] == ["row"]
+
+
+# --- re-review of 5b64f75f: an apostrophe inside a [ … ] reference ---------------------
+# The scan masked ThoughtSpot text with the Databricks SQL literal lexer, so the quote in
+# [OWNER'S ORDERS::amount] or [formula_Region's Total] opened a fake literal that ran on
+# to the next quote, and the check read the wrong aggregate, or no aggregate at all.
+_APOS_MV = """
+version: 1.1
+source: cat.sch.orders
+dimensions:
+  - name: region
+    expr: source.region
+  - name: key_flag
+    expr: source.key_flag
+  - name: region_total
+    expr: SUM(source.amount) OVER (PARTITION BY region, key_flag)
+    display_name: "LOD_TITLE"
+  - name: owner_flag
+    expr: UPPER(source.owner)
+    display_name: "OWNER_TITLE"
+  - name: order_date
+    expr: source.order_date
+measures:
+  - name: max_plus_c1
+    expr: MAX(amount) + COUNT(1) FILTER (WHERE region_total > 100)
+  - name: distinct_ratio
+    expr: COUNT(DISTINCT customer_id) / COUNT(1) FILTER (WHERE region_total > 100)
+  - name: key_only
+    expr: COUNT(1) FILTER (WHERE region_total > 100 AND region = 'A')
+  - name: key_plus_sum
+    expr: COUNT(1) FILTER (WHERE region_total > 100 AND key_flag = 1) + SUM(amount)
+  - name: lod_max_plus_c1
+    expr: MAX(region_total) + COUNT(1) FILTER (WHERE region_total > 100)
+  - name: owner_max
+    expr: MAX(owner_flag) + COUNT(1) FILTER (WHERE region_total > 100)
+  - name: owner_distinct
+    expr: COUNT(DISTINCT owner_flag) + COUNT(1) FILTER (WHERE region_total > 100)
+  - name: owner_min
+    expr: MIN(owner_flag) + COUNT(1) FILTER (WHERE region_total > 100)
+  - name: win_cum_case
+    expr: SUM(CASE WHEN region_total > 100 THEN 1 ELSE 0 END)
+    window:
+      - order: order_date
+        range: cumulative
+        semiadditive: last
+  - name: win_trail_filter
+    expr: SUM(1) FILTER (WHERE region_total > 100)
+    window:
+      - order: order_date
+        range: trailing 7 day
+        semiadditive: last
+  - name: win_cum_value
+    expr: SUM(CASE WHEN region_total > 100 THEN GREATEST(1, source.amount) ELSE 0 END)
+    window:
+      - order: order_date
+        range: cumulative
+        semiadditive: last
+  - name: row_read
+    expr: COUNT(1) FILTER (WHERE region_total > 100 AND source.amount > 0)
+"""
+_APOS_REFUSED = ("max_plus_c1", "distinct_ratio", "key_only", "key_plus_sum",
+                 "lod_max_plus_c1", "owner_max", "owner_distinct", "owner_min",
+                 "win_cum_case", "win_trail_filter")
+
+
+def _apos_mv(lod_title, owner_title="Owner Flag"):
+    return _APOS_MV.replace("LOD_TITLE", lod_title).replace("OWNER_TITLE", owner_title)
+
+
+@pytest.mark.parametrize("lod_title, owner_title, table", [
+    # the control, no apostrophe anywhere: these verdicts held before the fix too
+    ("Region Total", "Owner Flag", "OWNERS ORDERS"),
+    # in the table name, through the tables map
+    ("Region Total", "Owner Flag", "OWNER'S ORDERS"),
+    # in the LOD's display name
+    ("Region's Total", "Owner Flag", "ORDERS"),
+    # in another dimension's display name, ahead of the count
+    ("Region Total", "Owner's Flag", "ORDERS"),
+    # everywhere at once
+    ("Region's Total", "Owner's Flag", "OWNER'S ORDERS"),
+])
+def test_an_apostrophe_in_a_reference_does_not_turn_the_check_off(lod_title, owner_title,
+                                                                  table):
+    done, skipped = _run_mv(_apos_mv(lod_title, owner_title), {"source": table})
+    for name in _APOS_REFUSED:
+        assert name not in done, (name, done.get(name, {}).get("ts_expr"))
+        assert "BL-676" in skipped[name], name
+    # a real source-row read still passes, flagged once
+    assert done["row_read"]["ts_expr"] == (
+        f"count_if ( [formula_{lod_title}] > 100 and [{table}::amount] > 0 , 1 )")
+    assert len(_premise_notes(done["row_read"])) == 1
+
+
+def test_an_apostrophe_does_not_hide_the_window_value_argument():
+    # the sort column [ORDERS::order_date] must not be read as the source-row input
+    done, skipped = _run_mv(_apos_mv("Region's Total"), {"source": "ORDERS"})
+    for name in ("win_cum_case", "win_trail_filter"):
+        assert name not in done, (name, done.get(name, {}).get("ts_expr"))
+        assert "BL-676" in skipped[name], name
+    # and a value argument that does read a source column is still found past its comma
+    assert "greatest ( 1 , [ORDERS::amount] )" in done["win_cum_value"]["ts_expr"]
+    assert len(_premise_notes(done["win_cum_value"])) == 1
+
+
+def test_a_partition_key_cased_differently_is_still_a_key():
+    mv = _LIT_MV.replace("(PARTITION BY region)", "(PARTITION BY Region)", 1)
+    done, skipped = _run_mv(mv)
+    assert "c1_partition_key" not in done, done.get("c1_partition_key")
+    assert "BL-676" in skipped["c1_partition_key"]

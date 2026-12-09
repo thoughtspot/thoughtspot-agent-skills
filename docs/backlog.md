@@ -119,7 +119,7 @@ are roughly ordered by value÷effort.
 | BL-554 | Snowflake SV parser drops every dimension when a view has a root-level LOD fact | 2026-12-31 |
 | ~~BL-677~~ | ~~to-databricks-mv refuses every real `sql_*_op` pass-through (wrong names, one-arg form only); from-MV Models cannot round-trip~~ | DONE (2026-12-04, #786) |
 | BL-676 | MV count or sum of a literal over a partitioned LOD dimension translates and counts groups, not rows | PARTIAL — the shapes are refused and premise passes flagged (ts-convert-from-databricks-mv 1.22.2, ts-cli 0.230.3); remains: the live probe, BL-699, 2026-12-31 |
-| BL-699 | Live probe of MV LOD-condition grain (five cases), plus grain-module helper reuse and Snowflake SV's possible same class | 2026-12-31 |
+| BL-699 | Live probe of MV LOD-condition grain (five cases), plus Snowflake SV's possible same class | 2026-12-31 |
 | BL-678 | SV direct many-to-many relationships imported as MANY_TO_ONE — left-side measures fan out silently | 2026-12-31 |
 | ~~BL-679~~ | ~~SV window PARTITION BY split on raw commas — an expression key becomes invented columns, reported TRANSLATED~~ | DONE (2026-12-04) |
 | BL-701 | SV `NON ADDITIVE BY` with more than one key keeps only the first key and reads the direction from the last — wrong balances, reported translated | 2026-12-31 |
@@ -21132,11 +21132,11 @@ Nothing flags it; it adds only an `agg_if_converted` transform note. The doc row
    1. a literal only: `count_if ( [formula_Region Total] > 100 , 1 )`;
    2. the LOD's partition key only: `count_if ( [formula_Region Total] > 100 and [T::region] = 'A' , 1 )`;
    3. a source column constant within the group (one value per region, but not the key);
-   4. a joined dimension column, with the dimension joined on the partition key (`chan.description` over `PARTITION BY channel_key`), and once joined on another key;
+   4. a joined dimension column, with the dimension joined on the partition key (`chan.description` over `PARTITION BY channel_key`), and once joined on another key. Include a table joined **one-to-one on the source's own key** (an order-extension table on `order_id`: `COUNT(1) FILTER (WHERE region_total > 100 AND ext.is_gift)`): its column varies per source row, so this is the case most likely to lift the joined-table refusal, which today also skips `SUM(ext.discount)` under the condition and a self-join alias column such as `prev.amount` (re-review of 5b64f75f);
    5. a windowed form: `cumulative_sum ( if ( [formula_Region Total] > 100 ) then 1 else 0 , [T::order_date] )`, and its `moving_sum` form.
 
    Record the generated SQL and the numbers. If a case counts source rows, lift its refusal in `mv_lod_grain.py`; if a premise case (3) counts groups, refuse it. Drop the `pending_verification` annotation for what the probe settles, and correct `ts-databricks-formula-translation.md` ("A measure over a partitioned LOD dimension") and coverage-matrix row 103. Then close BL-676.
-2. **Helper reuse (review Nit, BL-217).** `mv_lod_grain._close_of` duplicates `formula_common._close_paren` and `sql_forms._sqlf_close`; replace it. The reference scan now uses `formula_translate/refs.py` `bracket_refs`; check whether `_mask_for_scan` and `_find_all` have a shared equivalent too.
+2. ~~**Helper reuse (review Nit, BL-217).**~~ **DONE 2026-12-09 (the BL-676 PR, second review round).** It was a Blocker, not a Nit: `_mask_for_scan` ran the Databricks SQL literal masker over ThoughtSpot formula text, so an apostrophe inside `[...]` (a table name through the tables map, or a display name) opened a fake literal and turned the check off. The scan mask is now built from `formula_translate/refs.py` `split_literals` (the lexer `bracket_refs` uses, with `[...]` opaque), parentheses and the window's value argument are found with `formula_common.close_paren` and `split_top_level_args` on that mask, `lod_partition_keys` uses the same mask, and `_find_all` skips a reference inside a string literal. `_first_arg_end` is gone; `_close_of` is a two-line wrapper over `close_paren`. Partition keys are compared case-insensitively.
 3. **Snowflake SV, possibly the same class.** `sv_window.py:337-344` emits `group_*` for a window. Determine whether a Semantic View dimension can carry a partitioned window that a metric then counts or sums under a condition; if it can, the SV converter needs the same guard, with a test.
 
 ## BL-701 — SV `NON ADDITIVE BY` with several keys gives wrong balances, reported translated `Tier 1`
