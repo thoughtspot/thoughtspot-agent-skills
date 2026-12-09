@@ -585,6 +585,7 @@ are roughly ordered by value÷effort.
 | BL-696 | Databricks round-trip leftovers from closing BL-677: a stale routing row, pass-through version wording, a catalogue-parser gap, typed date literals read as columns, dimension formula refs in `build-mv` | 2027-01-15 |
 | BL-698 | Looker leftovers from BL-553: `filters:` value-to-condition rules, the `*_if` mapping copied six times, "8 invariants" in SKILL.md, the `isnull` example, a live check of Looker's compiled SQL, missing-`ELSE` rules, audit-mode zones, the Omni map's sum claim, base-view counts, review nits | 2027-01-31 |
 | BL-703 | SV window leftovers from BL-679: keywords pass as plain columns, `\'` in the shared splitter, PT1 wording in the refusal, private splitters (the MEDIAN/STDDEV/VARIANCE item moved to BL-705) | 2027-01-31 |
+| BL-711 | Parse source SQL with sqlglot in the Databricks and Snowflake translators, or route them through Ossie (decision first) | 2027-02-28 |
 
 ### Tier 4 — Deferred
 
@@ -21279,6 +21280,33 @@ A sibling: a literal `'__MVREF_1__'` in a measure with one `MEASURE(Rev)` raises
 3. The "is caught" tests assert only a non-empty result, not which step was reported, and none covers `actions/cache` at a tag or branch ref, `actions/cache/restore@`, `actions/cache/save@`, a changed cache `key` or an added `with:` key (all are caught today). The docstring's "the `with:` below" means `_EXACT_USES`.
 
 **Do.** Require a 40-hex ref for every action in both workflows (in `pr_ready.py` or a small validator); decide whether plumbing steps are allowed once each in `suite`; tighten the tests to assert the reported step.
+
+## BL-711 — parse source SQL with sqlglot in the Databricks and Snowflake translators `Tier 3`
+
+**Filed:** 2026-12-10. **Source:** a discussion during semantic-sync phase 1 (`docs/superpowers/specs/2026-12-04-semantic-sync-design.md`), after apache/ossie-converters PR #427 moved Ossie's ThoughtSpot converter onto sqlglot. **Target:** 2027-02-28, after semantic-sync phase 1 merges.
+
+**What.** ts-cli does not use sqlglot. The Databricks and Snowflake translators read source SQL with about 5,300 hand-written lines (`ts_cli/databricks/mv_sql*.py`, `mv_translate.py`, `mv_expr.py`, `mv_window_translate.py`, `ts_cli/sv_sql*.py`, `formula_common.py`). Three findings from phase 1 are the kind a parse tree prevents:
+
+1. **An aggregate inside a row-level pass-through went unchecked.** I.e. `UPPER(MAX(s))` became `sql_string_op ( "UPPER({0})" , max ( [T::s] ) )`. The same code refused that shape for `SUBSTRING` and `DATEDIFF`. With a tree it is one check, "does any aggregate sit under this node", for every function.
+2. **A unit argument was read as a column.** I.e. Databricks `DATE_ADD(day, 1, d)` became `add_days ( [T::day] , 1 , [T::d] )`. sqlglot knows each dialect's function signatures.
+3. **The merge compares formulas as normalised text.** I.e. `sum([x])` and `sum ( [x] )` need a hand-written normaliser (`ts_cli/semantic_sync/expr.py`) to compare equal. Comparing trees would ignore formatting.
+
+The phase 1 audit of these translators is in PR #427's terms; its fixes (Task 8b of the phase 1 plan) keep today's structure.
+
+**Costs to weigh.**
+
+- **sqlglot parses but does not validate.** PR #427 found it accepted 18 of 25 must-reject expressions, so lowering still needs an allowlist of node types and vetted calls, as PR #427 has (`_VETTED_CALLS`).
+- **A new runtime dependency.** ts-cli has four today. PR #427 pins `sqlglot>=30.19.0,<31` because the API moves between versions; the `pip-audit` gate and the weekly sweep would cover it.
+- **A rewrite of live-verified code.** The move needs `tools/formula-fidelity/` as its regression net, and goes one construct family at a time.
+- **Output is a separate problem.** BL-440 covers building ThoughtSpot formulas as a tree rather than text. sqlglot does not help there; the two pieces of work sit side by side.
+
+**The larger option.** Route the converters through Ossie (Metric View or Semantic View to Ossie to ThoughtSpot) instead of keeping a second ruleset. `check_ossie_mapping_sync.py` exists because the two rulesets already drift. This is a design decision for the product owner and the engineering team, and it comes before any code.
+
+**Do.**
+
+1. Decide between the two routes: sqlglot inside ts-cli, or translation through Ossie.
+2. If sqlglot: a spike on the Snowflake translator, which semantic-sync phase 2 changes anyway. Move one family (casts and wrapped aggregates) onto a sqlglot tree with an allowlist, and compare its output with the current translator on the `tools/formula-fidelity/` cases.
+3. Keep the spike only if it matches or beats the current translator on every case.
 
 ## BL-713 — OKF integration: knowledge tables recipe, then Model augmentation `Tier 1`
 
