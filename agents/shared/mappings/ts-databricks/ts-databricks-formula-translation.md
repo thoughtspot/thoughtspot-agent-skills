@@ -921,6 +921,19 @@ formulas and will cause parse errors if included.
 Common Databricks SQL patterns found in MV `expr` fields and their ThoughtSpot
 formula equivalents:
 
+**A row-level pass-through never wraps an aggregate** (task 8b, trap 14 of the
+translator-traps audit). The translator refuses any expression in which an argument of
+`sql_string_op`, `sql_int_op`, `sql_double_op`, `sql_bool_op`, `sql_date_op` or
+`sql_date_time_op` holds an aggregate or a `MEASURE()` / `ANY_VALUE()` reference:
+`UPPER(MAX(s))`, `LOWER`, `TRIM`, `MINUTE`, `SECOND`, `DATE_FORMAT`, `REPLACE`, `LIKE` and
+sub-day `DATE_TRUNC` over an aggregate. `UPPER(MAX(s))` was
+`sql_string_op ( "UPPER({0})" , max ( [T::s] ) )`; nothing in the repo shows what
+ThoughtSpot does with that. The check runs once, over the whole translated formula, so it
+covers every function emitted as a pass-through. `SUBSTRING`, `DATEDIFF(unit, …)` and
+`MONTHS_BETWEEN` refused this shape already. `CAST(SUM(x) AS BIGINT)` keeps its native
+sign-split `floor` / `ceil`; `CAST(MEASURE(m) AS BIGINT)`, which was a `sql_int_op` over the
+referenced measure, is now refused.
+
 | Databricks SQL (in MV expr) | ThoughtSpot formula |
 |---|---|
 | `date_trunc('day', col)` | `date(col)` |

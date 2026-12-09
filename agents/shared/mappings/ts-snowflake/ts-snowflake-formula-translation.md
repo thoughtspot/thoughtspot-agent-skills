@@ -476,6 +476,18 @@ functions can be wrapped in the appropriate `sql_*` pass-through:
 
 Replace each column reference with `{0}`, `{1}`, ... positional placeholders.
 
+**A row-level pass-through never wraps an aggregate** (task 8b, trap 14 of the
+translator-traps audit). `translate-formulas` refuses any formula in which an argument of
+`sql_string_op`, `sql_int_op`, `sql_double_op`, `sql_bool_op`, `sql_date_op` or
+`sql_date_time_op` holds an aggregate or a metric reference: `UPPER(MAX(s))`,
+`SECOND(MAX(d))`, `DATE_TRUNC('hour', MAX(d))`, `REPLACE(MAX(s), 'a', 'b')`,
+`MAX(s) LIKE 'A%'` and the rest. It was `sql_string_op ( "UPPER({0})" , max ( [T::s] ) )`;
+nothing in the repo shows what ThoughtSpot does with that. The check runs once, over the
+whole translated formula, so it covers every function emitted as a pass-through.
+`SUBSTR`, `TO_CHAR`, `MONTHS_BETWEEN` and `DATEDIFF` refused this shape already. A native
+wrapper is unaffected: `CAST(SUM(x) AS BIGINT)` is still `to_integer ( sum ( [x] ) )`, and
+`MAX(UPPER(s))` is still `max ( sql_string_op ( "UPPER({0})" , [s] ) )`.
+
 **Edge case — template references a parameter:** If any argument to the `sql_*`
 function is a ThoughtSpot parameter (e.g. `[locale]`), the formula is
 **untranslatable** because the parameter cannot be resolved to a static column.

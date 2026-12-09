@@ -198,6 +198,45 @@ def ts_finalize_formula(text: str) -> str:
     return ts_bracket_product_divisions(ts_finalize_string_literals(text))
 
 
+#: A row-level pass-through call: ``sql_<type>_op``, never ``sql_<type>_aggregate_op``.
+_TS_ROW_OP_RE = re.compile(r"sql_[a-z]+(?:_[a-z]+)*_op")
+
+
+def _ts_call_parts(text: str, toks: list, open_at: int) -> list[str] | None:
+    """The top-level argument texts of the call whose ``(`` is ``toks[open_at]``; None when
+    its brackets do not close."""
+    parts, depth, start = [], 0, toks[open_at][3]
+    for kind, tok, s, e in toks[open_at:]:
+        if kind != "op":
+            continue
+        if tok in ("(", "{"):
+            depth += 1
+        elif tok in (")", "}"):
+            depth -= 1
+            if depth == 0:
+                return [*parts, text[start:s].strip()]
+        elif tok == "," and depth == 1:
+            parts.append(text[start:s].strip())
+            start = e
+    return None
+
+
+def ts_row_passthroughs(text: str) -> list[tuple[str, str, list[str]]]:
+    """Each row-level ``sql_<type>_op`` call in ThoughtSpot formula ``text`` (an
+    ``sql_<type>_aggregate_op`` is not one), as ``(op, template, args)``: its SQL template and
+    the text of each argument after it. A call whose brackets do not close is skipped."""
+    toks = [t for t in _ts_scan(text) if t[0] not in ("ws", "comment")]
+    found = []
+    for i in range(len(toks) - 1):
+        word = toks[i][1]
+        if toks[i][0] == "word" and _TS_ROW_OP_RE.fullmatch(word) \
+                and not word.endswith("_aggregate_op") and toks[i + 1][:2] == ("op", "("):
+            parts = _ts_call_parts(text, toks, i + 1)
+            if parts:
+                found.append((word, parts[0], parts[1:]))
+    return found
+
+
 def ts_literal_token_text(token: str) -> str:
     """The text ThoughtSpot reads from one of its own string-literal tokens: in a
     single-quoted literal a doubled quote stays two quotes and ``\\x`` is ``x``; in a

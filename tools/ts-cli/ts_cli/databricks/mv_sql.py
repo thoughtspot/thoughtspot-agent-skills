@@ -68,6 +68,7 @@ from ts_cli.databricks.mv_sql_calls import (
     mvc_try_divide,
 )
 from ts_cli.sql_forms import (sqlf_if_chain, sqlf_unwrap_conditional,
+    sqlf_refuse_row_passthrough_over_aggregate,
     SQLF_BINARY_OPS,
     SQLF_DIV_MARK,
     sqlf_fold_concat,
@@ -217,6 +218,7 @@ def translate_sql_expr(sql: str, resolver: Callable[[str], str],
     kind, text = cur.peek()
     if kind is not None:
         raise UntranslatableError(f"unexpected trailing token {text!r}")
+    sqlf_refuse_row_passthrough_over_aggregate(out, resolver)  # trap 14 (task 8b)
     # string literals into their exact ThoughtSpot form; `a * b / c` bracketed (BL-365)
     return ts_finalize_formula(out)
 

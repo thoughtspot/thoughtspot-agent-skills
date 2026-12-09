@@ -585,3 +585,57 @@ class TestTranslatorTraps8b:
 
     def test_cast_to_date_still_translates(self):
         assert t("CAST(order_ts AS DATE)") == "to_date ( [TRANSACTIONS::order_ts] )"
+
+
+class TestRowPassThroughOverAggregate8b:
+    """Task 8b, trap 14: a row-level sql_*_op pass-through cannot wrap an aggregate. The
+    audit's reproductions; SUBSTRING already refused this shape."""
+
+    @pytest.mark.parametrize("sql", [
+        "UPPER(MAX(s))", "LOWER(MIN(s))", "TRIM(MAX(s))",
+        "MINUTE(MAX(d))", "SECOND(MAX(d))",
+        "DATE_FORMAT(MAX(d), 'yyyy-MM')",
+        "DATE_TRUNC('hour', MAX(d))",
+        "REPLACE(MAX(s), 'a', 'b')",
+        "MAX(s) LIKE 'A%'",
+        "SUBSTRING(MAX(s), 0, 3)",
+    ])
+    def test_refused(self, sql):
+        with pytest.raises(UntranslatableError,
+                           match="over an aggregate has no exact ThoughtSpot form"):
+            t(sql)
+
+    def test_measure_reference_counts_as_an_aggregate(self):
+        from ts_cli.databricks.mv_parse import parse_metric_view
+        from ts_cli.databricks.mv_translate import translate_metric_view
+        mv = """
+version: 1.1
+source: cat.sch.orders
+dimensions:
+  - name: region
+    expr: source.REGION
+measures:
+  - name: top_name
+    expr: MAX(source.CUSTOMER_NAME)
+  - name: top_name_upper
+    expr: UPPER(MEASURE(top_name))
+  - name: revenue
+    expr: SUM(source.AMOUNT)
+  - name: revenue_whole
+    expr: CAST(MEASURE(revenue) AS BIGINT)
+"""
+        out = translate_metric_view(parse_metric_view(mv), {"source": "ORDERS"})
+        skipped = {s["name"]: s["reason"] for s in out["skipped"]}
+        assert "over an aggregate" in skipped["top_name_upper"]
+        # was sql_int_op ( "CAST({0} AS BIGINT)" , <the inlined sum> )
+        assert "over an aggregate" in skipped["revenue_whole"]
+
+    @pytest.mark.parametrize("sql,ts", [
+        ("UPPER(s)", 'sql_string_op ( "UPPER({0})" , [TRANSACTIONS::s] )'),
+        ("MAX(UPPER(s))", 'max ( sql_string_op ( "UPPER({0})" , [TRANSACTIONS::s] ) )'),
+        ("CAST(SUM(x) AS BIGINT)",
+         "( if ( sum ( [TRANSACTIONS::x] ) >= 0 ) then floor ( sum ( [TRANSACTIONS::x] ) ) "
+         "else ceil ( sum ( [TRANSACTIONS::x] ) ) )"),
+    ])
+    def test_row_level_or_native_still_translates(self, sql, ts):
+        assert t(sql) == ts

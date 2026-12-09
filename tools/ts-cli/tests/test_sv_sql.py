@@ -749,3 +749,42 @@ class TestFidelityM0Fixes:
     def test_to_char_format_with_quote_brace_or_backslash_refused(self, fmt):
         with pytest.raises(UntranslatableError):
             translate_sql_expr(f"TO_CHAR(a.D, {fmt})", _resolve)
+
+
+# ---------------------------------------------------------------------------
+# Task 8b, trap 14: a row-level pass-through cannot wrap an aggregate
+# ---------------------------------------------------------------------------
+
+def _metric_resolve(ident: str) -> str:
+    return "[formula_Top Name]" if ident == "m.TOP_NAME" else _resolve(ident)
+
+
+_metric_resolve.metric_refs = {"[formula_Top Name]"}  # type: ignore[attr-defined]
+
+
+class TestRowPassThroughOverAggregate:
+    @pytest.mark.parametrize("src", [
+        "UPPER(MAX(a.S))", "LOWER(MIN(a.S))", "TRIM(MAX(a.S))", "INITCAP(MAX(a.S))",
+        "MINUTE(MAX(a.D))", "SECOND(MAX(a.D))",
+        "DATE_TRUNC('hour', MAX(a.D))",
+        "REPLACE(MAX(a.S), 'a', 'b')",
+        "MAX(a.S) LIKE 'A%'",
+        "UPPER(TRIM(MAX(a.S)))",
+    ])
+    def test_refused(self, src):
+        with pytest.raises(UntranslatableError,
+                           match="over an aggregate has no exact ThoughtSpot form"):
+            translate_sql_expr(src, _resolve)
+
+    def test_metric_reference_counts_as_an_aggregate(self):
+        with pytest.raises(UntranslatableError, match="UPPER over an aggregate"):
+            translate_sql_expr("UPPER(m.TOP_NAME)", _metric_resolve)
+
+    @pytest.mark.parametrize("src,out", [
+        ("UPPER(a.S)", 'sql_string_op ( "UPPER({0})" , [A::S] )'),
+        ("MAX(UPPER(a.S))", 'max ( sql_string_op ( "UPPER({0})" , [A::S] ) )'),
+        ("CAST(SUM(a.X) AS BIGINT)", "to_integer ( sum ( [A::X] ) )"),
+        ("a.S LIKE 'max (%'", 'sql_bool_op ( "{0} LIKE \'max (%\'" , [A::S] )'),
+    ])
+    def test_row_level_or_native_still_translates(self, src, out):
+        assert translate_sql_expr(src, _resolve) == out
