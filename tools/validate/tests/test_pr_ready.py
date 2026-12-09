@@ -744,6 +744,9 @@ def test_a_changed_plumbing_action_with_is_caught(tmp_path, old, new):
 
 @pytest.mark.parametrize("uses", [
     "actions/setup-node-extra@v1", "actions/setup-node/sub@v1", "evil/setup-node@v1", "actions/setup-node",
+    # a tag, a branch or a malformed ref would run whatever it points at that day (BL-108)
+    "actions/setup-node@v7", "actions/setup-node@main", "actions/setup-node@refs/heads/main",
+    "actions/setup-node@", "actions/setup-node@" + "0" * 40 + "@x", "actions/setup-node@" + "A" * 40,
 ])
 def test_a_different_action_with_the_plumbing_with_is_caught(tmp_path, uses):
     orig = WORKFLOW.read_text(encoding="utf-8")

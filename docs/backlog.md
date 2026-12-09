@@ -21266,3 +21266,15 @@ A sibling: a literal `'__MVREF_1__'` in a measure with one `MEASURE(Rev)` raises
 2. `tools/ts-cli/ts_cli/sisense/allowlist.py` keeps its own naive stripper rather than a shared one. That is deliberate: `refs.comment_pattern` and `sql_forms.strip_sql_comments` end a `//` comment at `\n` only, so reusing either would reopen the CR / U+2028 hole. A shared JavaScript-aware helper would let it refuse fewer scripts; optional.
 
 **Do.** Switch `verify.py` to `tableau/pre_transforms.strip_comments` and add a test with a `//` inside a bracketed reference. Revisit item 2 only if a second JavaScript stripper appears.
+
+## BL-710 — pr-ready plumbing actions: refs and step counts `Tier 3`
+
+**Filed:** 2026-12-09. **Source:** pr-ready review of `fix/pr-ready-action-pins`. **Target:** 2027-01-31.
+
+**What.** `pr_ready.ci_lines_not_reproduced` now accepts `actions/setup-node` and `actions/cache` only at a full commit SHA with an exact `with:`. Three gaps remain:
+
+1. `actions/checkout@` and `actions/setup-python@` are plumbing at any ref, so a PR moving either to `@main` or a tag passes, and nothing else in the repo checks that CI actions stay SHA-pinned (BL-108 relies on it).
+2. A plumbing step is matched one step at a time: a second copy of the setup-node or cache step, in any job, passes.
+3. The "is caught" tests assert only a non-empty result, not which step was reported, and none covers `actions/cache/restore@`, `actions/cache/save@`, a changed cache `key` or an added `with:` key (all are caught today).
+
+**Do.** Require a 40-hex ref for every action in both workflows (in `pr_ready.py` or a small validator); decide whether plumbing steps are allowed once each in `suite`; tighten the tests to assert the reported step.
