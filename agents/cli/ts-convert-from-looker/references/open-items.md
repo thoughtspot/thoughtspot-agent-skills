@@ -193,3 +193,7 @@ count_if ( [T::Col] != null , [T::Id] )
 ```
 
 **Reference:** [lookml-to-ts-formula-translation.md](../../../shared/mappings/looker/lookml-to-ts-formula-translation.md) — §6a added.
+
+**Note (2026-12-04, BL-553):** the example above is about the null-check form only. Its
+aggregate is not the one to copy: a filtered `count_distinct` maps to `unique_count_if`,
+because `count_if` counts matching rows, not distinct ids (mapping doc §6).

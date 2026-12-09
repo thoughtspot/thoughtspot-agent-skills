@@ -128,6 +128,21 @@ using `[SQL_VIEW_NAME::Column Name]` format in its `formulas[]`:
 
 ```yaml
 # In Events.model.tml — NOT in EVENT_SESSION_FUNNEL.sql_view.tml
+columns:
+# ... physical columns ...
+# One entry per formulas[] entry — Invariant I1 (template: step-6-model-joins.md §6a)
+- name: Session Count
+  formula_id: formula_Session Count
+  properties:
+    column_type: MEASURE
+    aggregation: SUM
+    index_type: DONT_INDEX
+- name: Count Sessions Event1
+  formula_id: formula_Count Sessions Event1
+  properties:
+    column_type: MEASURE
+    aggregation: SUM
+    index_type: DONT_INDEX
 formulas:
 - id: formula_Session Count
   name: Session Count
@@ -136,7 +151,9 @@ formulas:
     column_type: MEASURE
 - id: formula_Count Sessions Event1
   name: Count Sessions Event1
-  expr: count_if ( not is_null ( [EVENT_SESSION_FUNNEL::Event1 Time] ) , [EVENT_SESSION_FUNNEL::Session Id] )
+  # filtered count_distinct → unique_count_if, never count_if (BL-553);
+  # not-null as `!= null` (open-items #13)
+  expr: unique_count_if ( [EVENT_SESSION_FUNNEL::Event1 Time] != null , [EVENT_SESSION_FUNNEL::Session Id] )
   properties:
     column_type: MEASURE
 ```

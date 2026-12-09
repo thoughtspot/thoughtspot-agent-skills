@@ -151,7 +151,10 @@ columns:
 ### `count_distinct` → `unique count()` formula (Invariant I5)
 
 Never use `aggregation: COUNT_DISTINCT` in a `columns[]` entry.
-Always translate `type: count_distinct` to a formula using `unique count()`.
+Always translate `type: count_distinct` to a formula: `unique count()`, or
+`unique_count_if ( cond , col )` when the measure has `filters:`
+([lookml-to-ts-formula-translation.md](lookml-to-ts-formula-translation.md) §6). A
+`unique_count_if` is correct; never rewrite it to `unique count ( … )`, which drops the filter.
 
 ```yaml
 # Wrong — imports fine, but silently becomes an ATTRIBUTE on a non-numeric column (I5); the formula works for every type
@@ -234,7 +237,7 @@ Before generating any Model TML, run through:
 - [ ] I3 — Every formula-based MEASURE column has `index_type: DONT_INDEX`
 - [ ] I4 — Every join's `id:` equals its `name:` exactly (case-sensitive)
 - [ ] I4+ — Every join has a `with:` field set to the target table name
-- [ ] I5 — All count-distinct measures use `unique count()` formula, never `aggregation: COUNT_DISTINCT`
+- [ ] I5 — Every count-distinct measure is a formula, `unique count()` or (with `filters:`) `unique_count_if`, never `aggregation: COUNT_DISTINCT`
 - [ ] I6 — `connection.name:` is a display name string — no GUIDs
 - [ ] I7 — No formula classified as untranslatable without checking the formula reference first
 - [ ] I8 — No duplicate `column_id` values in `columns[]`
