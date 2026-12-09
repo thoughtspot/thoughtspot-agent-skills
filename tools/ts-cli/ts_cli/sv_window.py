@@ -16,7 +16,8 @@ from __future__ import annotations
 import re
 from typing import Any, Callable
 
-from ts_cli.formula_common import UntranslatableError
+from ts_cli.formula_common import UntranslatableError, split_top_level_args
+from ts_cli.sv_sql import _split_dotted, _unquote_ident
 
 # --- window expression handling ----------------------------------------------
 
@@ -140,17 +141,16 @@ def _clause_boundaries(upper: str) -> tuple:
 
 
 def _parse_partition_cols(spec: str, start: int, end: int) -> list[str]:
-    text = spec[start:end].strip()
-    return [c.strip() for c in text.split(",") if c.strip()]
+    """The PARTITION BY keys, split on top-level commas only (BL-679): a comma inside
+    a call (`DATE_TRUNC('MONTH', d)`), a literal or a quoted name is part of its key.
+    An expression key stays whole so the plain-column test can refuse it."""
+    return split_top_level_args(spec[start:end].strip())
 
 
 def _parse_order_cols(spec: str, start: int, end: int) -> list[dict]:
     text = spec[start:end].strip()
     cols: list[dict] = []
-    for part in _split_top_level(text):
-        part = part.strip()
-        if not part:
-            continue
+    for part in split_top_level_args(text):
         m = _ORDER_ITEM_RE.match(part)
         if not m:
             # an expression key (`yr * 100 + mo`, `a || b`) or stray text: kept whole so
@@ -164,22 +164,6 @@ def _parse_order_cols(spec: str, start: int, end: int) -> list[dict]:
 _ORDER_ITEM_RE = re.compile(
     r'^((?:"[^"]+"|[A-Za-z_][\w$]*)(?:\.(?:"[^"]+"|[A-Za-z_][\w$]*))*)'
     r'(?:\s+(ASC|DESC))?(?:\s+NULLS\s+(?:FIRST|LAST))?\s*$', re.IGNORECASE)
-
-
-def _split_top_level(text: str) -> list[str]:
-    parts, depth, cur = [], 0, []
-    for ch in text:
-        if ch == "(":
-            depth += 1
-        elif ch == ")":
-            depth -= 1
-        if ch == "," and not depth:
-            parts.append("".join(cur))
-            cur = []
-        else:
-            cur.append(ch)
-    parts.append("".join(cur))
-    return parts
 
 
 _BOUND_RE = re.compile(r"^(UNBOUNDED|\d+)\s+(PRECEDING|FOLLOWING)$|^CURRENT\s+ROW$")
@@ -265,7 +249,8 @@ def _refuse_unmappable_order(partition: list, order: list) -> None:
     by one column (thoughtspot-formula-patterns.md, Window Functions, 2026-07-30).
     `PARTITION BY EXCLUDING <dim>` (the query's dimensions minus <dim>) is that same
     query partition, so it passes; a fixed PARTITION BY does not."""
-    if partition and _excluded(partition) != [o["col"].casefold() for o in order]:
+    order_keys = [_key_name(o["col"]).casefold() for o in order]
+    if partition and _excluded(partition) != order_keys:
         raise UntranslatableError(
             "a running or moving window with a PARTITION BY other than EXCLUDING its "
             "own ORDER BY columns has no native ThoughtSpot form (the partition comes "
@@ -284,13 +269,61 @@ def _refuse_unmappable_order(partition: list, order: list) -> None:
 _PLAIN_COL_RE = re.compile(r'^(?:"[^"]+"|[A-Za-z_][\w$]*)(?:\.(?:"[^"]+"|[A-Za-z_][\w$]*))*$')
 
 
+def _key_name(col: str) -> str:
+    """A window key as the resolver takes it: Snowflake's double quotes stripped from
+    each dotted segment, as the SV expression path does before it resolves
+    (`sv_sql._unquote_ident`, BL-212). `orders."Ship, Mode"` -> `orders.Ship, Mode`,
+    `orders."DATE"` -> `orders.DATE`, so the key finds the construct that declares it.
+    Applied only after the plain-column test, which reads the quotes.
+
+    A quoted segment holding a dot is refused: `"regions.REGION"` names one column
+    whose name is literally `regions.REGION`, and once unquoted the resolver would
+    split it into table `regions`, column `REGION` (BL-679 re-review). The check is
+    per segment, because a regex over the whole key also matches the `"."` between
+    the segments of `"regions"."REGION"`."""
+    col = col.strip()
+    if any(seg.startswith('"') and seg.endswith('"') and "." in seg[1:-1]
+           for seg in _split_dotted(col)):
+        raise UntranslatableError(
+            f"window key {col} is a quoted name containing a dot: it names one column, "
+            f"not a table and a column, and the resolver splits names on dots, so it "
+            f"is not translated")
+    return _unquote_ident(col)
+
+
+def _resolve_key(col: str, resolver: Callable[[str], str]) -> str:
+    return resolver(_key_name(col))
+
+
+def _refuse_unmappable_partition(partition: list[str]) -> None:
+    """The documented group_* form partitions by dimension columns
+    (thoughtspot-formula-patterns.md, Function Composition Rules); an expression
+    partition is not a documented form, so an unordered window partitioned by
+    anything but plain columns is refused (BL-679). Before this,
+    `PARTITION BY DATE_TRUNC('MONTH', d)` was cut at its inner comma and each half
+    resolved as a column, and `PARTITION BY id + 1` became the column `[T::id + 1]`:
+    both reported TRANSLATED."""
+    if _excluded(partition) is not None:
+        raise UntranslatableError(
+            "PARTITION BY EXCLUDING on a window with no ORDER BY is not translated yet "
+            "(BL-260; it maps to group_aggregate with query_groups() minus the "
+            "excluded columns)")
+    bad = [p for p in partition if not _PLAIN_COL_RE.match(p)]
+    if bad:
+        raise UntranslatableError(
+            f"PARTITION BY an expression ({' ; '.join(bad)}) is not translated: the "
+            f"documented group_* form partitions by columns. Partition by a column "
+            f"that holds the expression's value, or build it as a sql_*_aggregate_op "
+            f"pass-through")
+
+
 def _excluded(partition: list[str]) -> list[str] | None:
     """The column list of `PARTITION BY EXCLUDING a, b`, casefolded; None for any
     other partition."""
     m = re.match(r"(?i)^EXCLUDING\s+(.+)$", partition[0].strip())
     if not m:
         return None
-    return [c.strip().casefold() for c in [m.group(1), *partition[1:]]]
+    return [_key_name(c).casefold() for c in [m.group(1), *partition[1:]]]
 
 
 def _translate_window(
@@ -312,7 +345,7 @@ def _translate_window(
         if fn is None:
             raise UntranslatableError(
                 f"cumulative window for '{agg_fn}' not mapped")
-        cols = " , ".join(resolver(o["col"]) for o in order)
+        cols = " , ".join(_resolve_key(o["col"], resolver) for o in order)
         return f"{fn} ( {inner} , {cols} )"
 
     if kind == "moving":
@@ -327,7 +360,7 @@ def _translate_window(
                 "a window frame that leaves out the current row is a LAG/LEAD, which "
                 "moving_* reproduces only at the order column's own grain (BL-322, "
                 "BL-323); build it with a date-shifted join instead")
-        cols = " , ".join(resolver(o["col"]) for o in order)
+        cols = " , ".join(_resolve_key(o["col"], resolver) for o in order)
         return f"{fn} ( {inner} , {frame['preceding']} , {frame['following']} , {cols} )"
     if kind == "other":
         raise UntranslatableError(
@@ -341,7 +374,8 @@ def _translate_window(
             f"window function for '{agg_fn}' not mapped")
     if not partition:
         return f"{group_fn} ( {inner} )"
-    resolved_parts = [resolver(p) for p in partition]
+    _refuse_unmappable_partition(partition)
+    resolved_parts = [_resolve_key(p, resolver) for p in partition]
     parts_str = " , ".join(resolved_parts)
     return f"{group_fn} ( {inner} , {parts_str} )"
 

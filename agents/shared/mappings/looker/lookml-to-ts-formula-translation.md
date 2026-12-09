@@ -44,7 +44,7 @@ safe_divide ( sum ( [ORDER_FACT::NET_REVENUE] ) , unique count ( [ORDER_FACT::OR
 | LookML `type:` | ThoughtSpot formula | TS `column_type` | Notes |
 |----------------|--------------------|--------------------|-------|
 | `sum` | `sum ( [T::COL] )` | `MEASURE` | Standard sum |
-| `count` | `count ( [T::COL] )` | `MEASURE` | Includes nulls |
+| `count` | `count ( [T::PK] )` | `MEASURE` | `type: count` has no `sql:`: count the view's primary-key column (its `primary_key: yes` dimension), which is never NULL. If the view declares no primary key, NEEDS REVIEW: `count` skips NULLs, so another column can undercount |
 | `count_distinct` | `unique count ( [T::COL] )` | `MEASURE` | **Never** use `aggregation: COUNT_DISTINCT` — Invariant I5 |
 | `average` | `average ( [T::COL] )` | `MEASURE` | |
 | `max` | `max ( [T::COL] )` | `MEASURE` | |
@@ -94,6 +94,7 @@ safe_divide ( sum ( [ORDER_FACT::NET_REVENUE] ) , unique count ( [ORDER_FACT::OR
 |---------------------|---------------------|
 | `SUM(${TABLE}.COL)` | `sum ( [T::COL] )` |
 | `COUNT(DISTINCT ${TABLE}.COL)` | `unique count ( [T::COL] )` |
+| `COUNT(DISTINCT CASE WHEN cond THEN ${TABLE}.COL END)` | `unique_count_if ( cond , [T::COL] )` — same row as [ts-snowflake-formula-translation.md](../ts-snowflake/ts-snowflake-formula-translation.md) (`COUNT(DISTINCT CASE WHEN cond THEN x END)`). Applies in a `type: number` measure's `sql:` and to `type: count_distinct` with `sql: CASE WHEN cond THEN ${id} END`. A missing `ELSE` is `else null`, which is what `unique_count_if` counts. **A source `ELSE` stays as written:** `COUNT(DISTINCT CASE WHEN cond THEN ${TABLE}.COL ELSE 0 END)` is `unique count ( if ( cond ) then [T::COL] else 0 )`, because the warehouse, and so Looker, counts the 0 as one more distinct value. Never add an `ELSE` the source lacks, and never drop one it has |
 | `AVG(${TABLE}.COL)` | `average ( [T::COL] )` |
 | `MAX(${TABLE}.COL)` | `max ( [T::COL] )` |
 | `MIN(${TABLE}.COL)` | `min ( [T::COL] )` |
@@ -168,7 +169,35 @@ else "25+"
 
 ---
 
-## 6. LookML `filters:` on Measures → `count_if` / `average_if`
+## 6. LookML `filters:` on Measures → the matching `*_if` aggregate
+
+The filtered measure keeps its own aggregation; only the filter moves into the condition.
+Pick the `*_if` variant that matches the measure's `type:`:
+
+| LookML `type:` with `filters:` | ThoughtSpot formula |
+|---|---|
+| `count_distinct` | `unique_count_if ( cond , [T::COL] )` |
+| `count` | `count_if ( cond , [T::PK] )` — `[T::PK]` is the view's primary-key column (see §2) |
+| `sum` | `sum_if ( cond , [T::COL] )` — **approximate until verified** (see below) |
+| `average` | `average_if ( cond , [T::COL] )` |
+| `max` | `max_if ( cond , [T::COL] )` |
+| `min` | `min_if ( cond , [T::COL] )` |
+
+Any other `type:` with `filters:` (`median`, `percentile`, `sum_distinct`, …) has no
+`*_if` that keeps its meaning: mark it NEEDS REVIEW (surface it to the user and list it in
+Step 7.5's gaps review), never the nearest `*_if`.
+
+**A filtered `count_distinct` is `unique_count_if`, never `count_if`.** Looker generates
+`COUNT(DISTINCT CASE WHEN cond THEN col END)`; `count_if` counts every matching row, so on
+a key that repeats (an order id on an order-line table, a session id on an event table) the
+result is too high, silently (BL-553). `unique_count_if` counts each distinct value once
+and, like the source, ignores NULL. It is in
+[thoughtspot-formula-patterns.md](../../schemas/thoughtspot-formula-patterns.md)
+"Conditional Aggregates", and was live-probed on 2026-10-08 (it returns what
+`unique count ( if … else null )` returns; see
+[powerbi-formula-translation.md](../powerbi/powerbi-formula-translation.md)) and on
+2026-11-18 (`ts-recipe-answer-period-comparison` open item #4). The name has an
+underscore; plain `unique count` has a space.
 
 LookML:
 ```ruby
@@ -179,19 +208,27 @@ measure: completed_orders {
 }
 ```
 
-ThoughtSpot — use `count_if`:
+ThoughtSpot — use `unique_count_if`:
 ```
-count_if ( [ORDER_FACT::ORDER_STATUS] = 'Complete' , [ORDER_FACT::ORDER_ID] )
+unique_count_if ( [ORDER_FACT::ORDER_STATUS] = 'Complete' , [ORDER_FACT::ORDER_ID] )
 ```
 
-For filtered sums, use `if...then...else` inside `sum`:
+A filtered `sum` maps to `sum_if`, and is **approximate until verified**:
 ```
-sum ( if [ORDER_FACT::ORDER_STATUS] = 'Complete' then [ORDER_FACT::NET_REVENUE] else 0 )
+sum_if ( [ORDER_FACT::ORDER_STATUS] = 'Complete' , [ORDER_FACT::NET_REVENUE] )
 ```
+`sum_if` is `SUM(CASE WHEN cond THEN x END)` with no ELSE
+([ts-snowflake-formula-translation.md](../ts-snowflake/ts-snowflake-formula-translation.md)),
+so a group where no row matches returns NULL in ThoughtSpot. If Looker wraps a `type: sum`
+in `COALESCE(…, 0)`, that group is 0 in Looker, and a derived measure built on it (e.g.
+`completed − returned`) is a number in Looker and NULL in ThoughtSpot. This repo cannot
+check which; the live check is BL-698 item 5. Until it is done, Step 7.5 lists every
+filtered `sum` under **approximate**, not translated, with that difference as its note. Do
+not switch to `sum ( if … else 0 )` or wrap it in `ifnull` on a guess.
 
 ---
 
-## 6a. Null Checks in `count_if` / `sum_if` Conditions
+## 6a. Null Checks in `*_if` Conditions
 
 LookML filtered measures sometimes check for non-null values using SQL `IS NOT NULL`.
 
@@ -218,14 +255,14 @@ measure: count_sessions_event1 {
 }
 ```
 
-ThoughtSpot:
+ThoughtSpot (a filtered `count_distinct`, so `unique_count_if` — see §6):
 ```
-count_if ( [EVENT_SESSION_FUNNEL::Event1 Time] != null , [EVENT_SESSION_FUNNEL::Session Id] )
+unique_count_if ( [EVENT_SESSION_FUNNEL::Event1 Time] != null , [EVENT_SESSION_FUNNEL::Session Id] )
 ```
 
 Multi-condition (funnel step 1 → 2 in order):
 ```
-count_if (
+unique_count_if (
   [EVENT_SESSION_FUNNEL::Event1 Time] != null
   and [EVENT_SESSION_FUNNEL::Event2 Time] != null
   and [EVENT_SESSION_FUNNEL::Event1 Time] < [EVENT_SESSION_FUNNEL::Event2 Time]
@@ -263,7 +300,7 @@ ThoughtSpot search query or formula:
 | I2 | No `aggregation:` key inside `formulas[]` blocks |
 | I3 | `index_type: DONT_INDEX` on any computed numeric measure column |
 | I4 | Join `id` must exactly equal join `name` |
-| I5 | `count_distinct` → `unique count()` formula, NEVER `aggregation: COUNT_DISTINCT` |
+| I5 | `count_distinct` → `unique count()` formula (a filtered one → `unique_count_if`, §6), NEVER `aggregation: COUNT_DISTINCT` |
 | I6 | Connection referenced by name, not GUID |
 | I7 | Check ThoughtSpot formula reference before declaring a pattern untranslatable |
 | I8 | No duplicate `column_id` values across the entire `columns[]` list |
@@ -298,6 +335,25 @@ ThoughtSpot formula:
 unique count ( [ORDER_FACT::ORDER_ID] )
 ```
 `column_type: MEASURE` — Invariant I5 applies; do NOT use `aggregation: COUNT_DISTINCT`.
+
+---
+
+### `completed_order_count` (`type: count_distinct` with `filters:`)
+```ruby
+# LookML
+measure: completed_order_count {
+  type: count_distinct
+  sql: ${TABLE}.ORDER_ID ;;
+  filters: [order_status: "Complete"]
+}
+# order_status is a dimension: sql: ${TABLE}.ORDER_STATUS
+```
+ThoughtSpot formula (§6 — a filtered `count_distinct` is `unique_count_if`, never `count_if`
+and never `unique count ( [ORDER_FACT::ORDER_ID] )`, which drops the filter):
+```
+unique_count_if ( [ORDER_FACT::ORDER_STATUS] = 'Complete' , [ORDER_FACT::ORDER_ID] )
+```
+`column_type: MEASURE`, `index_type: DONT_INDEX` (Invariant I3); Invariant I5 applies.
 
 ---
 

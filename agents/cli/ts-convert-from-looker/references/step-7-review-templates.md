@@ -30,6 +30,9 @@ Format hints (apply manually in ThoughtSpot after import):
 
 Approximations to review:
   - {field_name}: {what may differ from Looker behaviour}
+  # every filtered `sum` (`sum_if`) goes here and under [approximate], never [translated],
+  # until BL-698 item 5 is checked: "a group with no matching row is NULL in ThoughtSpot
+  # and may be 0 in Looker"
   # if none: "No approximations."
 ```
 

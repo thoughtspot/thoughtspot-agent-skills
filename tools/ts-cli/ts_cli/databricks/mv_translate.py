@@ -29,6 +29,7 @@ from ts_cli.databricks.mv_expr import (
 )
 from ts_cli.databricks.mv_latest_period import (
     PASSTHROUGH_NOTE, names_in, references, translate_latest_period_flag, whole_table_lods)
+from ts_cli.databricks.mv_lod_grain import refuse_aggregates_over_lods
 from ts_cli.databricks.mv_sql import UntranslatableError, translate_sql_expr
 from ts_cli.sql_forms import sqlf_aggregate_window_values
 from ts_cli.formula_week import week_start_note
@@ -585,96 +586,6 @@ def _register_dimension(dim: dict, by_name: dict, skip_names: set, visible: dict
         lod_refs.add(ref)
 
 
-_AGGREGATES = {"sum", "average", "count", "min", "max", "median", "stddev", "variance",
-               "unique count", "sum_if", "count_if", "average_if", "min_if", "max_if",
-               "stddev_if", "variance_if", "unique_count_if"}
-_ROW_SAFE_AGGS = ("min", "max", "unique count", "condition", None)
-_FN_BEFORE_RE = re.compile(r"(unique count|[a-z_]+)\s*$")
-
-
-def _mask_for_scan(expr: str) -> str:
-    """Same-length copy with string literals and [ … ] reference contents blanked, so a
-    bracket or comma inside one is not read as formula syntax."""
-    masked = list(mask_string_literals(expr))
-    depth = 0
-    for i, ch in enumerate(masked):
-        if ch == "[":
-            depth += 1
-        elif ch == "]":
-            depth -= 1
-        elif depth:
-            masked[i] = " "
-    return "".join(masked)
-
-
-def _call_at(masked: str, open_pos: int) -> str | None:
-    m = _FN_BEFORE_RE.search(masked[:open_pos].rstrip())
-    return m.group(1) if m else None
-
-
-def _enclosing_function(expr: str, pos: int) -> str | None:
-    """The nearest AGGREGATE whose argument list holds expr[pos], walking out through
-    row-level calls and plain brackets. "condition" when the position is a filter: the
-    first argument of a `*_if`, or the condition of an `if ( … )`. None at top level
-    (an ANY_VALUE inline, a row reference)."""
-    masked = _mask_for_scan(expr)
-    depth, commas = 0, 0
-    for i in range(pos - 1, -1, -1):
-        ch = masked[i]
-        if ch == ")":
-            depth += 1
-        elif ch == "," and not depth:
-            commas += 1
-        elif ch == "(":
-            if depth:
-                depth -= 1
-                continue
-            fn = _call_at(masked, i)
-            if fn == "if" or (fn and fn.endswith("_if") and not commas):
-                return "condition"
-            if fn and fn.startswith(("cumulative_", "moving_")):
-                # a running or moving MIN/MAX agrees at either grain; SUM/AVERAGE adds
-                return "max" if fn.endswith(("_min", "_max")) else fn
-            if fn in _AGGREGATES:
-                return fn
-            commas = 0
-    return None
-
-
-_LOD_AGG_REASON = (
-    "aggregates the partitioned LOD dimension {ref} with {fn}: in Databricks the window "
-    "value repeats on every source row and the measure adds those rows; in ThoughtSpot "
-    "group_aggregate gives one row per group, so the outer {fn} counts each group once "
-    "and the numbers differ. MIN, MAX and COUNT(DISTINCT) agree; build this one by hand")
-
-
-def _refuse_aggregates_over_lods(translated: list, skipped: list, skip_names: set,
-                                 lod_refs: set) -> None:
-    """Skip a measure that sums, averages or counts a partitioned LOD dimension, or one
-    built on it (BL-629 review): the row-vs-group grain differs."""
-    for entry in list(translated):
-        if entry.get("role") != "measure":
-            continue
-        expr = entry.get("ts_expr") or ""
-        for ref in lod_refs:
-            fns = {_enclosing_function(expr, p) for p in _find_all(expr, ref)}
-            bad = sorted(f for f in fns if f not in _ROW_SAFE_AGGS)
-            if bad:
-                translated.remove(entry)
-                skipped.append({"name": entry["name"], "role": "measure", "reason":
-                                _LOD_AGG_REASON.format(ref=ref, fn=bad[0])})
-                skip_names.add(entry["name"])
-                break
-
-
-def _find_all(text: str, sub: str) -> list[int]:
-    out, i = [], text.find(sub)
-    while i != -1:
-        out.append(i)
-        i = text.find(sub, i + 1)
-    return out
-
-
 def _flag_measures_on_whole_table_lods(translated: list[dict], lods: dict[str, dict],
                                        visible: dict[str, str],
                                        by_name: dict[str, dict]) -> None:
@@ -746,7 +657,10 @@ def _translate_metric_view(parsed: dict, tables: dict, allow_row_lag: bool) -> d
                               by_name, skip_names, window_measures, allow_row_lag)
 
     _flag_measures_on_whole_table_lods(translated, lods, visible_dims(), by_name)
-    _refuse_aggregates_over_lods(translated, skipped, skip_names, lod_refs)
+    refuse_aggregates_over_lods(translated, skipped, skip_names, lod_refs,
+                                {dimension_ref(e): e.get("ts_expr")
+                                 for e in translated if e.get("role") == "dimension"},
+                                resolve_parts(tables, "source.c")[0])
     filter_out = None
     total = len(parsed["dimensions"]) + len(parsed["measures"])
     if parsed["filter"] is not None:

@@ -328,10 +328,10 @@ measures:
 """
 
 
-def _run_mv(mv):
+def _run_mv(mv, tables=None):
     from ts_cli.databricks.mv_parse import parse_metric_view
     from ts_cli.databricks.mv_translate import translate_metric_view
-    out = translate_metric_view(parse_metric_view(mv), {"source": "ORDERS"})
+    out = translate_metric_view(parse_metric_view(mv), tables or {"source": "ORDERS"})
     return ({e["name"]: e for e in out["translated"]},
             {s["name"]: s["reason"] for s in out["skipped"]})
 
@@ -440,3 +440,512 @@ measures:
 """
     _, skipped = _run_mv(mv)
     assert {"status_code", "open_orders", "n_status"} <= set(skipped)
+
+
+# --- BL-676: a literal counted or summed under a condition on a partitioned LOD ---------
+# The LOD is the only column such an aggregate reads, so nothing ties it to the source
+# rows: on the module's premise Databricks counts rows and ThoughtSpot counts groups.
+_LIT_MV = """
+version: 1.1
+source: cat.sch.orders
+dimensions:
+  - name: region
+    expr: source.region
+  - name: region_total
+    expr: SUM(source.amount) OVER (PARTITION BY region)
+  - name: grand_max
+    expr: MAX(source.amount) OVER ()
+  - name: rt2
+    expr: region_total * 2
+  - name: region_u
+    expr: UPPER(source.region)
+  - name: amt2
+    expr: source.amount * 2
+  - name: channel
+    expr: source.channel
+  - name: order_date
+    expr: source.order_date
+  - name: chan_total
+    expr: SUM(source.amount) OVER (PARTITION BY channel)
+measures:
+  - name: c1
+    expr: COUNT(1) FILTER (WHERE region_total > 100)
+  - name: cstar
+    expr: COUNT(*) FILTER (WHERE region_total > 100)
+  - name: sum_case
+    expr: SUM(CASE WHEN region_total > 100 THEN 1 ELSE 0 END)
+  - name: count_case
+    expr: COUNT(CASE WHEN region_total > 100 THEN 1 END)
+  - name: avg_case
+    expr: AVG(CASE WHEN region_total > 100 THEN 1 ELSE 0 END)
+  - name: sum5
+    expr: SUM(5) FILTER (WHERE region_total > 100)
+  - name: sum_iff
+    expr: SUM(IF(region_total > 100, 1, 0))
+  - name: c1_derived
+    expr: COUNT(1) FILTER (WHERE rt2 > 100)
+  - name: c1_whole_table
+    expr: COUNT(1) FILTER (WHERE region_total > grand_max)
+  - name: c1_partition_key
+    expr: COUNT(1) FILTER (WHERE region_total > 100 AND region = 'A')
+  - name: c1_partition_key_dim
+    expr: COUNT(1) FILTER (WHERE region_total > 100 AND region_u = 'A')
+  - name: sum_case_partition_key
+    expr: SUM(CASE WHEN region_total > 100 THEN CASE WHEN region = 'A' THEN 1 ELSE 2 END ELSE 0 END)
+  - name: c1_scalar_only
+    expr: COUNT(1) FILTER (WHERE region_total > (SELECT MAX(amount) FROM cat.sch.orders))
+  - name: c1_row_column
+    expr: COUNT(1) FILTER (WHERE region_total > 100 AND source.amount > 0)
+  - name: c1_row_dim
+    expr: COUNT(1) FILTER (WHERE region_total > 100 AND amt2 > 0)
+  - name: sum_value
+    expr: SUM(source.amount) FILTER (WHERE region_total > 100)
+  - name: sum_case_value
+    expr: SUM(CASE WHEN region_total > 100 THEN source.amount ELSE 0 END)
+  - name: max1
+    expr: MAX(1) FILTER (WHERE region_total > 100)
+  - name: max_case
+    expr: MAX(CASE WHEN region_total > 100 THEN 1 ELSE 0 END)
+  - name: distinct_case
+    expr: COUNT(DISTINCT CASE WHEN region_total > 100 THEN 1 END)
+  - name: max_lod_value
+    expr: MAX(region_total) FILTER (WHERE source.amount > 0)
+  - name: win_cum_case
+    expr: SUM(CASE WHEN region_total > 100 THEN 1 ELSE 0 END)
+    window:
+      - order: order_date
+        range: cumulative
+        semiadditive: last
+  - name: win_trail_filter
+    expr: SUM(1) FILTER (WHERE region_total > 100)
+    window:
+      - order: order_date
+        range: trailing 7 day
+        semiadditive: last
+  - name: win_trail_value
+    expr: SUM(source.amount) FILTER (WHERE region_total > 100)
+    window:
+      - order: order_date
+        range: trailing 7 day
+        semiadditive: last
+  - name: win_cum_nested_comma
+    expr: SUM(CASE WHEN region_total > 100 THEN GREATEST(1, source.amount) ELSE 0 END)
+    window:
+      - order: order_date
+        range: cumulative
+        semiadditive: last
+  - name: lit_bracket
+    expr: COUNT(1) FILTER (WHERE region_total > 100 AND region <> 'A[ORDERS::amount]')
+  - name: other_lod_key
+    expr: COUNT(1) FILTER (WHERE region_total > 100 AND channel = 'Web')
+  - name: both_lod_keys
+    expr: COUNT(1) FILTER (WHERE region_total > 100 AND chan_total > 5 AND channel = 'Web')
+  - name: lod_twice
+    expr: SUM(source.amount) FILTER (WHERE region_total > 100 AND region_total < 900)
+"""
+
+_LIT_REFUSED = ("c1", "cstar", "sum_case", "count_case", "avg_case", "sum5", "sum_iff",
+                "c1_derived", "c1_whole_table", "c1_partition_key",
+                "c1_partition_key_dim", "sum_case_partition_key", "c1_scalar_only",
+                # review of 4a2af8c4: the window's sort column is not a row-level read
+                "win_cum_case", "win_trail_filter",
+                # a [ref] inside a string literal is not a reference
+                "lit_bracket",
+                # a condition on chan_total plus only its own key, channel
+                "both_lod_keys")
+
+
+def test_a_literal_aggregated_under_an_lod_condition_is_skipped():
+    done, skipped = _run_mv(_LIT_MV)
+    for name in _LIT_REFUSED:
+        assert name not in done, (name, done.get(name, {}).get("ts_expr"))
+        assert "partitioned LOD" in skipped[name], name
+        assert "BL-676" in skipped[name], name
+
+
+def test_an_lod_condition_with_a_row_level_input_still_translates():
+    done, _ = _run_mv(_LIT_MV)
+    assert done["c1_row_column"]["ts_expr"] == (
+        "count_if ( [formula_Region Total] > 100 and [ORDERS::amount] > 0 , 1 )")
+    assert done["c1_row_dim"]["ts_expr"] == (
+        "count_if ( [formula_Region Total] > 100 and [formula_Amt2] > 0 , 1 )")
+    assert done["sum_value"]["ts_expr"] == (
+        "sum_if ( [formula_Region Total] > 100 , [ORDERS::amount] )")
+    assert done["sum_case_value"]["ts_expr"].startswith(
+        "sum ( if ( [formula_Region Total] > 100 ) then [ORDERS::amount]")
+
+
+def test_grain_agnostic_aggregates_under_an_lod_condition_translate():
+    # MIN, MAX and COUNT(DISTINCT) give the same answer over rows or over groups
+    done, _ = _run_mv(_LIT_MV)
+    assert done["max1"]["ts_expr"] == "max_if ( [formula_Region Total] > 100 , 1 )"
+    assert done["max_case"]["ts_expr"].startswith("max ( if ( [formula_Region Total]")
+    assert done["distinct_case"]["ts_expr"].startswith("unique count (")
+    assert done["max_lod_value"]["ts_expr"] == (
+        "max_if ( [ORDERS::amount] > 0 , [formula_Region Total] )")
+
+
+# --- review of 4a2af8c4: windows, literals, per-LOD keys, joined tables, the premise flag ---
+
+def _premise_notes(entry):
+    return [a for a in entry["annotations"]
+            if a["kind"] == "pending_verification" and "BL-699" in a["detail"]]
+
+
+def test_a_windowed_value_with_a_source_column_translates_flagged():
+    done, _ = _run_mv(_LIT_MV)
+    assert done["win_trail_value"]["ts_expr"].startswith(
+        "moving_sum ( if ( [formula_Region Total] > 100 ) then [ORDERS::amount]")
+    assert _premise_notes(done["win_trail_value"])
+    # a comma nested in the value argument does not end it before the source column
+    assert "greatest ( 1 , [ORDERS::amount] )" in done["win_cum_nested_comma"]["ts_expr"]
+    assert _premise_notes(done["win_cum_nested_comma"])
+
+
+def test_another_lods_partition_key_is_a_row_level_read():
+    # channel varies within a region: it is chan_total's key, not region_total's
+    done, _ = _run_mv(_LIT_MV)
+    assert done["other_lod_key"]["ts_expr"] == (
+        "count_if ( [formula_Region Total] > 100 and [ORDERS::channel] = 'Web' , 1 )")
+    assert _premise_notes(done["other_lod_key"])
+
+
+def test_premise_passes_are_flagged_once_per_lod_and_agnostic_ones_are_not():
+    done, _ = _run_mv(_LIT_MV)
+    for name in ("c1_row_column", "c1_row_dim", "sum_value", "sum_case_value"):
+        assert len(_premise_notes(done[name])) == 1, name
+    assert len(_premise_notes(done["lod_twice"])) == 1
+    for name in ("max1", "max_case", "distinct_case", "max_lod_value"):
+        assert not _premise_notes(done[name]), name
+
+
+def test_skip_reasons_do_not_invite_a_grain_agnostic_rewrite():
+    _, skipped = _run_mv(_LIT_MV)
+    for name in ("c1", "sum_case"):
+        assert "build this one by hand" not in skipped[name]
+        assert "a hand-built form must still count source rows" in skipped[name]
+        assert "BL-699" in skipped[name]
+    _, skipped = _run_mv(_LOD_MV)
+    assert "must still add the value once per source row" in skipped["sum_rt"]
+
+
+_JOIN_MV = """
+version: 1.1
+source: cat.sch.orders
+joins:
+  - name: chan
+    source: cat.sch.dim_channel
+    "on": source.channel_key = chan.channel_key
+dimensions:
+  - name: chan_desc
+    expr: chan.description
+  - name: chan_total
+    expr: SUM(source.amount) OVER (PARTITION BY source.channel_key)
+measures:
+  - name: joined_only
+    expr: COUNT(1) FILTER (WHERE chan_total > 100 AND chan.description = 'Web')
+  - name: joined_dim
+    expr: COUNT(1) FILTER (WHERE chan_total > 100 AND chan_desc = 'Web')
+  - name: joined_value
+    expr: SUM(chan.weight) FILTER (WHERE chan_total > 100)
+  - name: joined_and_source
+    expr: COUNT(1) FILTER (WHERE chan_total > 100 AND chan.description = 'Web' AND source.amount > 0)
+"""
+
+
+def test_a_joined_tables_column_is_not_a_row_level_read():
+    done, skipped = _run_mv(_JOIN_MV, {"source": "ORDERS", "chan": "DIM_CHANNEL"})
+    for name in ("joined_only", "joined_dim", "joined_value"):
+        assert name not in done, (name, done.get(name, {}).get("ts_expr"))
+        assert "BL-676" in skipped[name], name
+    assert "[ORDERS::amount] > 0" in done["joined_and_source"]["ts_expr"]
+    assert _premise_notes(done["joined_and_source"])
+
+
+def test_a_self_joined_source_is_matched_by_its_alias_node():
+    # a role-played source table is the node 'source', not its physical name
+    mv = _JOIN_MV.replace("cat.sch.dim_channel", "cat.sch.orders")
+    done, skipped = _run_mv(mv, {"source": "ORDERS", "chan": "ORDERS"})
+    assert "joined_only" in skipped
+    assert "[source::amount] > 0" in done["joined_and_source"]["ts_expr"]
+
+
+def test_a_computed_partition_key_is_not_a_row_level_read():
+    # parse-mv reads PARTITION BY <dimension> as the source column today (BL-629), so
+    # the computed key is built directly here, as the conversion-consistency audit did
+    from ts_cli.databricks.mv_lod_grain import refuse_aggregates_over_lods
+    dims = {
+        "[formula_Region Group]": "if ( [T::region] = 'a' ) then 'ab' else 'other'",
+        "[formula_Rg Total]": ("group_aggregate ( sum ( [T::amount] ) , "
+                               "{ [formula_Region Group] } , { } )"),
+        "[formula_Rg Upper]": "upper ( [formula_Region Group] )",
+        "[formula_Rg2]": "[formula_Rg Total] * 2",
+    }
+    exprs = {
+        "key": "count_if ( [formula_Rg Total] > 100 and [formula_Region Group] = 'ab' , 1 )",
+        "key_dim": "count_if ( [formula_Rg Total] > 100 and [formula_Rg Upper] = 'AB' , 1 )",
+        "built_on": "count_if ( [formula_Rg2] > 100 and [formula_Region Group] = 'ab' , 1 )",
+        "row": "count_if ( [formula_Rg Total] > 100 and [T::amount] > 0 , 1 )",
+    }
+    translated = [{"name": n, "role": "measure", "ts_expr": e, "annotations": []}
+                  for n, e in exprs.items()]
+    skipped, skip_names = [], set()
+    refuse_aggregates_over_lods(translated, skipped, skip_names,
+                                {"[formula_Rg Total]", "[formula_Rg2]"}, dims, "T")
+    assert skip_names == {"key", "key_dim", "built_on"}
+    assert [e["name"] for e in translated] == ["row"]
+    assert _premise_notes(translated[0])
+
+
+def test_a_dimension_built_on_two_lods_carries_both_lods_keys():
+    from ts_cli.databricks.mv_lod_grain import refuse_aggregates_over_lods
+    dims = {
+        "[formula_Rg Total]": "group_aggregate ( sum ( [T::amount] ) , { [T::region] } , { } )",
+        "[formula_Ch Total]": "group_aggregate ( sum ( [T::amount] ) , { [T::channel] } , { } )",
+        "[formula_Both]": "[formula_Rg Total] + [formula_Ch Total]",
+    }
+    exprs = {
+        "channel_key": "count_if ( [formula_Both] > 1 and [T::channel] = 'x' , 1 )",
+        "region_key": "count_if ( [formula_Both] > 1 and [T::region] = 'x' , 1 )",
+        "row": "count_if ( [formula_Both] > 1 and [T::amount] > 0 , 1 )",
+    }
+    translated = [{"name": n, "role": "measure", "ts_expr": e, "annotations": []}
+                  for n, e in exprs.items()]
+    skipped, skip_names = [], set()
+    refuse_aggregates_over_lods(translated, skipped, skip_names, set(dims), dims, "T")
+    assert skip_names == {"channel_key", "region_key"}
+    assert [e["name"] for e in translated] == ["row"]
+
+
+# --- re-review of 5b64f75f: an apostrophe inside a [ … ] reference ---------------------
+# The scan masked ThoughtSpot text with the Databricks SQL literal lexer, so the quote in
+# [OWNER'S ORDERS::amount] or [formula_Region's Total] opened a fake literal that ran on
+# to the next quote, and the check read the wrong aggregate, or no aggregate at all.
+_APOS_MV = """
+version: 1.1
+source: cat.sch.orders
+dimensions:
+  - name: region
+    expr: source.region
+  - name: key_flag
+    expr: source.key_flag
+  - name: region_total
+    expr: SUM(source.amount) OVER (PARTITION BY region, key_flag)
+    display_name: "LOD_TITLE"
+  - name: owner_flag
+    expr: UPPER(source.owner)
+    display_name: "OWNER_TITLE"
+  - name: order_date
+    expr: source.order_date
+measures:
+  - name: max_plus_c1
+    expr: MAX(amount) + COUNT(1) FILTER (WHERE region_total > 100)
+  - name: distinct_ratio
+    expr: COUNT(DISTINCT customer_id) / COUNT(1) FILTER (WHERE region_total > 100)
+  - name: key_only
+    expr: COUNT(1) FILTER (WHERE region_total > 100 AND region = 'A')
+  - name: key_plus_sum
+    expr: COUNT(1) FILTER (WHERE region_total > 100 AND key_flag = 1) + SUM(amount)
+  - name: lod_max_plus_c1
+    expr: MAX(region_total) + COUNT(1) FILTER (WHERE region_total > 100)
+  - name: owner_max
+    expr: MAX(owner_flag) + COUNT(1) FILTER (WHERE region_total > 100)
+  - name: owner_distinct
+    expr: COUNT(DISTINCT owner_flag) + COUNT(1) FILTER (WHERE region_total > 100)
+  - name: owner_min
+    expr: MIN(owner_flag) + COUNT(1) FILTER (WHERE region_total > 100)
+  - name: win_cum_case
+    expr: SUM(CASE WHEN region_total > 100 THEN 1 ELSE 0 END)
+    window:
+      - order: order_date
+        range: cumulative
+        semiadditive: last
+  - name: win_trail_filter
+    expr: SUM(1) FILTER (WHERE region_total > 100)
+    window:
+      - order: order_date
+        range: trailing 7 day
+        semiadditive: last
+  - name: win_cum_value
+    expr: SUM(CASE WHEN region_total > 100 THEN GREATEST(1, source.amount) ELSE 0 END)
+    window:
+      - order: order_date
+        range: cumulative
+        semiadditive: last
+  - name: row_read
+    expr: COUNT(1) FILTER (WHERE region_total > 100 AND source.amount > 0)
+"""
+_APOS_REFUSED = ("max_plus_c1", "distinct_ratio", "key_only", "key_plus_sum",
+                 "lod_max_plus_c1", "owner_max", "owner_distinct", "owner_min",
+                 "win_cum_case", "win_trail_filter")
+
+
+def _apos_mv(lod_title, owner_title="Owner Flag"):
+    return _APOS_MV.replace("LOD_TITLE", lod_title).replace("OWNER_TITLE", owner_title)
+
+
+@pytest.mark.parametrize("lod_title, owner_title, table", [
+    # the control, no apostrophe anywhere: these verdicts held before the fix too
+    ("Region Total", "Owner Flag", "OWNERS ORDERS"),
+    # in the table name, through the tables map
+    ("Region Total", "Owner Flag", "OWNER'S ORDERS"),
+    # in the LOD's display name
+    ("Region's Total", "Owner Flag", "ORDERS"),
+    # in another dimension's display name, ahead of the count
+    ("Region Total", "Owner's Flag", "ORDERS"),
+    # everywhere at once
+    ("Region's Total", "Owner's Flag", "OWNER'S ORDERS"),
+])
+def test_an_apostrophe_in_a_reference_does_not_turn_the_check_off(lod_title, owner_title,
+                                                                  table):
+    done, skipped = _run_mv(_apos_mv(lod_title, owner_title), {"source": table})
+    for name in _APOS_REFUSED:
+        assert name not in done, (name, done.get(name, {}).get("ts_expr"))
+        assert "BL-676" in skipped[name], name
+    # a real source-row read still passes, flagged once
+    assert done["row_read"]["ts_expr"] == (
+        f"count_if ( [formula_{lod_title}] > 100 and [{table}::amount] > 0 , 1 )")
+    assert len(_premise_notes(done["row_read"])) == 1
+
+
+def test_an_apostrophe_does_not_hide_the_window_value_argument():
+    # the sort column [ORDERS::order_date] must not be read as the source-row input
+    done, skipped = _run_mv(_apos_mv("Region's Total"), {"source": "ORDERS"})
+    for name in ("win_cum_case", "win_trail_filter"):
+        assert name not in done, (name, done.get(name, {}).get("ts_expr"))
+        assert "BL-676" in skipped[name], name
+    # and a value argument that does read a source column is still found past its comma
+    assert "greatest ( 1 , [ORDERS::amount] )" in done["win_cum_value"]["ts_expr"]
+    assert len(_premise_notes(done["win_cum_value"])) == 1
+
+
+def test_a_partition_key_cased_differently_is_still_a_key():
+    mv = _LIT_MV.replace("(PARTITION BY region)", "(PARTITION BY Region)", 1)
+    done, skipped = _run_mv(mv)
+    assert "c1_partition_key" not in done, done.get("c1_partition_key")
+    assert "BL-676" in skipped["c1_partition_key"]
+
+
+# --- re-review of 9adcaae3: a bracket inside a name ------------------------------------
+# The translator writes `Amount [USD]` as [formula_Amount [USD]] and a backticked column
+# `price [usd]` as [ORDERS::price [usd]]. REF_GRAMMAR reads the `]]` as an escaped `]`,
+# so the scan mask ran on past the name and hid the LOD (or the aggregate around it),
+# and the check passed SUM/COUNT over a partitioned LOD silently. Such a measure is
+# refused (refs.bracketed_name: how ThoughtSpot escapes a bracket is unverified, BL-699).
+_BRACKET_MV = """
+version: 1.1
+source: cat.sch.orders
+dimensions:
+  - name: region
+    expr: source.region
+  - name: region_total
+    expr: SUM(source.amount) OVER (PARTITION BY region)
+  - name: amount_usd
+    expr: source.amount / 100
+    display_name: "AMOUNT_TITLE"
+  - name: owner_flag
+    expr: UPPER(source.owner)
+    display_name: "OWNER_TITLE"
+  - name: region_label
+    expr: UPPER(source.region)
+    display_name: "LABEL_TITLE"
+  - name: order_date
+    expr: source.order_date
+measures:
+  - name: max_amount_sum_lod
+    expr: MAX(amount_usd) + SUM(region_total)
+  - name: max_amount_c1
+    expr: MAX(amount_usd) + COUNT(1) FILTER (WHERE region_total > 100)
+  - name: min_owner_avg_lod
+    expr: MIN(owner_flag) + AVG(region_total)
+  - name: max_owner_c1
+    expr: MAX(owner_flag) + COUNT(1) FILTER (WHERE region_total > 100)
+  - name: distinct_owner_c1
+    expr: COUNT(DISTINCT owner_flag) + COUNT(1) FILTER (WHERE region_total > 100)
+  - name: label_key_c1
+    expr: COUNT(1) FILTER (WHERE region_label = 'A' AND region_total > 100)
+  - name: max_owner_key_c1
+    expr: MAX(owner_flag) + COUNT(1) FILTER (WHERE region = 'A' AND region_total > 100)
+  - name: win_label_case
+    expr: SUM(CASE WHEN region_label = 'A' AND region_total > 100 THEN 1 ELSE 0 END)
+    window:
+      - order: order_date
+        range: cumulative
+        semiadditive: last
+  - name: price_sum_lod
+    expr: MAX(source.`PRICE_COL`) + SUM(region_total)
+  - name: no_lod
+    expr: SUM(amount_usd)
+"""
+_BRACKET_REFUSED = ("max_amount_sum_lod", "max_amount_c1", "min_owner_avg_lod",
+                    "max_owner_c1", "distinct_owner_c1", "label_key_c1",
+                    "max_owner_key_c1", "win_label_case", "price_sum_lod")
+# main's BL-629 rule (an additive aggregate over a partitioned LOD) on the plain names
+_BL629 = ("max_amount_sum_lod", "min_owner_avg_lod", "price_sum_lod")
+
+
+def _bracket_mv(amount, owner, label, price):
+    return (_BRACKET_MV.replace("AMOUNT_TITLE", amount).replace("OWNER_TITLE", owner)
+            .replace("LABEL_TITLE", label).replace("PRICE_COL", price))
+
+
+def test_bracket_fixture_control_without_brackets():
+    # the same measures with plain names: every one refused, the SUMs/AVG by BL-629
+    done, skipped = _run_mv(_bracket_mv("Amount Usd", "Owner Flag", "Region Label",
+                                        "price usd"))
+    for name in _BRACKET_REFUSED:
+        assert name not in done, (name, done.get(name, {}).get("ts_expr"))
+    for name in _BL629:
+        assert "aggregates the partitioned LOD dimension" in skipped[name], name
+    for name in set(_BRACKET_REFUSED) - set(_BL629):
+        assert "BL-676" in skipped[name], name
+    assert done["no_lod"]["ts_expr"] == "sum ( [formula_Amount Usd] )"
+
+
+@pytest.mark.parametrize("amount, owner, label, price", [
+    ("Amount [USD]", "Owner [flag]", "Region [label]", "price [usd]"),
+    ("Amount [USD]", "Revenue (net) [EUR]", "Region [label]", "price [usd]"),
+])
+def test_a_bracket_in_a_name_does_not_turn_the_lod_check_off(amount, owner, label, price):
+    done, skipped = _run_mv(_bracket_mv(amount, owner, label, price))
+    for name in _BRACKET_REFUSED:
+        assert name not in done, (name, done.get(name, {}).get("ts_expr"))
+        assert "partitioned LOD dimension [formula_Region Total]" in skipped[name], name
+        assert "holds a bracket" in skipped[name], name
+        assert "BL-699" in skipped[name], name
+    # a bracketed name with no partitioned LOD in the measure is not this check's business
+    assert "no_lod" in done
+
+
+def test_a_bracket_in_a_dimension_the_measure_reads_is_refused_too():
+    # the bracket sits in a dimension formula read through, not in the measure's own text
+    from ts_cli.databricks.mv_lod_grain import refuse_aggregates_over_lods
+    dims = {"[formula_Region Total]":
+            "group_aggregate ( sum ( [T::price [usd]] ) , { [T::region] } , { } )",
+            "[formula_Rt2]": "[formula_Region Total] * 2"}
+    translated = [{"name": "key_only", "role": "measure", "annotations": [],
+                   "ts_expr": "count_if ( [formula_Rt2] > 1 and [T::region] = 'A' , 1 )"}]
+    skipped, skip_names = [], set()
+    refuse_aggregates_over_lods(translated, skipped, skip_names, set(dims), dims, "T")
+    assert skip_names == {"key_only"}
+    assert "holds a bracket" in skipped[0]["reason"]
+
+
+def test_an_lod_the_scan_cannot_locate_is_refused():
+    # the consistency guard: bracket_refs sees the LOD, the scan's own lexer does not
+    from ts_cli.databricks.mv_lod_grain import _check
+    expr = "count_if ( [formula_Owner [flag]] = 'X' and [formula_Region Total] > 100 , 1 )"
+    reason, note = _check(expr, "[formula_Region Total]", {}, set(), "T")
+    assert reason and "could not locate" in reason and "BL-699" in reason
+    assert note is None
+
+
+def test_an_lod_reference_inside_a_string_literal_is_not_a_use():
+    mv = _LOD_MV + """  - name: lit_only
+    expr: COUNT(1) FILTER (WHERE region <> '[formula_Region Total]')
+"""
+    done, skipped = _run_mv(mv)
+    assert "lit_only" not in skipped, skipped.get("lit_only")
+    assert done["lit_only"]["ts_expr"] == (
+        "count_if ( [ORDERS::region] != '[formula_Region Total]' , 1 )")
+    assert not done["lit_only"].get("annotations")

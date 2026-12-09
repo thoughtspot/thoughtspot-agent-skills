@@ -39,5 +39,5 @@ From each `.view.lkml` extract:
   - `type:` → sum / count / count_distinct / average / max / min / number
   - `sql:` → expression (may contain `${TABLE}.COL`, `${field}`, or `${view.field}`)
   - `label:` → ThoughtSpot display name
-  - `filters:` → conditional measure (translate to `count_if` / `sum_if` / `average_if`)
+  - `filters:` → conditional measure (translate to the `*_if` variant of the measure's `type:` — `unique_count_if` for `count_distinct`, `count_if` over the view's primary-key column for `count`, `sum_if` (approximate until verified, BL-698 item 5), `average_if`, `max_if`, `min_if`; any other `type:` is NEEDS REVIEW, never the nearest `*_if`)
   - `value_format_name:` → informational only
