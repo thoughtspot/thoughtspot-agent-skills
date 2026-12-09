@@ -34,6 +34,9 @@ follows. A measure that uses a partitioned LOD is therefore refused when its for
 a dimension formula it reads, holds a name with a bracket (`refs.bracketed_name`: how
 ThoughtSpot escapes a bracket inside a reference is unverified), and when `bracket_refs`
 sees an LOD reference that this scan cannot locate (BL-699).
+A lone `]` followed by a quote, a parenthesis or another reference (`p]'x`) is not
+caught by either test: the translator does not escape it, so no reference parser can
+read such a name back (BL-699 item 6).
 
 Pure functions, no I/O.
 """
