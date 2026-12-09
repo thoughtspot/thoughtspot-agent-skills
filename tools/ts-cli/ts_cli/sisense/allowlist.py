@@ -17,8 +17,13 @@ later is refused until someone decides which list it belongs on.
 
 A script runs in the browser and can rewrite any query (``beforequery``), so a widget or
 dashboard script is refused unless nothing is left once its comments are stripped. Stripping
-is deliberately naive: a comment marker inside a string can only strip MORE, and the string's
-own opening quote always survives, so a script with code in it can never come back empty.
+is deliberately naive: one left-to-right pass over `//` and `/* */` comments, so a `/*` inside a
+`//` comment cannot hide the lines after it. Up to the first token, or the first `<!--`, `-->` or
+hashbang (kept, not read as comments), it removes exactly what JavaScript reads as those comments,
+plus an unterminated `/*` to the end of the script, which JavaScript rejects. So the first
+character of that token or marker survives, and a script with code in it never comes back empty.
+A comment marker inside a string, template or regular expression can strip more or less than
+JavaScript would, but only after that character.
 """
 from __future__ import annotations
 
@@ -136,10 +141,15 @@ _ROW_SAFE_TRANSFORMS = ("add-column", "dont-import")
 _SIMPLE_IMPORT = re.compile(r'\s*select\s+\*\s+from\s+([\w"]+(?:\.[\w"]+)*)\s*;?\s*', re.I)
 
 
+_COMMENT = re.compile(r"//[^\n\r\u2028\u2029]*|/\*.*?(?:\*/|$)", re.S)
+
+
 def _strip_comments(script: str) -> str:
     """Script text with ``/* */`` and ``//`` comments removed (see the module docstring)."""
-    # a `//` comment ends at any JavaScript line terminator, not only \n
-    return re.sub(r"//[^\n\r\u2028\u2029]*", "", re.sub(r"/\*.*?(\*/|$)", "", script or "", flags=re.S)).strip()
+    # One left-to-right pass, so whichever marker comes first opens the comment: a `/*` inside
+    # a `//` comment is comment text and cannot swallow the code on the lines after it. A `//`
+    # comment ends at any JavaScript line terminator, not only \n.
+    return _COMMENT.sub("", script or "").strip()
 
 
 def script_problem(script) -> Optional[str]:
