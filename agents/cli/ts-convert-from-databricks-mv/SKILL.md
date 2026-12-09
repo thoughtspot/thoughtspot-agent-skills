@@ -47,6 +47,7 @@ target database, then schema, then table). Batch **independent** questions when 
 | [../../shared/worked-examples/databricks/ts-from-databricks-sql-view.md](../../shared/worked-examples/databricks/ts-from-databricks-sql-view.md) | Subquery source path: SQL View TML + Model on top |
 | [references/concept-mapping.md](references/concept-mapping.md) | Full Concept Mapping table — Databricks MV YAML construct → ThoughtSpot Model, row by row |
 | [references/console-templates.md](references/console-templates.md) | Console/report templates for Steps 8A (table plan), 10 (review checkpoint), 10-FILE (file-only report), and 12 (summary report + test questions) |
+| [references/update-mode.md](references/update-mode.md) | Update mode: the master modes a, b and c, what Databricks supplies, the merge report and its overrides |
 
 ---
 
@@ -114,23 +115,26 @@ Steps:
   1.   Authenticate (ThoughtSpot + Databricks) .............. auto
   2.   List Metric Views in the catalog ..................... auto
   3.   Select a Metric View ................................. you choose
+  3.5. Create or update? (update: pick master mode a, b or c) you choose
   4.   Fetch the Metric View definition ..................... auto
   5.   Parse the YAML (dimensions, measures, filter) ........ auto
   6.   Map to ThoughtSpot columns + translate expressions .... auto
   7.   Table registration question (reuse or create) ........ you choose
   8.   Discover / create ThoughtSpot Table objects ........... auto (may ask for clarification)
   9.   Build Table + Model TML — ts databricks build-model .... auto
-  9.5. Confirm Spotter enablement (re-run build-model + flag) . you choose
+  9.5. Confirm Spotter enablement (create only) ............. you choose
  10.   Review checkpoint — inspect TML before import ......... you confirm
- 11.   Import Model TML — ts databricks build-model --profile . auto
- 11b.  Verify the import ..................................... auto
+ 10U.  Update: merge with ts semantic merge, review the report you decide
+ 11.   Import the Model (create: build-model --profile;
+       update: ts tml import of the merged Model) ............ auto
+ 11b.  Verify the import, record the sync .................... auto
  11c.  Compare the numbers — ts databricks verify ............ auto (needs warehouse access)
  12.   Produce the summary report ............................ auto
 
 File-only mode: at Step 10, choose FILE to write TML files for manual import.
 YAML files instead of a workspace: see "Starting from Metric View YAML files" below.
 
-Confirmation required: Steps 3, 7, 9.5, 10
+Confirmation required: Steps 3, 3.5, 7, 9.5 (create), 10 (create), 10U (update)
 Auto-executed: all others
 
 Ready to start? [Y / N]
@@ -282,6 +286,42 @@ Otherwise, ask the user to select from the list displayed in Step 2 (enter a num
 or type a fully qualified `catalog.schema.view_name` directly).
 
 Store the selected `{catalog}`, `{schema}`, and `{view_name}` for subsequent steps.
+
+---
+
+### Step 3.5: Create or update?
+
+Ask whether this Metric View already has a ThoughtSpot Model:
+
+```
+Does {catalog}.{schema}.{view_name} already have a ThoughtSpot Model?
+  create — no, build a new Model
+  update — yes: give its GUID, or a name to search for
+```
+
+**Update:** take the Model's GUID from the user. Or search by name with
+`ts metadata search --subtype WORKSHEET --name "%{name}%" --profile {profile}`, and let the user pick.
+A Model is never matched by name automatically: the user confirms the GUID.
+Store it as `{guid}`.
+Then ask the master mode, one line each:
+
+```
+Who wins where the Metric View and ThoughtSpot differ?
+  b — Databricks, for what it defines; every other ThoughtSpot edit is kept (default)
+  a — Databricks, for everything; ThoughtSpot's extras are removed after you confirm
+  c — ThoughtSpot, where it has a value; Databricks fills the rest
+```
+
+- **b** is the default.
+- **a** and **c** are explicit choices.
+
+Store it as `{mode}`. The rules per mode: [references/update-mode.md](references/update-mode.md).
+
+**The Org:** `{org}` is the Model's Org id, `current_org.id` in `ts auth whoami --profile {profile}`.
+It is part of the last-sync store's path, so use the same value on every sync of this Model.
+Ask it on both paths: the create path records the sync too (Step 11b).
+
+An update runs Steps 4 to 9 as usual, then Step 10U in place of Steps 9.5 and 10.
 
 ---
 
@@ -736,7 +776,7 @@ prefix — see [../../shared/schemas/ts-model-conversion-invariants.md](../../sh
 ts databricks build-model \
   --parsed parsed.json --translated translated.json --tables tables.json \
   --connection "{connection_name}" --model-name "{model_name}" \
-  --mv-fqn "{catalog}.{schema}.{view_name}" --output-dir ./tml_out
+  --mv-fqn "{catalog}.{schema}.{view_name}" --output-dir ./tml_out > summary.json
 ```
 
 The command assembles the Model TML (columns, formulas, joins, the model-level
@@ -746,7 +786,21 @@ TML for any `create: true` entries, validates the hard TML invariants
 `guid:` at document root, formula/column `formula_id` pairing, no
 `aggregation:` in `formulas[]`) and runs the `ts tml lint` checks (I1/I2/I4/
 I5/I8) — exit 1 names the specific field on any finding. It prints a summary
-JSON on stdout; keep it for Step 10.
+JSON on stdout; keep it as `summary.json` for Step 10. Its `source_identity` names the
+Metric View entry each formula came from; Step 10U and Step 11b read it.
+
+An MV dimension or measure named `__filter__` stops the build (exit 1): that name is
+reserved for the MV's filter formula. Ask the user to rename it in the Metric View.
+
+**Update (Step 3.5 chose update):** first export the Model as it is now:
+
+```bash
+ts tml export {guid} --fqn --associated --parse --profile {profile} > current.json
+```
+
+Then run the `build-model` command above as written: **without** `--profile` and
+without `--existing-guid`, so nothing is imported and no GUID is stamped. Keep its
+`summary.json`. The build is the proposed Model; Step 10U merges it into `current.json`.
 
 **Filter handling** is automatic: the MV `filter:` becomes an `MV Filter`
 ATTRIBUTE formula plus a model-level `filters:` block (`oper: in`,
@@ -777,7 +831,7 @@ LOD/window dimensions, a source-side asymmetry, not a ThoughtSpot gap.
 
 ### Step 9.5: Spotter enablement
 
-Ask whether Spotter (AI search) should be enabled. Default is **yes**.
+**Create path.** Ask whether Spotter (AI search) should be enabled. Default is **yes**.
 
 ```
 Enable Spotter (AI search) for this model? [Y / n] (default: Y)
@@ -785,16 +839,17 @@ Enable Spotter (AI search) for this model? [Y / n] (default: Y)
 
 Re-run the Step 9 `build-model` command appending `--spotter-enabled` (or
 `--no-spotter-enabled`) — assembly is deterministic and cheap; the flag adds
-`properties.spotter_config.is_spotter_enabled` to the model TML. When
-**updating** an existing model (`--existing-guid`) and the user does not
-explicitly answer: export the existing model first (`ts tml export {guid}
---profile {profile} --parse`), read its current
-`properties.spotter_config.is_spotter_enabled`, and pass the matching flag —
-never overwrite a live setting with a default.
+`properties.spotter_config.is_spotter_enabled` to the model TML.
+
+**Update path: skip this step.** Databricks does not supply the Spotter setting.
+In modes b and c the merge keeps the live setting. In mode a the setting is on
+the confirm-clear list; Step 10U says what to tell the user before `--confirm-clear`.
 
 ---
 
 ### Step 10: Review checkpoint
+
+**Update path:** go to [Step 10U](#step-10u-update-merge-with-ts-semantic-merge) instead.
 
 > **R1 — approve any change of meaning.** If a converted formula was edited by hand during this
 > run to get past an import error, a lint finding or a number mismatch, and its meaning now differs
@@ -814,6 +869,111 @@ as the assumption line), and Spotter from `spotter_enabled`. Console template:
 Wait for user confirmation before proceeding.
 
 If the user selects **file**, skip to [Step 10-FILE](#step-10-file-output-tml-files-file-only-mode).
+
+---
+
+### Step 10U: Update merge with `ts semantic merge`
+
+Update path only. The merge keeps or replaces ThoughtSpot's edits by `{mode}`. It runs
+offline and imports nothing. Rules, report layout and overrides:
+[references/update-mode.md](references/update-mode.md).
+
+#### 10U.1 Merge
+
+```bash
+ts semantic merge --proposed ./tml_out/{model_name}.model.tml --identity summary.json \
+  --current current.json --source databricks --mode {mode} \
+  --profile {profile} --org {org} --output-dir ./merged
+```
+
+- `--profile` and `--org` find the last sync's base in the local store. The command does
+  not read `TS_PROFILE`, so pass `--profile` every time.
+- The report JSON goes to stdout and to `./merged/merge-report.json`. The console
+  report goes to stderr.
+
+#### 10U.2 Read the exit code
+
+Import only after exit 0.
+
+| Exit | Meaning | Next |
+|---|---|---|
+| 0 | Merged | Continue |
+| 1 | Failed; nothing is written to `./merged` | Show the one-line cause on stderr; fix it and rerun |
+| 2 | Usage error; the command never ran | Fix the command. An earlier run's files may still be in `./merged`: do not import them |
+| 3 | Every file written, but the report's `errors` is not empty (i.e. a dangling `[formula_x]` reference) | Show each error. The user overrides or fixes it first; then rerun |
+
+#### 10U.3 Show the report
+
+Use the console template in
+[references/console-templates.md](references/console-templates.md) "Step 10U — Update
+merge review". "Needs a decision" comes first.
+
+- **No base** (`has_base` is false): the merge is two-way, and each row reads "unknown
+  origin". In mode b, "Needs a decision" lists every ThoughtSpot value Databricks
+  overwrites. Tell the user they can rerun with mode c to keep those edits.
+- **R1:** each `expr` row in "Needs a decision" changes what a formula means, or keeps
+  a meaning that differs from the Metric View. Show base, current and proposed, and the
+  difference in one line ([R1](../../shared/schemas/ts-model-conversion-invariants.md#r1--a-formula-whose-meaning-differs-from-the-source-is-approved-before-import)).
+- **Formulas skipped at translate time** (`translated.json`'s `skipped[]`) are listed too.
+
+#### 10U.4 Check each removal for dependants
+
+For every entry in `removals`:
+
+- Skip a `table:{key}` or `join:` entry. The check runs on column and formula keys only.
+- A physical column, `column:{TABLE}::{COL}`: take the Table's GUID (its `model_tables[]`
+  `fqn` in `current.json`) and the column's `db_column_name` (from that Table's TML there).
+
+  ```bash
+  ts columns impact --column "{column display name}" --physical-col "{db_column_name}" \
+    --model {guid} --table {table_guid} --profile {profile}
+  ```
+
+  A dependant exists when `unique_affected_objects` is above 0.
+- A formula, `formula:{id}`: preview the Model column that shows it. Administrators only;
+  it changes nothing.
+
+  ```bash
+  ts dependency cascade-preview {guid} --column "{column display name}" --profile {profile}
+  ```
+
+  A dependant exists when `objects` is not empty. A `formula_column:{id}:{name}` entry
+  is a second column showing a formula: preview it the same way, by `{name}`.
+
+**Stop on dependants.** Show them, and do not import the removal. The user either keeps
+the item (an override, `take: current`, property `item`) or deals with the dependants
+first with `/ts-dependency-manager`. A user who is not an administrator cannot run the
+preview; keep the formula with an override.
+
+#### 10U.5 Mode a: confirm the clears
+
+`pending_clears` lists the values mode a clears only
+with `--confirm-clear`. Before the user confirms, tell them that confirming:
+
+- turns Spotter off (`properties.spotter_config` is on the list, since Databricks does
+  not supply it), and
+- clears any table scope ThoughtSpot set on the Metric View filter, so the filter
+  applies to every query,
+
+unless they override those rows with `take: current`. Then add `--confirm-clear` to the
+merge command.
+
+#### 10U.6 Collect overrides
+
+The user can override any row: `take: current` keeps
+ThoughtSpot's value, `take: proposed` takes Databricks'. Write them to
+`./merged-overrides.json`, outside `./merged`, as a JSON list:
+
+```json
+[{"item_key": "column:ORDERS::AMOUNT", "property": "description", "take": "current"}]
+```
+
+Rerun 10U.1 with `--overrides ./merged-overrides.json` (and `--confirm-clear`, if
+confirmed). Show the new report. Repeat until the user types `done`, with exit 0.
+
+Then go to [Step 11](#step-11-import-the-model). If the user wants files only, keep
+`./merged/merged.model.tml` for manual import, skip Step 11b's record (nothing was
+imported), and go to Step 12.
 
 ---
 
@@ -849,38 +1009,66 @@ update-vs-create `guid` and import-policy rules. Do not import until
 
 > **R1:** a fix that changes a formula's meaning needs the user's approval before this import, listed with the difference ([invariant R1](../../shared/schemas/ts-model-conversion-invariants.md#r1--a-formula-whose-meaning-differs-from-the-source-is-approved-before-import)).
 
-**IMPORTANT — Updating vs creating:** without `--existing-guid`, ThoughtSpot
-always creates a **new** object, even when a model with the same name exists.
-To update in place, pass the existing model's GUID — `build-model` stamps it
-as a top-level `guid:` alongside `model:` (a `guid:` nested inside `model:` is
-silently ignored). On first import omit it; record the returned GUID.
+**Create path.** A TML with no `guid:` creates a **new** object, even when a model
+with the same name exists. That is what a first import wants.
 
 ```bash
-# First import (new model):
 ts databricks build-model \
   --parsed parsed.json --translated translated.json --tables tables.json \
   --connection "{connection_name}" --model-name "{model_name}" \
   --mv-fqn "{catalog}.{schema}.{view_name}" --output-dir ./tml_out \
-  {--spotter-enabled|--no-spotter-enabled} --profile {profile}
-
-# Update an existing model in place:
-#   ... same command plus: --existing-guid {existing_model_guid}
+  {--spotter-enabled|--no-spotter-enabled} --profile {profile} > summary.json
 ```
 
 With `--profile`, the command imports the model TML via
 `ts tml import --policy PARTIAL` after a clean lint, and reports
 `import_status` and `model_guid` in the summary JSON. **Save the GUID** —
-required for any future update import. On `import_status: "failed"` read
-`import_error` and consult the common error table.
+Step 11b records the sync under it, and a later update needs it. On
+`import_status: "failed"` read `import_error` and consult the common error table.
+
+**Update path.** Import the merged Model, never a rebuild. It carries the existing
+Model's `guid:` at the document root, so the import updates it in place.
+
+1. **R1 gate:** every `expr` row in the merge report's "Needs a decision" has the
+   user's approval (Step 10U.3).
+2. **Lint:** `ts tml lint --file ./merged/merged.model.tml`. Do not import until it
+   reports `"clean": true`.
+3. **Import:**
+
+   ```bash
+   ts tml import --file ./merged/merged.model.tml --no-create-new --profile {profile}
+   ```
+
+   Check that the response's status is OK and its GUID is `{guid}`.
 
 **Common import errors:** see
 [`ts-tml-import-gate.md` § 4](../../shared/schemas/ts-tml-import-gate.md#4-common-import-errors).
 
 ---
 
-### Step 11b: Verify Import
+### Step 11b: Verify Import and record the sync
 
 Follow [`ts-tml-import-gate.md` § 5](../../shared/schemas/ts-tml-import-gate.md#5-post-import-verification).
+
+Then record what Databricks proposed, so the next update has a base. Run it only if the
+import succeeded. It reads local files; there is no re-export.
+
+```bash
+# Update path:
+ts semantic record --next-base ./merged/next-base.json --model-guid {guid} \
+  --profile {profile} --org {org} --source-name {catalog}.{schema}.{view_name}
+
+# Create path, after the first import:
+ts semantic record --proposed ./tml_out/{model_name}.model.tml --identity summary.json \
+  --model-guid {model_guid} --profile {profile} --org {org} \
+  --source-name {catalog}.{schema}.{view_name}
+```
+
+It writes `~/.claude/semantic-sync/{profile}/{org}/{guid}.json` on this machine and
+prints its path. On the create path it refuses an identity that misses a formula;
+build-model's summary names each formula it writes. If the record fails, say so in the
+Step 12 report: the next update then merges two-way. A missing record does not block
+a sync.
 
 ---
 
@@ -919,8 +1107,10 @@ ts databricks verify \
 
 - `--translated` is Step 6's output, so a measure the converter skipped is reported, not
   failed.
-- `--model-tml` is the file Step 11 wrote; `--model-guid` is the GUID it returned. The
+- `--model-tml` is the file Step 11 imported; `--model-guid` is the Model's GUID. The
   command plans from the imported Model's export and fails if it differs from the file.
+  On the update path pass `./merged/merged.model.tml` and `{guid}`. A column renamed in
+  ThoughtSpot that the merge kept is reported `missing`: the check matches by display name.
 - `--dbx-profile` is the profile's `name` in `~/.claude/databricks-profiles.json` (Step 1),
   not its `dbx_profile` field.
 - `--cluster-tz` is the ThoughtSpot cluster's time zone; ask the user if it is not known

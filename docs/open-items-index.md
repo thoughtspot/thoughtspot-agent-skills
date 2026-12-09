@@ -5,7 +5,7 @@ Re-run to refresh: `python3 tools/validate/generate_open_items_index.py`
 
 ## Summary
 
-**246 total items** across 27 skills — **68 open**, 150 verified, 28 deferred
+**247 total items** across 27 skills — **69 open**, 150 verified, 28 deferred
 
 | Skill | Total | Open | Verified | Deferred |
 |---|---|---|---|---|
@@ -23,10 +23,10 @@ Re-run to refresh: `python3 tools/validate/generate_open_items_index.py`
 | ts-publish-orgs | 8 | **3** | 4 | 1 |
 | ts-convert-to-dbt | 18 | **2** | 16 | 0 |
 | ts-object-calendar-builder | 6 | **2** | 4 | 0 |
+| ts-convert-from-databricks-mv | 2 | **1** | 0 | 1 |
 | ts-convert-from-powerbi | 5 | **1** | 3 | 1 |
 | ts-security-columns | 6 | **1** | 5 | 0 |
 | ts-audit | 18 | **0** | 13 | 5 |
-| ts-convert-from-databricks-mv | 1 | **0** | 0 | 1 |
 | ts-convert-from-dbt | 21 | **0** | 19 | 2 |
 | ts-convert-to-snowflake-sv | 0 | **0** | 0 | 0 |
 | ts-link-semantic-layer | 10 | **0** | 5 | 5 |
@@ -36,6 +36,15 @@ Re-run to refresh: `python3 tools/validate/generate_open_items_index.py`
 | ts-object-model-agentql-query | 9 | **0** | 9 | 0 |
 | ts-object-set-manager | 9 | **0** | 9 | 0 |
 | ts-recipe-answer-period-comparison | 9 | **0** | 5 | 4 |
+
+## Open items by blocker
+
+### `live-ts` (1 items)
+
+| Skill | # | Title | Status |
+|---|---|---|---|
+| ts-convert-from-databricks-mv | #2 | Update mode: live merge round trip | OPEN |
+
 ### Untagged (68 items)
 
 Items without a `[needs: ...]` tag. Consider adding one to enable batch triage.

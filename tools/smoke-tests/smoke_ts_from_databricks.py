@@ -1,8 +1,12 @@
 #!/usr/bin/env python3
 """
-smoke_ts_from_databricks.py — live smoke test for ts-convert-from-databricks-mv.
+smoke_ts_from_databricks.py — smoke test for ts-convert-from-databricks-mv.
 
-Verifies the full path:
+Offline, always: checks that SKILL.md still describes the update path (Step 3.5, the
+merge with `ts semantic merge`, the record with `ts semantic record`, and the update
+import with `--no-create-new`, never a `build-model --existing-guid` rebuild).
+
+Live, with --dbx-profile and --mv-fqn, verifies the full path:
   1. Databricks auth (databricks CLI)
   2. List Metric Views in a catalog
   3. Fetch a known Metric View definition via DESCRIBE TABLE EXTENDED
@@ -14,6 +18,9 @@ Verifies the full path:
      build-model with --profile to import, verify, and clean up
 
 Usage:
+    # Offline SKILL.md checks only (no credentials):
+    python tools/smoke-tests/smoke_ts_from_databricks.py
+
     python tools/smoke-tests/smoke_ts_from_databricks.py \\
         --dbx-profile Production \\
         --mv-fqn "demo_qsr.prayansh.ecommerce_transactions_basic_sales_metrics_view"
@@ -54,7 +61,79 @@ from _common import (
     SmokeTestResult,
     load_dbx_profile, get_dbx_warehouse_id,
     databricks_sql, dbx_sql_rows,
+    skill_body,
 )
+
+REPO = Path(__file__).resolve().parents[2]
+SKILL_DIR = REPO / "agents" / "cli" / "ts-convert-from-databricks-mv"
+
+
+# ---------------------------------------------------------------------------
+# Offline: the SKILL.md text describes the update path
+# ---------------------------------------------------------------------------
+
+def _procedure() -> str:
+    """The SKILL.md body without its frontmatter and its Changelog, whose rows record
+    what earlier releases did (`--existing-guid` included)."""
+    return skill_body(SKILL_DIR / "SKILL.md").split("\n## Changelog", 1)[0]
+
+
+def _section(text: str, heading: str) -> str:
+    """The text from a `### {heading}` line to the next `### ` or `## ` heading."""
+    start = text.find(f"\n### {heading}")
+    if start < 0:
+        raise AssertionError(f"SKILL.md has no '### {heading}' heading")
+    rest = text[start + 1:]
+    ends = [i for i in (rest.find("\n### ", 1), rest.find("\n## ", 1)) if i > 0]
+    return rest[:min(ends)] if ends else rest
+
+
+def _check_step_3_5():
+    sec = _section(_procedure(), "Step 3.5")
+    assert "create or update" in sec.lower(), "Step 3.5 does not ask create or update"
+    for mode in ("**b**", "**a**", "**c**"):
+        assert mode in sec, f"Step 3.5 does not offer master mode {mode}"
+    assert "default" in sec.lower(), "Step 3.5 does not name the default mode"
+    assert "by name" in sec, "Step 3.5 does not say a Model is never matched by name"
+
+
+def _check_merge_and_record():
+    text = _procedure()
+    merge = [ln for ln in text.splitlines() if ln.lstrip().startswith("ts semantic merge")]
+    assert merge, "the update path never runs `ts semantic merge`"
+    # The command itself: from the first line that starts with it, to the blank line after.
+    block = text[text.find("\n" + merge[0]) + 1:].split("\n\n", 1)[0]
+    for flag in ("--source databricks", "--mode {mode}", "--profile {profile}",
+                 "--org {org}", "--output-dir ./merged"):
+        assert flag in block, f"`ts semantic merge` is missing {flag}"
+    assert "ts semantic record --next-base" in text, \
+        "the update path never records with `ts semantic record --next-base`"
+    assert "ts semantic record --proposed" in text, \
+        "the create path never records with `ts semantic record --proposed`"
+    assert (SKILL_DIR / "references" / "update-mode.md").is_file(), \
+        "references/update-mode.md is missing"
+    assert "references/update-mode.md" in text, "SKILL.md does not link update-mode.md"
+
+
+def _check_update_import():
+    text = _procedure()
+    sec = _section(text, "Step 11")
+    assert "--no-create-new" in sec, "Step 11's update import does not use --no-create-new"
+    assert "./merged/merged.model.tml" in sec, "Step 11 does not import the merged Model"
+    assert "--existing-guid" not in sec, "Step 11 still imports with --existing-guid"
+    # The only mention left is the instruction NOT to pass it ("without `--existing-guid`").
+    uses = text.count("--existing-guid") - text.count("without `--existing-guid`")
+    assert uses == 0, \
+        "SKILL.md still rebuilds with --existing-guid; an update merges instead"
+
+
+def run_offline_checks(r: SmokeTestResult) -> None:
+    r.step("SKILL.md: Step 3.5 asks create or update, and the master mode",
+           _check_step_3_5)
+    r.step("SKILL.md: update path runs ts semantic merge and ts semantic record",
+           _check_merge_and_record)
+    r.step("SKILL.md: update import uses --no-create-new, not --existing-guid",
+           _check_update_import)
 
 
 def _parse_mv_yaml(dbx_profile: str, mv_fqn: str) -> tuple[str, dict]:
@@ -375,9 +454,10 @@ def _run_import_leg(
 def main() -> int:
     parser = argparse.ArgumentParser(description=__doc__,
                                      formatter_class=argparse.RawDescriptionHelpFormatter)
-    parser.add_argument("--dbx-profile", required=True,
-                        help="Databricks profile name from ~/.claude/databricks-profiles.json")
-    parser.add_argument("--mv-fqn", required=True,
+    parser.add_argument("--dbx-profile", default=None,
+                        help="Databricks profile name from ~/.claude/databricks-profiles.json "
+                             "(with --mv-fqn: run the live leg)")
+    parser.add_argument("--mv-fqn", default=None,
                         help="Fully qualified Metric View name (catalog.schema.view)")
     parser.add_argument("--ts-profile", default=None,
                         help="ThoughtSpot profile name — required with --import-model")
@@ -395,9 +475,16 @@ def main() -> int:
 
     if args.import_model and (not args.ts_profile or not args.connection):
         parser.error("--import-model requires --ts-profile and --connection")
+    if (args.dbx_profile is None) != (args.mv_fqn is None):
+        parser.error("--dbx-profile and --mv-fqn go together: give both, or neither")
 
     r = SmokeTestResult()
     print(f"\nSmoke test: ts-convert-from-databricks-mv")
+    print("  -- Offline: SKILL.md update path --")
+    run_offline_checks(r)
+    if args.dbx_profile is None:
+        print("  (live leg skipped: give --dbx-profile and --mv-fqn to run it)")
+        return r.summary()
     print(f"  MV: {args.mv_fqn}")
     print()
 

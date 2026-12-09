@@ -1,11 +1,15 @@
-# Console and Report Templates — Steps 8A, 10, 10-FILE, 12
+# Console and Report Templates — Steps 8A, 10, 10U, 10-FILE, 12
 
-Reference detail for the console/report text emitted by **Step 8A — Discover
-and verify existing ThoughtSpot Table objects**, **Step 10 — Review
-checkpoint**, **Step 10-FILE — Output TML files (file-only mode)**, and
-**Step 12 — Produce summary report** in SKILL.md. The spine (what data feeds
-each field, when to show it, what happens on each user response) stays in
-SKILL.md — this file is what gets printed.
+The text SKILL.md prints at these steps:
+
+- **Step 8A:** discover and verify existing ThoughtSpot Table objects.
+- **Step 10:** review checkpoint.
+- **Step 10U:** update merge, the Step 10 variant for an update.
+- **Step 10-FILE:** output TML files (file-only mode).
+- **Step 12:** produce the summary report.
+
+SKILL.md keeps the spine: what feeds each field, when to show it, and what each answer does.
+This file is what gets printed.
 
 ---
 
@@ -62,6 +66,51 @@ Proceed with import?
   no   — cancel
   file — write TML files without importing (for environments where you lack
           DATAMANAGEMENT access, or to review the TML before committing)
+```
+
+---
+
+## Step 10U — Update merge review
+
+The Step 10 variant for the update path. The merge report's own layout is in
+[update-mode.md](update-mode.md) "The merge report"; print it as `ts semantic merge`
+wrote it to stderr, between the header and the prompt.
+
+```
+Update to import: {model_name} ({guid})
+Source: {catalog}.{schema}.{view_name} (Databricks Metric View v{version})
+Mode: {mode}   Base: {"last sync recorded" if has_base else "none: two-way merge"}
+Summary: {summary.needs_decision} need a decision, {summary.changes} change(s),
+         {summary.removals} removal(s), {summary.errors} error(s)
+
+{console report from ts semantic merge}
+
+If has_base is false and mode is b:
+  ⚠ No record of the last sync, so each difference reads "unknown origin".
+    Databricks' value replaces each ThoughtSpot edit listed above.
+    Rerun with mode c to keep those edits.
+
+Formula expressions (R1, approve each):
+  {item name}: current {current} → result {result}
+    Difference: {one line}
+
+Formulas skipped at translate time:
+  ⚠ {name}: OMITTED — {reason}                          # translated.json skipped[]
+
+Removals and their dependants:
+  ✓ {item key}: no dependants
+  ✗ {item key}: {n} dependant(s): {names}. Not removed until resolved.
+
+Mode a only, before --confirm-clear:
+  ⚠ Confirming clears {len(pending_clears)} value(s) Databricks does not supply,
+    including Spotter (turned off) and any table scope on the Metric View filter
+    (the filter then applies to every query). Override a row with take: current
+    to keep it.
+
+Override a row:  {item key} {property} current|proposed
+Confirm clears:  confirm   (mode a only)
+Done:            done      — import the merged Model
+Files only:      file      — keep ./merged/merged.model.tml, import nothing
 ```
 
 ---
