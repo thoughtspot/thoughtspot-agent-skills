@@ -114,7 +114,7 @@ are roughly ordered by value÷effort.
 | ~~BL-451~~ | ~~Smoke-test ALLOWLIST cites closed or unrelated BL items and `check_smoke_tests` passes~~ | DONE (2026-12-04) |
 | BL-460 | Tableau: unknown functions pass through verbatim and are dropped unreported — generic survivor catch | PARTIAL — catch + UNION done 2026-11-08 (ts-cli 0.211.0); remains: mappings after a live check, wrong-arity and nested-LOD survivors, RANK_*/RUNNING_* conversion, 2026-12-31 |
 | ~~BL-545~~ | ~~from-powerbi / from-qlik run `ts tml lint` and `ts tml import` with positional files, which both commands reject, so neither converter has a working lint gate~~ | DONE (2026-11-08) |
-| BL-599 | Qlik `Count(DISTINCT …)` inside a larger expression is emitted untranslated, marked Migrated | 2027-01-15 |
+| BL-599 | Qlik `Count(DISTINCT …)` inside a larger expression is emitted untranslated, marked Migrated (PARKED 2026-12-09: fix branch has one Blocker left; see BL-707) | 2027-01-31 |
 | ~~BL-553~~ | ~~Looker filtered `count_distinct` maps to `count_if` (counts rows, not distinct values)~~ | DONE (2026-12-04 — the PR that shipped `ts-convert-from-looker` 1.0.9) |
 | BL-554 | Snowflake SV parser drops every dimension when a view has a root-level LOD fact (PARKED 2026-12-09: fix branch has one Blocker left) | 2027-01-31 |
 | ~~BL-677~~ | ~~to-databricks-mv refuses every real `sql_*_op` pass-through (wrong names, one-arg form only); from-MV Models cannot round-trip~~ | DONE (2026-12-04, #786) |
@@ -123,6 +123,7 @@ are roughly ordered by value÷effort.
 | BL-678 | SV direct many-to-many relationships imported as MANY_TO_ONE — left-side measures fan out silently (PARKED 2026-12-09: needs redesign) | 2027-01-31 |
 | ~~BL-679~~ | ~~SV window PARTITION BY split on raw commas — an expression key becomes invented columns, reported TRANSLATED~~ | DONE (2026-12-04) |
 | BL-701 | SV `NON ADDITIVE BY` with more than one key keeps only the first key and reads the direction from the last — wrong balances, reported translated | 2026-12-31 |
+| BL-707 | Formula translators rewrite text inside string literals: `ts formula translate` collapses spacing and misreads `\'` in non-SQL dialects; Qlik `<>` → `!=` inside literals | 2026-12-31 |
 | BL-702 | from-Databricks-MV window `PARTITION BY` an expression becomes an invented column, reported translated (BL-679's defect in the MV converter) | 2026-12-31 |
 
 ### Tier 2 — Schedule soon
@@ -402,6 +403,7 @@ are roughly ordered by value÷effort.
 | BL-163 | Validator test coverage; Qlik smoke must fail on a missing fixture (needed before BL-428) | 2027-01-31 |
 | BL-697 | Tableau `agg ( if c then x else 0 )` becomes `agg_if` for sum, count, average and distinct count, changing the number with no review flag | 2026-12-31 |
 | BL-705 | SV `MEDIAN`, `STDDEV` or `VARIANCE` `OVER (PARTITION BY dim)` drops the aggregate and emits a malformed `group_aggregate`, reported translated | 2027-01-15 |
+| BL-706 | from-Databricks-MV `__MVREF_n__` placeholder is substituted inside string literals: a literal spelling one becomes a measure's formula, reported translated | 2027-01-15 |
 
 ### Tier 3 — Opportunistic
 
@@ -17453,6 +17455,10 @@ Each is a doc or template fix unless noted. None is known to produce a wrong num
 
 **Target:** 2027-01-15. *(Re-dated 2026-12-04: the 2026-11-30 target lapsed with the item not started; `qlik/functions.py` still anchors the distinct-count match to the whole measure. No change in scope.)*
 
+**Status: PARKED 2026-12-09.** A fix was built on local branch `fix/bl-599-qlik-nested-distinct` (four review rounds; not pushed). It lifts each `Count(DISTINCT …)` out of the measure, translates its argument, routes a two-argument `If` (or a `Null()` else) to `unique_count_if` and refuses any other else, refuses `&`, `TOTAL`, a nested aggregation or `Aggr` inside it, and adds a Qlik output check (`qlik/survivor.py`). Its last review found one Blocker, so it did not ship: on `ts formula translate`, the engine's comment scanner reads `\'` as an escaped quote, which Qlik, Tableau and DAX do not have, so after a literal ending in a backslash (`'C:\'`) the next literal's `/*` or `//` is stripped as a comment. With the branch's lift, `Count(DISTINCT If(Path = 'C:\' or Tag = '/*' or Tag = '*/', Code))` translates with a condition dropped, where main says NEEDS_REVIEW. The branch also introduced a loud Tableau regression (`CASE` then three or more whitespace characters before `WHEN` yields `( =`; fix: `\bCASE\b\s+(?!WHEN\b)(\S.*?)\s+WHEN\b` in `tableau/conditionals.py`) and claimed "every dialect" for a whitespace fix that applies to five. The literal-rewrite defects it found that are on main today are BL-707.
+
+**Branch-only leftovers to carry if resumed** (its own BL-700): Qlik `like`, `precedes`, `$(…)` and `//` are unchecked by the output guard; `&` → `concat` NULL semantics (ThoughtSpot `concat` is NULL on any NULL argument; Qlik's `&` is understood to read NULL as empty text, unverified) for row-level and Set Analysis `&`, the one item that can give a wrong number; an empty trailing `If` argument is dropped; unbalanced parentheses pass the guard; a `*/` inside a literal closes the review marker early; the Set Analysis path spells `unique count(` by hand (BL-563 names a stale line); and whether Qlik reads a bare `Total`, `All`, `Distinct` or `NoDistinct` as the qualifier where a field has that name is unverified. Resume from the branch (merge main first, drop its own BL-700 and BL-706, whose items are here and in BL-706/707 on main) or restart from this list. **Target:** 2027-01-31 (re-dated on parking).
+
 ## BL-553 — Looker: a `count_distinct` measure with `filters:` maps to `count_if`, which counts rows — DONE `Tier 1`
 
 **Filed:** 2026-11-11. **Source:** the 2026-11-08/11 fix wave (PRs #720–#725) and its reviews.
@@ -21205,3 +21211,24 @@ All four are reported translated. A quoted key also reaches the resolver with it
 **What.** `MEDIAN`, `STDDEV` or `VARIANCE` `OVER (PARTITION BY dim)` becomes `group_aggregate ( [ORDERS::AMOUNT] , [REGIONS::REGION] )` (`tools/ts-cli/ts_cli/sv_window.py:26-32`, the `_AGG_TO_GROUP` map; `:371-380`, the `group_*` path): the aggregate is dropped and a bare column is passed as the grouping, and the metric is reported translated. The documented form is `group_aggregate ( median ( x ) , { dim } , query_filters ( ) )` (`agents/shared/schemas/thoughtspot-formula-patterns.md:657`); `group_stddev` and `group_variance` exist (`:707-708`).
 
 **Do.** Add a regression test for each of the three functions first (a malformed formula today). Emit `group_stddev` / `group_variance` and the full `group_aggregate ( median ( … ) , { … } , query_filters ( ) )` form, or refuse until the form is verified live.
+
+## BL-706 — Databricks MV `__MVREF_n__` placeholder substituted inside string literals `Tier 2`
+
+**Filed:** 2026-12-09. **Source:** a review of the BL-599 fix branch (parked), found while checking the class of its placeholder-collision Blocker. Present on main. **Target:** 2027-01-15.
+
+**What.** `tools/ts-cli/ts_cli/databricks/mv_translate.py:483` replaces each `MEASURE(name)` with an identifier-shaped stand-in, `__MVREF_n__`, which is substituted back across the whole translated text through `_PLACEHOLDER_RE` (`:501`, applied at `:785`), string literals included. So `SUM(CASE WHEN source.REGION = '__MVREF_0__' THEN source.REVENUE END) + MEASURE(Rev)` translates with nothing skipped, to `sum ( if ( [FACT_ORDERS::REGION] = '( sum ( [FACT_ORDERS::REVENUE] ) )' ) then … )`: the comparison now tests a different string. A wrong value that nothing reports, on contrived input.
+
+**Do.** Use a NUL-delimited stand-in, as `sv_sql.py` does (`"\x00NULLIF0\x00"`), and refuse a source that holds a NUL. Add a regression test with the input above, and one with `__MVREF_0__` as a backtick-quoted column name.
+
+## BL-707 — Formula translators rewrite text inside string literals `Tier 1`
+
+**Filed:** 2026-12-09. **Source:** reviews of the BL-599 fix branch (parked); each case below was reproduced on main. **Target:** 2026-12-31.
+
+**What.** Three rewrites reach inside a string literal or a `[field name]` and change what a comparison tests, reported translated:
+
+1. **`ts formula translate` collapses spacing inside literals** for every dialect with comments (Snowflake, Databricks, DAX, Tableau, Qlik): `formula_translate/engine.py:48` runs `re.sub(r"[ \t]+", " ", …)` over the whole source, so `IF [Region] = 'a  b' THEN 1 END` (Tableau), `CASE WHEN region = 'a  b' THEN 1 END` (Snowflake) and `IF(T[Region] = "a  b", 1, 0)` (DAX) compare with `'a b'`, and `[Sales  Region]` becomes `[TABLE::Sales Region]`. It also raises the note "comments were removed before translating" when there was no comment. This undoes BL-611 for DAX on this command.
+2. **The engine's comment scanner reads `\'` as an escaped quote in every dialect** (`refs._QUOTED`, `refs.py:23`). Qlik, Tableau and DAX have no backslash escape, so after a literal ending in a backslash the next literal is read as code and a `/*` or `//` inside it is stripped.
+3. **Qlik `<>` → `!=` inside literals and field names** (`qlik/functions.py:350`, a whole-text `replace`): `If(Region = 'a<>b', 1, 0)` compares with `'a!=b'`.
+
+**Do.** (1) and (2): return the source unchanged when no comment is found; when one is, collapse only between the literal and `[ref]` spans the scanner keeps; give Qlik, Tableau and DAX the doubled-quote grammar Tableau's own pre-transform uses (`tableau/pre_transforms.py:28-30`; check DAX, where `'…'` is a table name), or refuse when a comment is found in a source with a backslash inside a literal. The parked BL-599 branch (`engine.py` in commit `72db541c`) has a tested version of the first half. (3): run the replace through `_map_code`, as the line above it does. A test per dialect with a double space, a tab and `<>` inside a literal.
+
