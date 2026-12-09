@@ -286,7 +286,7 @@ _USES_PLUMBING = ("actions/checkout@", "actions/setup-python@")
 #: pinned action and `with:` both, so another use of either action stays unaccounted.
 _LOCK = "agents/cli/ts-object-answer-chart-builder/helpers/package-lock.json"
 _EXACT_USES = {
-    "actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1": {
+    "actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce": {
         "node-version": "22", "cache": "npm", "cache-dependency-path": _LOCK},
     "actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9": {
         "path": "~/.cache/ms-playwright",
