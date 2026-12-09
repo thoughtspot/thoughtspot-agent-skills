@@ -102,6 +102,9 @@ I.e. "31 of 34 metrics convert exactly; 3 cumulative metrics need a link".
 Each converter already reports its unmapped constructs (`translate-formulas`, `dbt_metricflow.translate_metrics`, the Databricks unmapped report).
 Assessment only needs a common verdict field from each, not a new translator.
 
+The verdicts start from the lists in apache/ossie-converters PR #427, which sorts portable expressions into translated, refused, and accepted with a known difference.
+That known difference is string comparison: ThoughtSpot ignores case, so `=`, `IN` and `CONTAINS` on strings can match more rows, and the verdict is Approximate.
+
 **The platform capability matrix** says which ThoughtSpot query patterns each platform runs through a link.
 It lives in `agents/shared/mappings/semantic-capabilities.json`, with a generated Markdown view.
 Each row cites a case in the semantic backings suite of the (private) SpotQL test repo, and has one of three statuses:
