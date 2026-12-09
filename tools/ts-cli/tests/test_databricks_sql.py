@@ -627,8 +627,9 @@ measures:
         out = translate_metric_view(parse_metric_view(mv), {"source": "ORDERS"})
         skipped = {s["name"]: s["reason"] for s in out["skipped"]}
         assert "over an aggregate" in skipped["top_name_upper"]
-        # was sql_int_op ( "CAST({0} AS BIGINT)" , <the inlined sum> )
-        assert "over an aggregate" in skipped["revenue_whole"]
+        # native, as CAST(SUM(x) AS BIGINT) is (fix round 1, Important 2)
+        whole = {e["name"]: e["ts_expr"] for e in out["translated"]}["revenue_whole"]
+        assert whole.startswith("( if ( ( sum ( [ORDERS::AMOUNT] ) ) >= 0 ) then floor")
 
     @pytest.mark.parametrize("sql,ts", [
         ("UPPER(s)", 'sql_string_op ( "UPPER({0})" , [TRANSACTIONS::s] )'),
@@ -677,13 +678,50 @@ class TestDateAddUnitForm8b:
         with pytest.raises(UntranslatableError):
             t("DATE_ADD(day, 1, d)")
 
-    @pytest.mark.parametrize("sql,ts", [
-        ("DATE_ADD(order_date, 30)", "add_days ( [TRANSACTIONS::order_date] , 30 )"),
-        ("DATE_ADD(day, 30)", "add_days ( [TRANSACTIONS::day] , 30 )"),  # a column named day
-    ])
-    def test_two_argument_form_unchanged(self, sql, ts):
-        assert t(sql) == ts
+    def test_two_argument_form_reads_a_column_named_like_a_unit(self):
+        # its type is unknown, so it is cut to a date (fix round 1, Critical 1)
+        assert t("DATE_ADD(day, 30)") == "add_days ( date ( [TRANSACTIONS::day] ) , 30 )"
 
     def test_unknown_unit_is_refused(self):
         with pytest.raises(UntranslatableError, match="DATE_ADD"):
             t("DATE_ADD(fortnight, 1, order_date)")
+
+
+class TestTwoArgumentDateArithmetic8bR1:
+    """Task 8b fix round 1, Critical 1. Databricks DATE_ADD(d, n) and ADD_MONTHS(d, n)
+    return a DATE: a TIMESTAMP argument is cast to DATE first. ThoughtSpot's add_days /
+    add_months compile to CAST(d as TIMESTAMP) + n * INTERVAL '1 DAY' / '1 MONTH' (M2
+    dbx-date-006/007), which keeps the time of day, so a d not known to be a DATE is cut to
+    a date first: date ( d ) is CAST(… AS date) on a DATETIME and nothing on a DATE
+    (thoughtspot-formula-patterns.md, `date`)."""
+
+    @pytest.mark.parametrize("sql,ts", [
+        ("DATE_ADD(order_ts, 1)", "add_days ( date ( [TRANSACTIONS::order_ts] ) , 1 )"),
+        ("ADD_MONTHS(order_ts, 1)", "add_months ( date ( [TRANSACTIONS::order_ts] ) , 1 )"),
+        ("DATE_ADD(order_ts, -7)", "add_days ( date ( [TRANSACTIONS::order_ts] ) , - 7 )"),
+        ("DATE_ADD(CURRENT_TIMESTAMP(), 1)", "add_days ( date ( now ( ) ) , 1 )"),
+    ])
+    def test_a_value_of_unknown_type_is_cut_to_a_date(self, sql, ts):
+        assert t(sql) == ts
+
+    @pytest.mark.parametrize("sql,ts", [
+        ("DATE_ADD(CURRENT_DATE(), 1)", "add_days ( today ( ) , 1 )"),
+        ("DATE_ADD(DATE_ADD(order_ts, 1), 1)",
+         "add_days ( add_days ( date ( [TRANSACTIONS::order_ts] ) , 1 ) , 1 )"),
+        ("ADD_MONTHS(DATE_TRUNC('MONTH', order_ts), 1)",
+         "add_months ( start_of_month ( [TRANSACTIONS::order_ts] ) , 1 )"),
+    ])
+    def test_a_date_only_value_is_not_cut_again(self, sql, ts):
+        assert t(sql) == ts
+
+    @pytest.mark.parametrize("sql,ts", [
+        ("DATE_ADD(order_date, 30)", "add_days ( [TRANSACTIONS::order_date] , 30 )"),
+        ("ADD_MONTHS(order_date, 1)", "add_months ( [TRANSACTIONS::order_date] , 1 )"),
+    ])
+    def test_a_known_date_column_keeps_the_number_matched_form(self, sql, ts):
+        assert translate_sql_expr(sql, _date_resolver) == ts
+
+    def test_a_timestamp_column_is_cut_to_a_date_even_with_column_types(self):
+        assert translate_sql_expr("ADD_MONTHS(order_ts, 2)", _date_resolver) == (
+            "add_months ( date ( [TRANSACTIONS::order_ts] ) , 2 )")
+

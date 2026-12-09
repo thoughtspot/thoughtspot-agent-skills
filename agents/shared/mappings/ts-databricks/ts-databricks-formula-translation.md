@@ -166,9 +166,9 @@ Resolution:
 | `month_number(d)` | `EXTRACT(MONTH FROM d)` | `EXTRACT` form — same as `MONTH(d)` |
 | `day(d)` | `EXTRACT(DAY FROM d)` | `EXTRACT` form — same as `DAY(d)` |
 | `hour_of_day(ts)` | `EXTRACT(HOUR FROM ts)` | `EXTRACT` form — same as `HOUR(ts)` |
-| `add_days(d, n)` | `DATE_ADD(d, n)` | |
-| `add_months(d, n)` | `ADD_MONTHS(d, n)` | |
-| `add_days(d, n)` / `add_months(d, n)` | `DATE_ADD(unit, n, d)` (3 arguments) | From-direction only. The 3-argument form is a `timestampadd` synonym: it returns a TIMESTAMP and keeps the time of day ([date_add](https://docs.databricks.com/aws/en/sql/language-manual/functions/date_add3)). `DAY` → `add_days(d, n)` and `MONTH` → `add_months(d, n)` **only when `d` is a known DATE column** (`ts formula translate` with column types; the same rule as `DATEDIFF(DAY, …)`), where the 2-argument forms are number-matched (M2 `dbx-date-006`, `dbx-date-007`). Every other unit (`QUARTER`, `HOUR`, `WEEK`, `YEAR`, …) and any `d` of unknown type is **refused**: nothing shows `add_days` or `add_months` keeps the time of day. The MV converter has no column types, so it refuses every 3-argument form. **Fixed in task 8b:** the unit was resolved as a column (`DATE_ADD(day, 1, d)` → `add_days ( [T::day] , 1 , [T::d] )`, a malformed formula). Whether an identifier names a real column is not checked (`resolve_parts` has no column list) |
+| `add_days(d, n)` | `DATE_ADD(d, n)` | Databricks returns a DATE: a TIMESTAMP `d` is cast to DATE first ([date_add](https://docs.databricks.com/aws/en/sql/language-manual/functions/date_add)). ThoughtSpot's `add_days` compiles to `CAST(d as TIMESTAMP) + CAST(n as BIGINT) * INTERVAL '1 DAY'` (M2 `dbx-date-006`), which keeps the time of day. So from Databricks it is `add_days ( d , n )` only when `d` is a known DATE column (number-matched over a DATE column, M2) or a date-only call (`today`, `date`, `to_date`, `start_of_*`, and the `add_days` / `add_months` this translator emits); anything else is `add_days ( date ( d ) , n )`. `date ( )` is `CAST(… AS date)` on a DATETIME and nothing on a DATE. Not yet run live over a TIMESTAMP. **Fixed in task 8b (fix round 1):** `add_days ( d , n )` was emitted for every `d`, so over a TIMESTAMP `2024-01-05 13:45` plus 1 gave `2024-01-06 13:45` where the source gives `2024-01-06` |
+| `add_months(d, n)` | `ADD_MONTHS(d, n)` | As `DATE_ADD(d, n)`: Databricks returns a DATE ([add_months](https://docs.databricks.com/aws/en/sql/language-manual/functions/add_months)), and ThoughtSpot's `add_months` compiles to `CAST(d as TIMESTAMP) + CAST(n as BIGINT) * INTERVAL '1 MONTH'` (M2 `dbx-date-007`, number-matched over a DATE column). From Databricks: `add_months ( d , n )` over a known DATE column or a date-only call, else `add_months ( date ( d ) , n )` (task 8b, fix round 1) |
+| `add_days(d, n)` / `add_months(d, n)` | `DATE_ADD(unit, n, d)` (3 arguments) | From-direction only. The 3-argument form is a `timestampadd` synonym: it returns a TIMESTAMP and keeps the time of day ([date_add](https://docs.databricks.com/aws/en/sql/language-manual/functions/date_add3)). `DAY` → `add_days(d, n)` and `MONTH` → `add_months(d, n)` **only when `d` is a known DATE column** (`ts formula translate` with column types; the same rule as `DATEDIFF(DAY, …)`), where `add_days` and `add_months` are number-matched (M2 `dbx-date-006`, `dbx-date-007`, both over a DATE column). Every other unit (`QUARTER`, `HOUR`, `WEEK`, `YEAR`, …) and any `d` not known to be a DATE is **refused**. Over a TIMESTAMP, `add_days` keeps the time of day as `timestampadd` does (it compiles to `CAST(d as TIMESTAMP) + n * INTERVAL '1 DAY'`, M2), but whether the two agree across a daylight-saving change or at a month end is unverified. The MV converter has no column types, so it refuses every 3-argument form. **Fixed in task 8b:** the unit was resolved as a column (`DATE_ADD(day, 1, d)` → `add_days ( [T::day] , 1 , [T::d] )`, a malformed formula). Whether an identifier names a real column is not checked (`resolve_parts` has no column list) |
 | `sql_string_op("DATE_FORMAT({0}, 'fmt')", d)` | `DATE_FORMAT(d, fmt)` | Auto-translated pass-through — format literal baked into SQL template (ts-cli v0.50.0) |
 
 ### Conditional / Logic Functions
@@ -941,9 +941,16 @@ sub-day `DATE_TRUNC` over an aggregate. `UPPER(MAX(s))` was
 `sql_string_op ( "UPPER({0})" , max ( [T::s] ) )`; nothing in the repo shows what
 ThoughtSpot does with that. The check runs once, over the whole translated formula, so it
 covers every function emitted as a pass-through. `SUBSTRING`, `DATEDIFF(unit, …)` and
-`MONTHS_BETWEEN` refused this shape already. `CAST(SUM(x) AS BIGINT)` keeps its native
-sign-split `floor` / `ceil`; `CAST(MEASURE(m) AS BIGINT)`, which was a `sql_int_op` over the
-referenced measure, is now refused.
+`MONTHS_BETWEEN` refused this shape already. A reference counts as an aggregate too: a
+`MEASURE()` and a dimension whose formula is aggregated (an LOD window, or a dimension built
+on one), so `UPPER(cat_top)` over an LOD dimension `cat_top` is refused like
+`UPPER(MAX(s))`. A cast to `BIGINT` or `DECIMAL(p, s)` is not a pass-through over an
+aggregate: over any of these it gets the native form, as `CAST(SUM(x) AS BIGINT)` does.
+`BIGINT` truncates with the sign-split `floor` / `ceil`, `DECIMAL(p, s)` with `s > 0` is
+`round` to `s` places, and `DECIMAL(p, 0)` over an aggregate stays refused (it rounds half
+up, and has no exact native form). So `CAST(MEASURE(m) AS BIGINT)`,
+`CAST(MEASURE(a) / MEASURE(b) AS DECIMAL(10,2))` and `CAST(cat_total AS BIGINT)` translate
+natively (task 8b, fix round 1).
 
 | Databricks SQL (in MV expr) | ThoughtSpot formula |
 |---|---|

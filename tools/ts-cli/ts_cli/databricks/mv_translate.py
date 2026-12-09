@@ -31,6 +31,7 @@ from ts_cli.databricks.mv_latest_period import (
     PASSTHROUGH_NOTE, names_in, references, translate_latest_period_flag, whole_table_lods)
 from ts_cli.databricks.mv_lod_grain import refuse_aggregates_over_lods
 from ts_cli.databricks.mv_sql import UntranslatableError, translate_sql_expr
+from ts_cli.formula_common import expr_is_aggregated
 from ts_cli.sql_forms import sqlf_aggregate_window_values
 from ts_cli.formula_text import string_case_note
 from ts_cli.formula_week import week_start_note
@@ -121,6 +122,11 @@ _DIM_REFS: ContextVar[dict[str, str]] = ContextVar("_DIM_REFS", default={})
 #: as that dimension (it shadows a same-named source column), so it is refused, never
 #: read as the column (BL-629).
 _SKIPPED = "\0skipped"
+#: The references (``[formula_X]``) of this run's dimensions whose formula is aggregated:
+#: an LOD (``group_aggregate``) or one built on it. The resolver hands this set out as
+#: ``metric_refs``, so a pass-through or CAST over one is judged as over an aggregate
+#: (task 8b, fix round 1). Filled in place by ``_register_dimension``.
+_AGG_DIM_REFS: ContextVar[set[str]] = ContextVar("_AGG_DIM_REFS", default=frozenset())
 
 
 def visible_dims() -> dict[str, str]:
@@ -168,6 +174,7 @@ def make_resolver(tables: dict, scalars: list[dict] | None = None,
             return dim_ref
         table, column = resolve_parts(tables, path)
         return f"[{table}::{column}]"
+    resolve.metric_refs = _AGG_DIM_REFS.get()  # type: ignore[attr-defined]
     return resolve
 
 
@@ -510,11 +517,12 @@ def translate_metric_view(parsed: dict, tables: dict, *,
     """Translate a parse-mv result. Content failures -> skipped[]; only a
     malformed tables map raises (ValueError -> command exit 1)."""
     tables = normalize_tables(tables)
-    token = _DIM_REFS.set({})
+    token, agg_token = _DIM_REFS.set({}), _AGG_DIM_REFS.set(set())
     try:
         return _translate_metric_view(parsed, tables, allow_row_lag)
     finally:
         _DIM_REFS.reset(token)
+        _AGG_DIM_REFS.reset(agg_token)
 
 
 def _refuse_skipped_earlier_dimension(dim: dict, parsed: dict,
@@ -585,6 +593,9 @@ def _register_dimension(dim: dict, by_name: dict, skip_names: set, visible: dict
     entry = by_name[dim["name"]]
     ref = dimension_ref(entry)
     visible.setdefault(key, ref)
+    agg_refs, ts_expr = _AGG_DIM_REFS.get(), entry.get("ts_expr") or ""
+    if expr_is_aggregated(ts_expr) or any(r in ts_expr for r in agg_refs):
+        agg_refs.add(ref)
     partitioned = dim["kind"] == "lod_window" and dim["partition_by"]
     if partitioned or any(r in (entry.get("ts_expr") or "") for r in lod_refs):
         lod_refs.add(ref)

@@ -1486,3 +1486,93 @@ measures:
     def test_formula_is_unchanged(self, out):
         entry = {e["name"]: e for e in out["translated"]}["west_orders"]
         assert entry["ts_expr"] == "sum ( if ( [ORDERS::REGION] = 'abc' ) then 1 else 0 )"
+
+
+class TestAggregateThroughReferences8bR1:
+    """Task 8b fix round 1. Important 1: an LOD dimension is a group_aggregate, so a
+    reference to it ([formula_X]) is an aggregate; a row-level pass-through over it is
+    refused like its inline form. Important 2: a CAST to BIGINT or DECIMAL over a MEASURE()
+    reference gets the native form its inline twin gets, not a refusal."""
+
+    MV = """
+version: 1.1
+source: cat.sch.orders
+dimensions:
+  - name: cat
+    expr: source.CAT
+  - name: region_lc
+    expr: LOWER(source.REGION)
+  - name: cat_total
+    expr: SUM(source.AMOUNT) OVER (PARTITION BY source.CAT)
+  - name: cat_top
+    expr: MAX(source.NAME) OVER (PARTITION BY source.CAT)
+  - name: cat_share
+    expr: cat_total / 100
+  - name: cat_total_int
+    expr: CAST(cat_total AS BIGINT)
+  - name: cat_total_dec
+    expr: CAST(cat_total AS DECIMAL(10,2))
+  - name: cat_share_int
+    expr: CAST(cat_share AS BIGINT)
+  - name: cat_top_upper
+    expr: UPPER(cat_top)
+  - name: cat_top_a
+    expr: cat_top LIKE 'A%'
+  - name: region_upper
+    expr: UPPER(region_lc)
+measures:
+  - name: revenue
+    expr: SUM(source.AMOUNT)
+  - name: orders
+    expr: COUNT(1)
+  - name: rev_whole
+    expr: CAST(MEASURE(revenue) AS BIGINT)
+  - name: rev_dec
+    expr: CAST(MEASURE(revenue) AS DECIMAL(10,2))
+  - name: aov
+    expr: CAST(MEASURE(revenue) / MEASURE(orders) AS DECIMAL(10,2))
+  - name: rev_whole_inline
+    expr: CAST(SUM(source.AMOUNT) AS BIGINT)
+  - name: aov_inline
+    expr: CAST(SUM(source.AMOUNT) / COUNT(1) AS DECIMAL(10,2))
+"""
+
+    @pytest.fixture(scope="class")
+    @classmethod
+    def out(cls):
+        from ts_cli.databricks.mv_parse import parse_metric_view
+        from ts_cli.databricks.mv_translate import translate_metric_view
+        res = translate_metric_view(parse_metric_view(cls.MV), {"source": "ORDERS"})
+        return ({e["name"]: e["ts_expr"] for e in res["translated"]},
+                {e["name"]: e["reason"] for e in res["skipped"]})
+
+    @pytest.mark.parametrize("name", ["cat_top_upper", "cat_top_a"])
+    def test_pass_through_over_an_lod_reference_is_refused(self, out, name):
+        assert "over an aggregate" in out[1][name]
+
+    @pytest.mark.parametrize("name,ref", [
+        ("cat_total_int", "[formula_Cat Total]"),
+        ("cat_share_int", "[formula_Cat Share]"),   # built on an LOD dimension
+    ])
+    def test_bigint_cast_of_an_lod_reference_is_native(self, out, name, ref):
+        assert out[0][name] == (
+            f"( if ( {ref} >= 0 ) then floor ( {ref} ) else ceil ( {ref} ) )")
+
+    def test_decimal_cast_of_an_lod_reference_is_native(self, out):
+        assert out[0]["cat_total_dec"] == "round ( [formula_Cat Total] , 0.01 )"
+
+    def test_pass_through_over_a_row_level_reference_still_translates(self, out):
+        assert out[0]["region_upper"] == (
+            'sql_string_op ( "UPPER({0})" , [formula_Region Lc] )')
+
+    def test_casts_over_measure_references_get_their_inline_twins_form(self, out):
+        # the same native form; cross-measure inlining brackets each MEASURE() it substitutes
+        sum_ = "sum ( [ORDERS::AMOUNT] )"
+        assert out[0]["rev_whole_inline"] == (
+            f"( if ( {sum_} >= 0 ) then floor ( {sum_} ) else ceil ( {sum_} ) )")
+        assert out[0]["rev_whole"] == (
+            f"( if ( ( {sum_} ) >= 0 ) then floor ( ( {sum_} ) ) else ceil ( ( {sum_} ) ) )")
+        assert out[0]["rev_dec"] == f"round ( ( {sum_} ) , 0.01 )"
+        assert out[0]["aov_inline"] == f"round ( ( {sum_} / count ( 1 ) ) , 0.01 )"
+        assert out[0]["aov"] == f"round ( ( ( {sum_} ) / ( count ( 1 ) ) ) , 0.01 )"
+

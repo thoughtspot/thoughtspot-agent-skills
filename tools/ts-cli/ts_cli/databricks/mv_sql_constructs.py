@@ -19,8 +19,8 @@ from __future__ import annotations
 import re
 
 from ts_cli.formula_common import CAST_MAP_LOAD_BEARING, CAST_REFUSED, CAST_TYPES_WIDENING
-from ts_cli.sql_forms import (sqlf_if_chain, SQLF_DIV_MARK, sqlf_rounded_cast, sqlf_safe_divide_form,
-                               sqlf_trunc_toward_zero)
+from ts_cli.sql_forms import (sqlf_if_chain, SQLF_DIV_MARK, sqlf_resolver_is_aggregated,
+                               sqlf_rounded_cast, sqlf_safe_divide_form, sqlf_trunc_toward_zero)
 
 
 # Keywords that can never continue a NOT operand: boolean connectors plus
@@ -182,7 +182,7 @@ def _construct_cast(cur, resolver) -> str:
     params = _cast_params(cur)
     cur.expect_op(")")
     inner = inner_units[0] if len(inner_units) == 1 else f"( {' '.join(inner_units)} )"
-    special = _cast_64bit_or_decimal(type_name, params, inner)
+    special = _cast_64bit_or_decimal(type_name, params, inner, resolver)
     if special is not None:
         return special
     if type_name in _CAST_TEXT:
@@ -217,10 +217,10 @@ _DATE_VALUED_RE = re.compile(
 _COLUMN_REF_RE = re.compile(r"^\[[^\[\]]+::[^\[\]]+\]$")
 
 
-def _is_date_valued_call(inner: str) -> bool:
-    """One call to a date-valued function whose closing bracket ends the text."""
+def _is_date_valued_call(inner: str, pattern: re.Pattern = _DATE_VALUED_RE) -> bool:
+    """One call to a date-valued function (``pattern``) whose closing bracket ends the text."""
     bare = _strip_outer_parens(inner)
-    if not _DATE_VALUED_RE.match(bare):
+    if not pattern.match(bare):
         return False
     depth = 0
     for i, ch in enumerate(bare):
@@ -299,7 +299,7 @@ _CAST_64BIT = frozenset({"BIGINT", "LONG"})
 _CAST_DECIMAL = frozenset({"DECIMAL", "DEC", "NUMERIC"})
 
 
-def _cast_64bit_or_decimal(type_name: str, params: list[str], inner: str):
+def _cast_64bit_or_decimal(type_name: str, params: list[str], inner: str, resolver=None):
     """The casts whose exact form is not in the shared CAST map, or None.
 
     * ``BIGINT`` / ``LONG`` (BL-359): row-level, the warehouse's own 64-bit cast
@@ -309,9 +309,13 @@ def _cast_64bit_or_decimal(type_name: str, params: list[str], inner: str):
       ``DECIMAL(10, 0)`` (``CAST(2.5 AS DECIMAL)`` = 3, live 2026-10-07) — so it is not the
       widening no-op the shared map lists it as. ``s = 0`` is an integral cast like BIGINT;
       ``s > 0`` is ``sql_forms.sqlf_rounded_cast``.
+
+    "Aggregate" includes a ``MEASURE()`` placeholder and a reference to an aggregated
+    dimension (``sqlf_resolver_is_aggregated``), so ``CAST(MEASURE(m) AS BIGINT)`` gets the
+    native form ``CAST(SUM(x) AS BIGINT)`` does (task 8b, fix round 1).
     """
     from ts_cli.databricks.mv_sql import UntranslatableError
-    from ts_cli.formula_common import expr_is_aggregated
+    expr_is_aggregated = sqlf_resolver_is_aggregated(resolver)
     if type_name in _CAST_DECIMAL:
         p = params[0] if params else "10"
         s = int(params[1]) if len(params) > 1 else 0

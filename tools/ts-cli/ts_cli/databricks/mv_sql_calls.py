@@ -10,12 +10,15 @@ vendored this module into one shared namespace (no longer required — see the p
 """
 from __future__ import annotations
 
+import re
+
 from ts_cli.formula_common import (
     UntranslatableError,
     expr_is_aggregated,
     sql_passthrough_call,
 )
-from ts_cli.sql_forms import sqlf_mod, sqlf_plain_division, sqlf_scaled_floor_ceil
+from ts_cli.sql_forms import (sqlf_mod, sqlf_plain_division, sqlf_scaled_floor_ceil,
+                               sqlf_unwrap_conditional)
 
 
 def _mvc_arity(name: str, args: list[str], allowed: tuple[int, ...]) -> None:
@@ -85,6 +88,35 @@ def mvc_last_day(name: str, args: list[str], resolver=None) -> str:
     """``last_day(d)`` -> the day before the next month's first (a DATE, as in Databricks)."""
     _mvc_arity(name, args, (1,))
     return f"add_days ( add_months ( start_of_month ( {args[0]} ) , 1 ) , -1 )"
+
+
+#: A value with no time of day in this translator's output: ThoughtSpot's date functions, and
+#: add_days / add_months, which it emits only over a DATE (``mvc_date_shift``, a known DATE
+#: column, ``today ( )``, ``start_of_month``), so cutting one again with date ( ) is redundant.
+_DATE_ONLY_CALL_RE = re.compile(
+    r"^(today|date|to_date|start_of_(week|month|quarter|year)|add_days|add_months) \(")
+
+
+def mvc_date_shift(fn: str, args: list[str], resolver=None) -> str:
+    """``add_days`` / ``add_months`` for the 2-argument ``DATE_ADD`` / ``ADD_MONTHS``.
+
+    Databricks returns a DATE: a TIMESTAMP argument is cast to DATE first. ThoughtSpot's
+    functions compile to ``CAST(d as TIMESTAMP) + n * INTERVAL '1 DAY'`` (``'1 MONTH'``; M2
+    run, dbx-date-006/007), which keeps the time of day. So a ``d`` not known to be a DATE
+    (``resolver.date_only_refs``, set from column types) is cut with ``date ( d )``:
+    ``CAST(… AS date)`` on a DATETIME, nothing on a DATE (thoughtspot-formula-patterns.md).
+    """
+    from ts_cli.databricks.mv_sql_constructs import _is_date_valued_call
+    d, n = (sqlf_unwrap_conditional(a) for a in args)
+    known = args[0].strip() in (getattr(resolver, "date_only_refs", ()) or ())
+    if not known and not _is_date_valued_call(args[0], _DATE_ONLY_CALL_RE):
+        d = f"date ( {d} )"
+    return f"{fn} ( {d} , {n} )"
+
+
+def mvc_add_months(name: str, args: list[str], resolver=None) -> str:
+    _mvc_arity(name, args, (2,))
+    return mvc_date_shift("add_months", args, resolver)
 
 
 def mvc_passthrough(op: str):

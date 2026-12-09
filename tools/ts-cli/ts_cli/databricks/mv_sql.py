@@ -56,7 +56,9 @@ from ts_cli.formula_text import (
     sql_trig_to_ts,
 )
 from ts_cli.databricks.mv_sql_calls import (
+    mvc_add_months,
     mvc_bround,
+    mvc_date_shift,
     mvc_concat_ws,
     mvc_floor_ceil,
     mvc_instr,
@@ -354,9 +356,8 @@ _RENAME = {
     # day_number_of_week is a silent wrong number — see _DBX_WEEKDAY below.
     "WEEKOFYEAR": "week_number_of_year",
     "DAYOFYEAR": "day_number_of_year", "DATE": "date",
-    # DATE_ADD deliberately not here (task 8b): its 3-argument unit form must not resolve
-    # the unit as a column — see _call_date_add.
-    "ADD_MONTHS": "add_months",
+    # DATE_ADD and ADD_MONTHS deliberately not here (task 8b): a TIMESTAMP argument
+    # needs date ( ), and DATE_ADD's unit is not a column — _call_date_add, mvc_add_months.
     "SUM": "sum", "AVG": "average", "MIN": "min", "MAX": "max",
     "COUNT": "count", "STDDEV": "stddev", "VARIANCE": "variance",
     "MEDIAN": "median",
@@ -497,7 +498,7 @@ _EXACT_FORM_CALLS = {"MONTHS_BETWEEN": _call_months_between,
                      "CEILING": mvc_floor_ceil, "TRY_DIVIDE": mvc_try_divide,
                      "NVL2": mvc_nvl2, "TRUNC": mvc_trunc, "LAST_DAY": mvc_last_day,
                      "BROUND": mvc_bround, "INSTR": mvc_instr, "CONCAT_WS": mvc_concat_ws,
-                     "TO_DATE": mvc_to_date_expr, "MOD": mvc_mod,
+                     "TO_DATE": mvc_to_date_expr, "MOD": mvc_mod, "ADD_MONTHS": mvc_add_months,
                      # BL-364 — radians on both sides (formula_text.sql_trig_to_ts)
                      "SIN": _call_trig, "COS": _call_trig, "TAN": _call_trig,
                      "ASIN": _call_trig, "ACOS": _call_trig, "ATAN": _call_trig,
@@ -515,7 +516,7 @@ EXACT_FORM_EMITS = {"MONTHS_BETWEEN": ("sql_double_op",),
                     "LAST_DAY": ("add_days", "add_months", "start_of_month"),
                     "BROUND": ("sql_double_op",), "INSTR": ("sql_int_op",),
                     "CONCAT_WS": ("sql_string_op",), "TO_DATE": ("sql_date_op",),
-                    "MOD": ("mod", "sql_double_op"),
+                    "MOD": ("mod", "sql_double_op"), "ADD_MONTHS": ("add_months", "date"),
                     "SIN": ("sin",), "COS": ("cos",), "TAN": ("tan",), "ASIN": ("asin",),
                     "ACOS": ("acos",), "ATAN": ("atan",), "COT": ("tan",),
                     "ATAN2": ("sql_double_op",), "DEGREES": ("sql_double_op",),
@@ -824,13 +825,17 @@ _DATE_ADD_NATIVE = {"DAY": "add_days", "MONTH": "add_months"}
 
 
 def _call_date_add(name: str, cur: _Cursor, resolver) -> str:
-    """DATE_ADD(d, n) -> add_days(d, n). The 3-argument DATE_ADD(unit, n, d) is timestampadd:
-    a TIMESTAMP that keeps the time of day (docs.databricks.com/aws/en/sql/language-manual/
-    functions/date_add3). Its unit was resolved as a column (``add_days ( [T::day] , 1 ,
-    [T::d] )``, task 8b); it is read as a unit now, and translated only for DAY or MONTH
-    over a known DATE column (``date_only_refs``, as DATEDIFF DAY is): over a TIMESTAMP
-    nothing shows add_days or add_months keeps the time of day. Anything else is refused;
-    the MV converter knows no column types, so it refuses every 3-argument form."""
+    """DATE_ADD(d, n) returns a DATE -> add_days, with d cut to a date unless it is a known
+    DATE column (mv_sql_calls.mvc_date_shift: add_days keeps the time of day, M2).
+    The 3-argument DATE_ADD(unit, n, d) is timestampadd: a TIMESTAMP that keeps the time of
+    day (docs.databricks.com/aws/en/sql/language-manual/functions/date_add3). Its unit was
+    resolved as a column (``add_days ( [T::day] , 1 , [T::d] )``, task 8b); it is read as a
+    unit now. Over a known DATE column (``date_only_refs``, as DATEDIFF DAY), DAY and MONTH
+    are add_days / add_months, number-matched over a DATE (M2). Over a TIMESTAMP add_days
+    also keeps the time (CAST(d as TIMESTAMP) + n * INTERVAL '1 DAY'), but whether that
+    equals timestampadd across a DST change or at a month end is unverified, so anything
+    else is refused; the MV converter knows no column types, so it refuses every
+    3-argument form."""
     start = cur.i
     kind, text = cur.peek()
     if kind == "ident" and text.upper() in _DATE_ADD_UNITS and cur.peek(1) == ("op", ","):
@@ -848,7 +853,7 @@ def _call_date_add(name: str, cur: _Cursor, resolver) -> str:
         cur.i = start  # two arguments: the first is a column named like a unit
     args = _call_args(cur, resolver)
     _need(args, 2, name)
-    return _emit("add_days", args)
+    return mvc_date_shift("add_days", args, resolver)
 
 
 def _call_nullif(name: str, args: list[str]) -> str:
