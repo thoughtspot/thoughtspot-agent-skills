@@ -1649,3 +1649,216 @@ measures:
         assert out[0]["any_cat_cast"] == (
             f"( if ( ( {lod} ) >= 0 ) then floor ( ( {lod} ) ) else ceil ( ( {lod} ) ) )")
 
+
+
+class TestDimensionValueKinds8bR3:
+    """Task 8b fix round 3. A dimension is classified on its expression with string literals,
+    sql_*_op templates and [ … ] names blanked, never its raw text, and two questions are kept
+    apart: does it CONTAIN an aggregate (a row-level pass-through over it is refused, fix 3),
+    and is its value CONSTANT PER GROUP (an LOD dimension, or one computed from LOD dimensions
+    and literals alone; only these pass the ANY_VALUE()/MEASURE() gate). A row-level dimension
+    that mixes a column with an LOD reference contains an aggregate but varies within a group."""
+
+    MV = """
+version: 1.1
+source: cat.sch.orders
+dimensions:
+  - name: qty
+    expr: source.QTY
+  - name: cat_total
+    expr: SUM(source.AMOUNT) OVER (PARTITION BY source.CAT)
+  - name: cat_share
+    expr: cat_total / 100
+  - name: cat_alias
+    expr: cat_total
+  - name: latest_d
+    expr: MAX(source.D) OVER ()
+  - name: qty_plus_cat
+    expr: source.QTY + cat_total
+  - name: amt_share
+    expr: source.AMOUNT / cat_total
+  - name: big_cat
+    expr: cat_total > 1000
+  - name: qty_if_big
+    expr: CASE WHEN big_cat THEN source.QTY ELSE 0 END
+  - name: is_latest
+    expr: source.D = latest_d
+  - name: label
+    expr: CONCAT(source.REGION, ' count (all)')
+  - name: cnt2
+    expr: source.`Count (Orders)` * 2
+  - name: label_up
+    expr: UPPER(label)
+  - name: label_like
+    expr: label LIKE 'a%'
+  - name: cnt2_up
+    expr: UPPER(CONCAT(cnt2, 'x'))
+  - name: cnt2_mod
+    expr: MOD(cnt2, 7)
+  - name: latest_mod
+    expr: MOD(CASE WHEN is_latest THEN source.AMOUNT ELSE 0 END, 7)
+  - name: qpc_up
+    expr: UPPER(CONCAT(qty_plus_cat, 'x'))
+measures:
+  - name: revenue
+    expr: SUM(source.AMOUNT)
+  - name: m01
+    expr: CAST(ANY_VALUE(qty_plus_cat) AS BIGINT)
+  - name: m02
+    expr: CAST(ANY_VALUE(qty_plus_cat) AS DECIMAL(10,2))
+  - name: m03
+    expr: CAST(ANY_VALUE(amt_share) AS DECIMAL(10,4))
+  - name: m04
+    expr: CAST(ANY_VALUE(qty_if_big) AS BIGINT)
+  - name: m05
+    expr: CAST(ANY_VALUE(cnt2) AS BIGINT)
+  - name: m06
+    expr: ANY_VALUE(qty_plus_cat)
+  - name: m07
+    expr: ANY_VALUE(amt_share)
+  - name: m08
+    expr: ANY_VALUE(qty_if_big)
+  - name: m09
+    expr: ANY_VALUE(is_latest)
+  - name: m10
+    expr: ANY_VALUE(label)
+  - name: m11
+    expr: ANY_VALUE(cnt2)
+  - name: m12
+    expr: ANY_VALUE(qty_plus_cat) + 1
+  - name: m13
+    expr: SUM(source.AMOUNT) * ANY_VALUE(amt_share)
+  - name: m14
+    expr: MEASURE(revenue) / ANY_VALUE(qty_if_big)
+  - name: m15
+    expr: CASE WHEN ANY_VALUE(is_latest) THEN MEASURE(revenue) ELSE 0 END
+  - name: m16
+    expr: MEASURE(qty) + 1
+  - name: m17
+    expr: MEASURE(qty_plus_cat)
+  - name: k01
+    expr: ANY_VALUE(cat_total)
+  - name: k02
+    expr: ANY_VALUE(cat_share)
+  - name: k03
+    expr: MEASURE(revenue) / ANY_VALUE(cat_total)
+  - name: k04
+    expr: CAST(ANY_VALUE(cat_total) AS BIGINT)
+  - name: k05
+    expr: ANY_VALUE(cat_alias)
+  - name: k06
+    expr: ANY_VALUE(latest_d)
+"""
+    LOD = "group_aggregate ( sum ( [ORDERS::AMOUNT] ) , { [ORDERS::CAT] } , query_filters ( ) )"
+
+    @pytest.fixture(scope="class")
+    @classmethod
+    def out(cls):
+        from ts_cli.databricks.mv_parse import parse_metric_view
+        from ts_cli.databricks.mv_translate import translate_metric_view
+        res = translate_metric_view(parse_metric_view(cls.MV), {"source": "ORDERS"})
+        return ({e["name"]: e["ts_expr"] for e in res["translated"]},
+                {e["name"]: e["reason"] for e in res["skipped"]})
+
+    @pytest.mark.parametrize("name,call", [
+        ("m01", "ANY_VALUE(qty_plus_cat)"), ("m02", "ANY_VALUE(qty_plus_cat)"),
+        ("m03", "ANY_VALUE(amt_share)"), ("m04", "ANY_VALUE(qty_if_big)"),
+        ("m05", "ANY_VALUE(cnt2)"), ("m06", "ANY_VALUE(qty_plus_cat)"),
+        ("m07", "ANY_VALUE(amt_share)"), ("m08", "ANY_VALUE(qty_if_big)"),
+        ("m09", "ANY_VALUE(is_latest)"), ("m10", "ANY_VALUE(label)"),
+        ("m11", "ANY_VALUE(cnt2)"), ("m12", "ANY_VALUE(qty_plus_cat)"),
+        ("m13", "ANY_VALUE(amt_share)"), ("m14", "ANY_VALUE(qty_if_big)"),
+        ("m15", "ANY_VALUE(is_latest)"), ("m16", "MEASURE(qty)"),
+        ("m17", "MEASURE(qty_plus_cat)"),
+    ])
+    def test_a_dimension_that_varies_within_a_group_is_refused(self, out, name, call):
+        assert name not in out[0], out[0].get(name)
+        reason = out[1][name]
+        assert reason.startswith(f"{call} of a row-level dimension"), reason
+        assert "can differ between the rows of a group" in reason
+        if call.startswith("MEASURE"):
+            assert "ANY_VALUE" not in reason  # names the function the user wrote
+
+    def test_an_lod_dimension_or_one_built_from_lods_alone_translates_as_before(self, out):
+        lod = self.LOD
+        assert out[0]["k01"] == f"( {lod} )"
+        assert out[0]["k02"] == "( [formula_Cat Total] / 100 )"
+        assert out[0]["k03"] == f"( sum ( [ORDERS::AMOUNT] ) ) / ( {lod} )"
+        assert out[0]["k04"] == (
+            f"( if ( ( {lod} ) >= 0 ) then floor ( ( {lod} ) ) else ceil ( ( {lod} ) ) )")
+        assert out[0]["k05"] == "( [formula_Cat Total] )"
+        assert out[0]["k06"] == "( group_aggregate ( max ( [ORDERS::D] ) , { } , { } ) )"
+
+    def test_aggregate_looking_text_no_longer_classes_a_dimension_as_aggregated(self, out):
+        # Minor A: a literal (' count (all)'), a bracketed name (Count (Orders)) and the
+        # BL-638 flag's sql_bool_op template (… MAX(D) …) are not aggregates
+        assert out[0]["label_up"] == 'sql_string_op ( "UPPER({0})" , [formula_Label] )'
+        assert out[0]["label_like"] == "sql_bool_op ( \"{0} LIKE 'a%'\" , [formula_Label] )"
+        assert out[0]["cnt2_up"] == (
+            "sql_string_op ( \"UPPER({0})\" , concat ( [formula_Cnt2] , 'x' ) )")
+        assert out[0]["cnt2_mod"] == 'sql_double_op ( "MOD({0}, 7)" , [formula_Cnt2] )'
+        assert out[0]["latest_mod"] == (
+            'sql_double_op ( "MOD({0}, 7)" , '
+            "( if ( [formula_Is Latest] ) then [ORDERS::AMOUNT] else 0 ) )")
+
+    def test_a_dimension_holding_an_lod_reference_still_counts_as_aggregated(self, out):
+        # round 1, Important 1: a row-level pass-through over it stays refused
+        assert "qpc_up" not in out[0]
+        assert out[1]["qpc_up"].startswith("UPPER over an aggregate")
+
+    def test_build_model_end_to_end_offline(self, tmp_path):
+        """parse-mv -> translate-formulas -> build-model through the CLI, --tables auto, no
+        profile: a refused measure is in skipped[] and absent from the Model TML."""
+        import json as _json
+
+        import yaml
+        from typer.testing import CliRunner
+
+        from ts_cli.cli import app
+        mv = tmp_path / "mv.yaml"
+        mv.write_text(self.MV)
+        runner = CliRunner()
+        steps = [
+            ["databricks", "parse-mv", str(mv), "-o", str(tmp_path / "parsed.json")],
+            ["databricks", "translate-formulas", "-i", str(tmp_path / "parsed.json"),
+             "-o", str(tmp_path / "translated.json"), "-t", "auto"],
+            ["databricks", "build-model", "-p", str(tmp_path / "parsed.json"),
+             "-t", str(tmp_path / "translated.json"), "--tables", "auto",
+             "-n", "M", "-o", str(tmp_path / "out")],
+        ]
+        for args in steps:
+            res = runner.invoke(app, args)
+            assert res.exit_code == 0, (args[1], res.output)
+        translated = _json.loads((tmp_path / "translated.json").read_text())
+        skipped = {s["name"] for s in translated["skipped"]}
+        assert {"m01", "m06", "m09", "m15"} <= skipped
+        model = yaml.safe_load((tmp_path / "out" / "M.model.tml").read_text())["model"]
+        names = {c["name"] for c in model["columns"]}
+        assert {"M01", "M06", "M09", "M15"}.isdisjoint(names)
+        assert {"K01", "K04", "Qty Plus Cat", "Is Latest"} <= names
+
+    @pytest.mark.parametrize("text,const,want", [
+        ("group_aggregate ( sum ( [T::A] ) , { [T::C] } , query_filters ( ) )", (), True),
+        ("[formula_Cat Total] / 100", ("[formula_Cat Total]",), True),
+        ("[T::Q] + [formula_Cat Total]", ("[formula_Cat Total]",), False),
+        ("( if ( [formula_Big] ) then [T::Q] else 0 )", ("[formula_Big]",), False),
+        ('sql_bool_op ( "{0} = (SELECT MAX(D) FROM x)" , [T::D] )', (), False),
+        ("[T::Q]", (), False),
+        ("1 + 2", (), False),
+        ("group_aggregate ( sum ( [T::A] ) , { } , { }", (), False),  # does not close
+    ])
+    def test_constant_per_group(self, text, const, want):
+        from ts_cli.formula_text import ts_constant_per_group
+        assert ts_constant_per_group(text, const) is want
+
+    @pytest.mark.parametrize("text,agg,want", [
+        ("concat ( [T::R] , ' count (all)' )", (), False),
+        ("[T::Count (Orders)] * 2", (), False),
+        ('sql_bool_op ( "{0} = (SELECT MAX(D) FROM x)" , [T::D] )', (), False),
+        ("[T::Q] + [formula_Cat Total]", ("[formula_Cat Total]",), True),
+        ("concat ( '[formula_Cat Total]' , [T::R] )", ("[formula_Cat Total]",), False),
+        ("max ( [T::Q] )", (), True),
+    ])
+    def test_text_is_aggregated_reads_past_literals_templates_and_names(self, text, agg, want):
+        from ts_cli.formula_text import ts_text_is_aggregated
+        assert ts_text_is_aggregated(text, agg) is want

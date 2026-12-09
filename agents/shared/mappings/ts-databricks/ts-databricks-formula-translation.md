@@ -661,7 +661,7 @@ expressions using `MEASURE()` and `ANY_VALUE()`.
 | Databricks MV `expr` | ThoughtSpot formula |
 |---|---|
 | `MEASURE(measure_name)` | `[measure_name]` |
-| `ANY_VALUE(dimension_name)` | The LOD dimension's formula, inlined in brackets, when `dimension_name` is an LOD dimension (a `group_aggregate`) or a dimension built on one. **Refused** over a row-level dimension (a column, or a computed dimension with no aggregate): Databricks returns one value per group, but the inlined row value would be summed, a different number whenever a group has more than one row. It was inlined that way until task 8b, fix round 2. |
+| `ANY_VALUE(dimension_name)` | The dimension's formula, inlined in brackets, only when the dimension's value is constant per group: an LOD dimension (a window aggregate, emitted as `group_aggregate`) or a dimension computed from LOD dimensions and literals alone (`cat_total / 100`), so every column reference in its formula sits inside a `group_aggregate`. **Refused** for any other dimension, because its value can differ between the rows of a group: a column (`qty`), a computed dimension (`qty * 2`), one that mixes a column with an LOD dimension (`source.QTY + cat_total`, `source.AMOUNT / cat_total`, `CASE WHEN big_cat THEN source.QTY ELSE 0 END`), and the latest-period flag (`source.D = latest_d`, BL-638). Databricks returns one value per group, but the inlined value would be summed over the group's rows. The formula is read with its string literals, `sql_*_op` templates and `[ … ]` names blanked, so `' count (all)'` or a column named `Count (Orders)` does not read as an aggregate. `MEASURE(dimension_name)` follows the same rule. It was inlined over any dimension until task 8b, fix round 2, and over one holding an LOD reference or aggregate-looking text until fix round 3. |
 | `MEASURE(a) / ANY_VALUE(b)` | `[a] / [b]` |
 
 **Live-verified 2026-07-09 across query grain** (see
@@ -944,7 +944,10 @@ covers every function emitted as a pass-through. `SUBSTRING`, `DATEDIFF(unit, �
 `MONTHS_BETWEEN` refused this shape already. A reference counts as an aggregate too: a
 `MEASURE()` and a dimension whose formula is aggregated (an LOD window, or a dimension built
 on one), so `UPPER(cat_top)` over an LOD dimension `cat_top` is refused like
-`UPPER(MAX(s))`. A cast to `BIGINT` or `DECIMAL(p, s)` is not a pass-through over an
+`UPPER(MAX(s))`. A dimension's formula is read with its string literals, `sql_*_op`
+templates and `[ … ]` names blanked, so `CONCAT(REGION, ' count (all)')`, a column named
+`Count (Orders)` and the BL-638 latest-period flag are row-level, not aggregated (task 8b,
+fix round 3). A cast to `BIGINT` or `DECIMAL(p, s)` is not a pass-through over an
 aggregate: over any of these it gets the native form, as `CAST(SUM(x) AS BIGINT)` does.
 `BIGINT` truncates with the sign-split `floor` / `ceil`, `DECIMAL(p, s)` with `s > 0` is
 `round` to `s` places, and `DECIMAL(p, 0)` over an aggregate stays refused (it rounds half
@@ -1020,7 +1023,7 @@ natively (task 8b, fix round 1).
 | `MAX(x) OVER ()` as a dimension (whole table) | `group_aggregate ( max ( [x] ) , { } , { } )` — search-filter-blind, model-filter-aware (BL-635; live-verified 2026-11-26) |
 | A dimension `x = <MAX(…) OVER () dimension>` | `sql_bool_op ( "{0} = (SELECT MAX(…) FROM <source fqn> WHERE <MV filter>)" , [x] )` — never the `group_aggregate` comparison, whose SQL is wrong (BL-638; live-verified 2026-11-26) |
 | `MEASURE(name)` | `[name]` — cross-measure reference |
-| `ANY_VALUE(name)` | The LOD dimension's formula, inlined — dimension reference from a measure; an LOD dimension or one built on it only. **Refused** over a row-level dimension (a column, or a computed dimension with no aggregate): Databricks returns one value per group, but the inlined row value would be summed, a different number whenever a group has more than one row. It was inlined that way until task 8b, fix round 2. |
+| `ANY_VALUE(name)` | The dimension's formula, inlined — dimension reference from a measure; only for a dimension whose value is constant per group: an LOD dimension (a window aggregate) or one computed from LOD dimensions and literals alone. **Refused** for any other dimension (a column, a computed dimension, one mixing a column with an LOD dimension, the BL-638 latest-period flag), whose value can differ between the rows of a group: Databricks returns one value per group, but the inlined value would be summed over the group's rows. `MEASURE(name)` of a dimension follows the same rule. The full rule is in "Cross-Measure References", from-direction table (task 8b, fix rounds 2-3). |
 | `MEASURE(a) / ANY_VALUE(b)` | `[a] / [b]` — cross-measure ratio |
 | `(SELECT MAX(dt) FROM <MV source> WHERE c)` | `group_aggregate ( max ( if ( c ) then [dt] else null ) , { } , { } )` — see "Scalar Subqueries over the MV Source" |
 | `(SELECT ... FROM ...)` (any other shape) | **Untranslatable** — subquery; log in Unmapped Report |

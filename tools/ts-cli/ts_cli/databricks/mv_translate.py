@@ -31,9 +31,8 @@ from ts_cli.databricks.mv_latest_period import (
     PASSTHROUGH_NOTE, names_in, references, translate_latest_period_flag, whole_table_lods)
 from ts_cli.databricks.mv_lod_grain import refuse_aggregates_over_lods
 from ts_cli.databricks.mv_sql import UntranslatableError, translate_sql_expr
-from ts_cli.formula_common import expr_is_aggregated
 from ts_cli.sql_forms import sqlf_aggregate_window_values
-from ts_cli.formula_text import string_case_note
+from ts_cli.formula_text import string_case_note, ts_constant_per_group, ts_text_is_aggregated
 from ts_cli.formula_week import week_start_note
 from ts_cli.databricks.mv_window_translate import translate_window_measure
 
@@ -122,11 +121,17 @@ _DIM_REFS: ContextVar[dict[str, str]] = ContextVar("_DIM_REFS", default={})
 #: as that dimension (it shadows a same-named source column), so it is refused, never
 #: read as the column (BL-629).
 _SKIPPED = "\0skipped"
-#: The references (``[formula_X]``) of this run's dimensions whose formula is aggregated:
-#: an LOD (``group_aggregate``) or one built on it. The resolver hands this set out as
-#: ``metric_refs``, so a pass-through or CAST over one is judged as over an aggregate
-#: (task 8b, fix round 1). Filled in place by ``_register_dimension``.
+#: The references (``[formula_X]``) of this run's dimensions whose formula CONTAINS an
+#: aggregate: an LOD (``group_aggregate``), or a formula using one, row-level or not. The
+#: resolver hands this set out as ``metric_refs``, so a pass-through or CAST over one is
+#: judged as over an aggregate (task 8b, fix round 1). Filled in place by
+#: ``_register_dimension``, which reads the formula with its literals, templates and
+#: names blanked (fix round 3).
 _AGG_DIM_REFS: ContextVar[set[str]] = ContextVar("_AGG_DIM_REFS", default=frozenset())
+#: The subset whose value is CONSTANT PER GROUP: an LOD dimension, or one computed from LOD
+#: dimensions and literals alone (``ts_constant_per_group``). Only these pass the
+#: ANY_VALUE()/MEASURE() gate in ``_inline_and_translate`` (task 8b, fix round 3).
+_CONST_DIM_REFS: ContextVar[set[str]] = ContextVar("_CONST_DIM_REFS", default=frozenset())
 
 
 def visible_dims() -> dict[str, str]:
@@ -518,11 +523,13 @@ def translate_metric_view(parsed: dict, tables: dict, *,
     malformed tables map raises (ValueError -> command exit 1)."""
     tables = normalize_tables(tables)
     token, agg_token = _DIM_REFS.set({}), _AGG_DIM_REFS.set(set())
+    const_token = _CONST_DIM_REFS.set(set())
     try:
         return _translate_metric_view(parsed, tables, allow_row_lag)
     finally:
         _DIM_REFS.reset(token)
         _AGG_DIM_REFS.reset(agg_token)
+        _CONST_DIM_REFS.reset(const_token)
 
 
 def _refuse_skipped_earlier_dimension(dim: dict, parsed: dict,
@@ -593,9 +600,11 @@ def _register_dimension(dim: dict, by_name: dict, skip_names: set, visible: dict
     entry = by_name[dim["name"]]
     ref = dimension_ref(entry)
     visible.setdefault(key, ref)
-    agg_refs, ts_expr = _AGG_DIM_REFS.get(), entry.get("ts_expr") or ""
-    if expr_is_aggregated(ts_expr) or any(r in ts_expr for r in agg_refs):
-        agg_refs.add(ref)
+    ts_expr = entry.get("ts_expr") or ""
+    if ts_text_is_aggregated(ts_expr, _AGG_DIM_REFS.get()):
+        _AGG_DIM_REFS.get().add(ref)
+    if ts_constant_per_group(ts_expr, _CONST_DIM_REFS.get()):
+        _CONST_DIM_REFS.get().add(ref)
     partitioned = dim["kind"] == "lod_window" and dim["partition_by"]
     if partitioned or any(r in (entry.get("ts_expr") or "") for r in lod_refs):
         lod_refs.add(ref)
@@ -788,6 +797,8 @@ def _inline_and_translate(m, parsed, tables, by_name, skip_names,
         return translate_window_measure(m, parsed["dimensions"], tables, allow_row_lag)
     entry = translate_measure(m, tables)
     refs = entry["inlined_refs"]
+    calls = [c.group(1).upper() for c in _MEASURE_SUB_RE.finditer(
+        mask_string_literals(strip_sql_comments(m["expr"])))]  # as _prepare_cross_measure
 
     def substitute(match: re.Match) -> str:
         ref = refs[int(match.group(1))]
@@ -796,13 +807,15 @@ def _inline_and_translate(m, parsed, tables, by_name, skip_names,
                 f"references '{ref}', which was skipped or does not exist")
         ref_entry = by_name[ref]
         if ref_entry.get("role") == "dimension" and \
-                dimension_ref(ref_entry) not in _AGG_DIM_REFS.get():
-            # task 8b, fix round 2: the inlined row value would be summed
+                dimension_ref(ref_entry) not in _CONST_DIM_REFS.get():
+            # task 8b, fix rounds 2-3: the inlined value would be summed over the rows
             raise UntranslatableError(
-                f"ANY_VALUE({ref}) of a row-level dimension has no exact ThoughtSpot form: "
-                "Databricks returns one value per group, but the inlined row value would be "
-                "summed. ANY_VALUE translates only over an LOD dimension (a group_aggregate) "
-                "or one built on it")
+                f"{calls[int(match.group(1))]}({ref}) of a row-level dimension (its value "
+                "can differ between the rows of a group) has no exact ThoughtSpot form: "
+                "Databricks returns one value per group, but the inlined value would be "
+                "summed over the group's rows. A dimension translates here only when it is "
+                "an LOD dimension (a window aggregate) or is computed from LOD dimensions "
+                "and literals alone")
         return f"( {_inline_text(ref_entry)} )"
 
     entry["ts_expr"] = sqlf_aggregate_window_values(

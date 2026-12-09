@@ -10,7 +10,7 @@ from __future__ import annotations
 
 import re
 
-from ts_cli.formula_common import UntranslatableError, sql_passthrough_call
+from ts_cli.formula_common import UntranslatableError, expr_is_aggregated, sql_passthrough_call
 # ---------------------------------------------------------------------------
 # ThoughtSpot string literals and `a * b / c` grouping (BL-365)
 # ---------------------------------------------------------------------------
@@ -235,6 +235,49 @@ def ts_row_passthroughs(text: str) -> list[tuple[str, str, list[str]]]:
             if parts:
                 found.append((word, parts[0], parts[1:]))
     return found
+
+
+# ---------------------------------------------------------------------------
+# What a formula's value is per group (task 8b, fix round 3)
+# ---------------------------------------------------------------------------
+
+def ts_code_text(text: str, *, names: bool = True) -> str:
+    """``text`` with each string literal and ``sql_*_op`` template blanked (``''``, ``""``)
+    and, with ``names``, each ``[ … ]`` reference's contents, so a literal ``'count (all)'``,
+    a template's ``MAX(D)`` or a column named ``Count (Orders)`` does not read as a call."""
+    blank = {"sq": "''", "dq": '""', "ref": "[]" if names else None}
+    return "".join(blank.get(kind) or tok for kind, tok, _s, _e in _ts_scan(text))
+
+
+def ts_text_is_aggregated(text: str, agg_refs=()) -> bool:
+    """True when ``text`` calls an aggregate outside its literals, templates and names, or
+    names one of ``agg_refs`` (references to formulas already found aggregated)."""
+    if expr_is_aggregated(ts_code_text(text)):
+        return True
+    named = ts_code_text(text, names=False)
+    return any(r in named for r in agg_refs)
+
+
+def ts_constant_per_group(text: str, const_refs=()) -> bool:
+    """True when ``text`` is built from ``group_aggregate ( … )`` calls, references in
+    ``const_refs`` (formulas already found constant per group) and literals alone, with at
+    least one of the first two. Its value is then the same on every row of a group; any other
+    ``[ … ]`` reference can differ between them."""
+    toks = [t for t in _ts_scan(text) if t[0] not in ("ws", "comment")]
+    found, depth, skip_to = False, 0, None
+    for i, (kind, tok, _s, _e) in enumerate(toks):
+        if skip_to is not None:  # inside a group_aggregate ( … ): skip to its close
+            depth += {"(": 1, ")": -1}.get(tok, 0) if kind == "op" else 0
+            skip_to = None if depth == 0 else skip_to
+            continue
+        if kind == "word" and tok.lower() == "group_aggregate" \
+                and toks[i + 1:i + 2] and toks[i + 1][:2] == ("op", "("):
+            found, skip_to, depth = True, i, 0
+        elif kind == "ref":
+            if tok not in const_refs:
+                return False
+            found = True
+    return found and skip_to is None
 
 
 # ---------------------------------------------------------------------------
