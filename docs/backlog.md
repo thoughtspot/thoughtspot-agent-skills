@@ -116,10 +116,10 @@ are roughly ordered by value÷effort.
 | ~~BL-545~~ | ~~from-powerbi / from-qlik run `ts tml lint` and `ts tml import` with positional files, which both commands reject, so neither converter has a working lint gate~~ | DONE (2026-11-08) |
 | BL-599 | Qlik `Count(DISTINCT …)` inside a larger expression is emitted untranslated, marked Migrated | 2027-01-15 |
 | ~~BL-553~~ | ~~Looker filtered `count_distinct` maps to `count_if` (counts rows, not distinct values)~~ | DONE (2026-12-04 — the PR that shipped `ts-convert-from-looker` 1.0.9) |
-| BL-554 | Snowflake SV parser drops every dimension when a view has a root-level LOD fact | 2026-12-31 |
+| BL-554 | Snowflake SV parser drops every dimension when a view has a root-level LOD fact (PARKED 2026-12-09: fix branch has one Blocker left) | 2026-12-31 |
 | ~~BL-677~~ | ~~to-databricks-mv refuses every real `sql_*_op` pass-through (wrong names, one-arg form only); from-MV Models cannot round-trip~~ | DONE (2026-12-04, #786) |
 | BL-676 | MV count or sum of a literal over a partitioned LOD dimension translates and counts groups, not rows | 2026-12-31 |
-| BL-678 | SV direct many-to-many relationships imported as MANY_TO_ONE — left-side measures fan out silently | 2026-12-31 |
+| BL-678 | SV direct many-to-many relationships imported as MANY_TO_ONE — left-side measures fan out silently (PARKED 2026-12-09: needs redesign) | 2026-12-31 |
 | ~~BL-679~~ | ~~SV window PARTITION BY split on raw commas — an expression key becomes invented columns, reported TRANSLATED~~ | DONE (2026-12-04) |
 | BL-701 | SV `NON ADDITIVE BY` with more than one key keeps only the first key and reads the direction from the last — wrong balances, reported translated | 2026-12-31 |
 | BL-702 | from-Databricks-MV window `PARTITION BY` an expression becomes an invented column, reported translated (BL-679's defect in the MV converter) | 2026-12-31 |
@@ -17474,6 +17474,14 @@ Each is a doc or template fix unless noted. None is known to produce a wrong num
 
 **Target:** 2026-12-31. *(Re-dated 2026-12-04: the 2026-11-30 target lapsed with the item not started; `parse_sv_ddl` is untouched since #508 and no test covers a root-level LOD fact. The refuse-loudly option is small. No change in scope.)*
 
+**Status: PARKED 2026-12-09.** A fix was built on local branch `fix/bl-554-sv-lod-fact-dimensions` (two review rounds; not pushed). It rebuilt the SV parser on the shared Snowflake lexer (`sql_forms`), added a `ddl-structure` lint check and refused LOD consumers (`ts_cli/sv_lod.py`). Its last re-review found, so it did not ship:
+
+- **Blocker:** a comment between a clause keyword and its `(` (`dimensions /* x */ (`, `metrics -- x` then `(`) still hides the whole block with nothing reported; the regexes in `snowflake_ops._top_level_clause_spans` / `_top_level_match` and `sv_parse._EXTENSION_RE` match `keyword\s*\(` on raw text. Blank comments with `_lex` before those scans (~12 lines, tried by the reviewer).
+- **Should-fix:** update mode (Mode C) never runs the new LOD stop, so refused entries are reported as removed and dropped from the existing Model (with BL-319); LOD names matched by name only refuse a physical column of the same name (`orders.AMOUNT` vs LOD `AMOUNT`) and function names (`YEAR`); a `NON ADDITIVE BY` order column naming an LOD is still translated as a column; a CA extension whose JSON fails to parse is dropped silently, and the branch's `\"` decoding newly reaches that path.
+- **Leftovers:** an LOD inside a metric is skipped without naming BL-543; `_skip_string_literal` in `sv_window.py:44-56` handles `''` only; a quoted LOD name is read as `null`; Step 12.5 has no rule for verified queries naming a refused entry; `escape_comment` (`sv_build_sv.py:71-73`) does not escape `\`.
+
+Resume from that branch (merge main first) or restart from this list.
+
 ## BL-555 — `build_answer` emits no axis encoding for SCATTER, BUBBLE, WATERFALL, PARETO, CANDLESTICK, WHISKER_SCATTER `Tier 2`
 
 **Filed:** 2026-11-11. **Source:** the 2026-11-08/11 fix wave (PRs #720–#725) and its reviews.
@@ -20891,6 +20899,8 @@ and test both examples above.
 **What.** Snowflake's 2026-11-13 Preview lets a semantic-view relationship reference columns that are not a key on the other table, deduplicated as many-to-many (`orders(promo_code) REFERENCES promotions(promo_code)`). `sv_build_model._collect_joins` (:297-303) hard-codes `MANY_TO_ONE` / `LEFT_OUTER` for every relationship and never checks that the right side is a declared key, so left-side measures double-count with no warning. ThoughtSpot rejects MANY_TO_MANY joins (14528, BL-397). For Power BI and Sisense the maintainer chose to omit the join and flag it NEEDS REVIEW, pointing at a warehouse bridge table. Not live-verified.
 
 **Do.** When a relationship's `to_cols` are not the to-table's `primary key` or a `unique` set, flag NEEDS REVIEW and emit no join. Document the case in `ts-from-snowflake-rules.md` (join mapping, ~:1000-1041). Unit test that the gate fires.
+
+**Status: PARKED 2026-12-09.** A gate was built on local branch `fix/bl-678-sv-many-to-many` (not pushed). Its review found four Blockers, so it did not ship: the gate dropped joins added in Steps 7 and 7.5; a table left with no join still emitted its cross-table formulas; update mode (Mode C) silently removed a live join; and a key matched by name was ambiguous. Needs a redesign, not a fix round. Same class, three more docs still teach `MANY_TO_MANY`, which ThoughtSpot rejects (14528, I20): `agents/cli/ts-convert-from-snowflake-sv/references/step-7-join-discovery.md:94`, `agents/cli/ts-convert-from-looker/SKILL.md:408` with `references/step-6-model-joins.md:121`, and `agents/cli/ts-convert-from-tableau/references/step-5-tml-generation.md:223`.
 
 ## BL-679 — SV window PARTITION BY is split on raw commas: an expression key becomes invented columns — DONE `Tier 1`
 
