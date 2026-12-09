@@ -34,7 +34,7 @@ def test_a_script_with_code_is_refused_and_a_comment_only_one_is_not():
 
 
 def test_comment_markers_inside_strings_cannot_empty_a_script():
-    # naive stripping only ever removes MORE, and the string's opening quote survives
+    # a marker inside a string comes after the string's opening quote, which always survives
     assert script_problem('var u = "http://x"; widget.on("beforequery", f);')
     assert script_problem('"/*"; widget.on("beforequery", f); "*/"')
 
@@ -47,6 +47,8 @@ def test_a_block_comment_marker_inside_a_line_comment_cannot_hide_code():
     assert script_problem("/* a // b */ widget.on('beforequery', f);")
     assert script_problem("/* a // b */\n// c /* d\n") is None
     assert script_problem("/*\n line\n*/\n// x\n") is None
+    for end in ("\r", "\r\n", "\u2028", "\u2029"):
+        assert script_problem("// x /*" + end + _BEFOREQUERY), repr(end)
 
 
 def test_widget_script_rewriting_the_query_makes_the_tile_needs_review():

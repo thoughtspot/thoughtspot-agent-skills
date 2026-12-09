@@ -21255,3 +21255,14 @@ A sibling: a literal `'__MVREF_1__'` in a measure with one `MEASURE(Rev)` raises
 
 **Do.** Check Qlik's NULL rule for `&` in a Qlik app. If it reads NULL as empty, wrap each non-literal operand (`ifnull ( x , '' )`) in every Qlik `&` path, record the rule in the mapping doc, and add tests with a NULL operand.
 
+
+## BL-709 — Sisense comment-strip review leftovers `Tier 3`
+
+**Filed:** 2026-12-09. **Source:** pr-ready review and angle-9 audit of the `_strip_comments` fix (`fix/sisense-script-comment-strip`). **Target:** 2027-01-31.
+
+**What.** Two leftovers that change no verdict today:
+
+1. `tools/ts-cli/ts_cli/tableau/verify.py:222` normalises a formula with `re.sub(r"//[^\n]*", "", expr)`: it strips `//` comments only, ignores `/* */` blocks, and is not aware of literals or references, so `[http://site]` is cut to `[http:`. It only feeds the Step 6 fidelity gate's similarity score, and both sides are cut the same way, so the impact is low.
+2. `tools/ts-cli/ts_cli/sisense/allowlist.py` keeps its own naive stripper rather than a shared one. That is deliberate: `refs.comment_pattern` and `sql_forms.strip_sql_comments` end a `//` comment at `\n` only, so reusing either would reopen the CR / U+2028 hole. A shared JavaScript-aware helper would let it refuse fewer scripts; optional.
+
+**Do.** Switch `verify.py` to `tableau/pre_transforms.strip_comments` and add a test with a `//` inside a bracketed reference. Revisit item 2 only if a second JavaScript stripper appears.

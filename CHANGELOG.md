@@ -6,7 +6,7 @@ Skill-level changes are tracked in each skill's own `## Changelog` section.
 ---
 
 ## 2026-12-09
-- fix: `ts sisense build-liveboard --target-model` reads a widget or dashboard script's comments in one left-to-right pass. Block comments were stripped before line comments, so a `/*` inside a `//` comment (`// calls /api/v1/*`) swallowed every line after it, and a script that rewrites the query passed the refusal as comment-only. Such a script is now NEEDS REVIEW.
+- fix: `ts sisense parse` and `ts sisense build-liveboard --target-model` read a widget or dashboard script's comments in one left-to-right pass. Block comments were stripped before line comments, so a `/*` inside a `//` comment (`// calls /api/v1/*`) swallowed every line up to the next `*/`, or to the end of the script, and a script whose only code sat there passed the refusal as comment-only. Such a script is now NEEDS REVIEW (`parse` lists it under `unsupported`).
 - chore: bump ts-cli to v0.230.4
 
 ## 2026-12-04
