@@ -348,13 +348,33 @@ class TestCast:
         result = translate_sql_expr("CAST(a.X AS INTEGER)", _resolve)
         assert result == "to_integer ( [A::X] )"
 
-    def test_cast_varchar(self):
-        result = translate_sql_expr("CAST(a.X AS VARCHAR)", _resolve)
-        assert result == "to_string ( [A::X] )"
+    @pytest.mark.parametrize("src", [
+        "CAST(a.AMOUNT AS VARCHAR)", "CAST(a.ORDER_DATE AS VARCHAR)",
+        "CAST(a.X AS STRING)", "CAST(a.X AS TEXT)", "CAST(a.X AS CHAR)",
+        "CAST(a.X AS VARCHAR(10))", "TRY_CAST(a.X AS VARCHAR)",
+        "CAST(SUM(a.AMOUNT) AS VARCHAR)",
+    ])
+    def test_cast_to_string_is_refused(self, src):
+        # task 8b, trap 11: it was to_string, which ThoughtSpot rejects on a DATE or text
+        # value and whose rendering of a number is unverified against Snowflake's cast
+        with pytest.raises(UntranslatableError, match="to_string"):
+            translate_sql_expr(src, _resolve)
 
     def test_cast_float(self):
         result = translate_sql_expr("CAST(a.X AS FLOAT)", _resolve)
         assert result == "to_double ( [A::X] )"
+
+    @pytest.mark.parametrize("fn", ["CAST", "TRY_CAST"])
+    @pytest.mark.parametrize("target", ["TIMESTAMP", "TIMESTAMP_NTZ", "TIMESTAMP_LTZ",
+                                        "TIMESTAMP_TZ", "DATETIME"])
+    def test_cast_to_timestamp_is_refused(self, fn, target):
+        # task 8b, trap 11: it was to_date, which drops the time of day
+        with pytest.raises(UntranslatableError, match="time of day"):
+            translate_sql_expr(f"{fn}(a.ORDER_TS AS {target})", _resolve)
+
+    def test_cast_to_date_still_translates(self):
+        assert translate_sql_expr("CAST(a.ORDER_TS AS DATE)", _resolve) == \
+            "to_date ( [A::ORDER_TS] )"
 
     def test_try_cast(self):
         result = translate_sql_expr("TRY_CAST(a.X AS INTEGER)", _resolve)

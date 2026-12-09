@@ -34,8 +34,8 @@ from __future__ import annotations
 import pytest
 
 from ts_cli.databricks.mv_sql import translate_sql_expr as dbx_translate
-from ts_cli.formula_common import (CAST_MAP_LOAD_BEARING, CAST_TYPES_WIDENING,
-                                   UntranslatableError)
+from ts_cli.formula_common import (CAST_MAP_LOAD_BEARING, CAST_REFUSED,
+                                   CAST_TYPES_WIDENING, UntranslatableError)
 from ts_cli.sv_sql import translate_sql_expr as sf_translate
 
 
@@ -98,3 +98,22 @@ def test_unknown_cast_target_fails_loudly_in_both_engines():
     for name, translate in (("snowflake", sf_translate), ("databricks", dbx_translate)):
         with pytest.raises(UntranslatableError):
             translate("CAST(x AS GEOGRAPHY)", _resolver)
+
+
+@pytest.mark.parametrize("sql_type", sorted(CAST_REFUSED))
+def test_refused_cast_is_refused_in_both_engines(sql_type):
+    """Task 8b: a cast with no exact ThoughtSpot form is refused with its reason, in both
+    engines — never mapped to the nearest function (TIMESTAMP was to_date)."""
+    for name, translate in (("snowflake", sf_translate), ("databricks", dbx_translate)):
+        with pytest.raises(UntranslatableError, match=CAST_REFUSED[sql_type][:30]):
+            translate(f"CAST(SUM(x) AS {sql_type})", _resolver)
+
+
+def test_text_cast_of_a_column_differs_by_engine():
+    """Databricks keeps its exact pass-through of a column (BL-633, number-matched inside
+    TO_DATE 2026-11-27): the warehouse runs the source's own cast. Snowflake refuses: it
+    had only to_string (task 8b)."""
+    assert dbx_translate("CAST(x AS STRING)", _resolver) == \
+        'sql_string_op ( "CAST({0} AS STRING)" , [T::x] )'
+    with pytest.raises(UntranslatableError, match="to_string"):
+        sf_translate("CAST(x AS STRING)", _resolver)

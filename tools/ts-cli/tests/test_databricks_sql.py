@@ -571,3 +571,17 @@ class TestAggregateHook:
     def test_count_distinct_under_hook_raises(self):
         with pytest.raises(UntranslatableError, match="DISTINCT"):
             translate_sql_expr("COUNT(DISTINCT a)", _resolver, agg_hook=self.hook)
+
+
+class TestTranslatorTraps8b:
+    """Task 8b (translator-traps audit): a construct with no exact ThoughtSpot form is
+    refused, never translated to the nearest function."""
+
+    @pytest.mark.parametrize("target", ["TIMESTAMP", "TIMESTAMP_NTZ", "TIMESTAMP_LTZ"])
+    def test_cast_to_timestamp_is_refused(self, target):
+        # trap 11: it was to_date, which drops the time of day
+        with pytest.raises(UntranslatableError, match="time of day"):
+            t(f"CAST(order_ts AS {target})")
+
+    def test_cast_to_date_still_translates(self):
+        assert t("CAST(order_ts AS DATE)") == "to_date ( [TRANSACTIONS::order_ts] )"

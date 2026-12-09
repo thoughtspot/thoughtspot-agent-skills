@@ -19,6 +19,7 @@ from typing import Callable
 
 from ts_cli.formula_common import (
     CAST_MAP_FULL,
+    CAST_REFUSED,
     UntranslatableError,
     sql_digits_to_ts_increment,
     sql_int_digits,
@@ -906,6 +907,8 @@ def _construct_cast(cur, resolver, try_cast: bool = False) -> str:
     inner = " ".join(inner_units) if len(inner_units) > 1 else inner_units[0]
     if type_name in CAST_NUMBER:
         return cast_number(type_name, params, inner, resolver, try_cast)
+    if type_name in CAST_REFUSED:  # no exact form: refused, never guessed (task 8b)
+        raise UntranslatableError(f"CAST(… AS {type_name}): {CAST_REFUSED[type_name]}")
     fn = _CAST_MAP.get(type_name)
     if fn:
         return _emit(fn, [inner])
