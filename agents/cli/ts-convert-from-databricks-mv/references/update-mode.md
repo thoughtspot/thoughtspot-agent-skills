@@ -50,9 +50,10 @@ I.e. `ai_context`, hidden, format, Spotter enabled, Spotter instructions and ref
 A table scope ThoughtSpot set on a filter (`apply_on_tables`) is kept in modes b and c.
 Any change to the Model `filters` needs a decision, whoever made it.
 
-Mode a cannot turn Spotter off.
-The merge drops `properties.spotter_config` after `--confirm-clear`, but an import without it keeps the Model's setting (live 2026-12-10).
-So the row is listed again on every mode a sync.
+In mode a, confirming the clears turns Spotter on for a Model that has it off.
+The merge drops `properties.spotter_config` after `--confirm-clear`, and an import without it turns Spotter on (live 2026-12-10).
+`take: current` on that row keeps the Model's setting.
+The row is listed again on every mode a sync.
 
 ## What counts as no value
 

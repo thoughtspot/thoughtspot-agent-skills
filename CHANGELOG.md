@@ -6,8 +6,20 @@ Skill-level changes are tracked in each skill's own `## Changelog` section.
 ---
 
 ## 2026-12-10
-- feat: `ts semantic merge` and `ts semantic record` merge a re-converted Model into the one in ThoughtSpot instead of replacing it. The merge compares three versions of each column, formula, join and the Model filter: the source's new build, ThoughtSpot's current Model and the last sync's build. It keeps ThoughtSpot's edits under master mode a, b or c, and writes a report that lists each value it overwrote under "Needs a decision". Both commands work offline; `record` keeps the last sync's build under `~/.claude/semantic-sync`, or `TS_SEMANTIC_SYNC_HOME`. `ts databricks build-model` reports each item's source identity for the merge, and refuses a Metric View entry named `__filter__`. ts-convert-from-databricks-mv 1.23.0 uses them in update mode, which ran live on 2026-12-10
-- fix: the Databricks and Snowflake formula translators refuse what they cannot translate exactly, where they used to emit a formula that could import and return a different number. Refused: a cast to a timestamp, a cast to text with no exact form, a row-level `sql_*_op` pass-through over an aggregate (`UPPER(MAX(s))`), and Databricks `ANY_VALUE(dim)` of a dimension that is not constant per group. Databricks `DATE_ADD(d, n)` and `ADD_MONTHS(d, n)` over a TIMESTAMP now cut the time of day with `date ( d )`, as Databricks does, and `DATE_ADD(unit, n, d)` reads its unit as a unit. A string comparison carries a note that ThoughtSpot compares strings ignoring case
+- feat: `ts semantic merge` merges a re-converted Model into the one in ThoughtSpot instead of replacing it
+- feat: the merge compares three versions: the source's new build, ThoughtSpot's current Model and the last sync's build
+- feat: master mode b, the default, keeps ThoughtSpot's edits to what the source does not supply. Mode c keeps each value ThoughtSpot changed
+- feat: mode a replaces or removes ThoughtSpot's edits. It clears a value the source cannot supply only after `--confirm-clear`
+- feat: the merge report lists each ThoughtSpot value the merge replaced under "Needs a decision"
+- feat: `ts semantic record` saves each sync's build under `~/.claude/semantic-sync`, or `TS_SEMANTIC_SYNC_HOME`. Neither command calls ThoughtSpot
+- feat: ts-convert-from-databricks-mv 1.23.0 merges on update, run live on 2026-12-10
+- feat: `ts databricks build-model` reports each item's source identity for the merge, and refuses a Metric View entry named `__filter__`
+- fix: the Databricks and Snowflake translators refuse a cast to a timestamp, and a row-level `sql_*_op` pass-through over an aggregate, i.e. `UPPER(MAX(s))`
+- fix: Snowflake refuses every cast to text. Databricks refuses one over an aggregate or a number literal
+- fix: Databricks refuses `ANY_VALUE(dim)` of a dimension that is not constant per group. BL-712 lists shapes that can still return a different number
+- fix: Databricks `DATE_ADD(d, n)` and `ADD_MONTHS(d, n)` over a TIMESTAMP cut the time of day with `date ( d )`, as Databricks does
+- fix: Databricks `DATE_ADD(unit, n, d)` reads its unit as a unit
+- feat: a translated string comparison gets a note that ThoughtSpot compares strings ignoring case
 - chore: bump ts-cli to v0.231.0
 
 ## 2026-12-09

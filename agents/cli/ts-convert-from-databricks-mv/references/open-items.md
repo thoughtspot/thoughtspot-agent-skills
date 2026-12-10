@@ -34,7 +34,9 @@ Model with `ts semantic merge`, imports `./merged/merged.model.tml` with
 The engine and both commands have offline tests in `tools/ts-cli/tests/semantic_sync/`.
 The smoke file checks the SKILL.md text offline.
 
-**Live run, 2026-12-10.** Profile `simba-test`, a dev cluster with no Orgs, so `{org}` was `0`.
+### The live run
+
+Run on 2026-12-10 with profile `simba-test`, a dev cluster with no Orgs, so `{org}` was `0`.
 The store was a scratch `TS_SEMANTIC_SYNC_HOME`.
 
 - **Data, all synthetic.** Schema `agent_skills.semsync_live`:
@@ -52,6 +54,8 @@ The store was a scratch `TS_SEMANTIC_SYNC_HOME`.
   (a physical Model column).
 - **Update path.** Each Model took one mode: a, b, c, and b with the store moved away.
 
+### Results
+
 | Check | a | b | c | b, no base |
 |---|---|---|---|---|
 | ThoughtSpot's description edit | Replaced; Needs a decision | Replaced; Needs a decision | Kept | Replaced; Needs a decision |
@@ -61,7 +65,7 @@ The store was a scratch `TS_SEMANTIC_SYNC_HOME`.
 | `ai_context` | Cleared after `--confirm-clear` | Kept | Kept | Kept |
 | Synonym added in ThoughtSpot | Replaced; Needs a decision | Kept (union) | Kept (union) | Kept (union) |
 | Filter scope (`apply_on_tables`) | Cleared after `--confirm-clear` | Kept | Kept | Kept |
-| Spotter on | Kept after `--confirm-clear` (D1) | Kept | Kept | Kept |
+| Spotter on | Still on after `--confirm-clear` (D1) | Kept | Kept | Kept |
 | Second run: rows that change the Model | 0 | 0 | 0 | 0 |
 | Second run: rows listed | 1 (D1) | 1 (D2) | 2 (D2) | 1 (D2) |
 
@@ -72,12 +76,21 @@ The no-base run read "unknown origin" on every row.
 Its "Needs a decision" listed each ThoughtSpot value Databricks replaced, and each item only in ThoughtSpot.
 Step 11c compared the four Models: 5 of 6 shapes matched; the sixth is D3.
 
-**D1, mode a cannot turn Spotter off.** `--confirm-clear` drops `properties.spotter_config` from
-the merged TML, but an import without it keeps the Model's setting.
-So the pending clear comes back on every mode a sync.
-SKILL.md 10U.5 said confirming turns Spotter off; corrected. BL-715.
+### D1: mode a turns Spotter on
 
-**D2, rows that change nothing recur.** No second run changed the Model.
+`--confirm-clear` drops `properties.spotter_config` from
+the merged TML, and an import without it turns Spotter on.
+The four Models had Spotter on and kept it.
+The probe Model was then set off by import, and an import of its own TML without the key turned it back on.
+So a mode a sync turns Spotter on for a Model the user turned off.
+The pending clear also comes back on every mode a sync.
+Overriding that row with `take: current` keeps the setting.
+In an offline merge of the probe Model, the merged TML then held `is_spotter_enabled: false`.
+SKILL.md 10U.5 and the console template said confirming turns Spotter off; both corrected. BL-715.
+
+### D2: rows that change nothing recur
+
+No second run changed the Model.
 But a row whose result equals ThoughtSpot's value is listed on every sync while ThoughtSpot
 holds a value that differs from Databricks:
 
@@ -86,16 +99,21 @@ holds a value that differs from Databricks:
 - a Model filter added in ThoughtSpot, which mode c keeps;
 - a column deleted in ThoughtSpot: in mode b, a "Needs a decision" row on every sync.
 
-A blank value from Databricks was not run live. BL-715.
+A description Databricks cleared does not recur.
+On Model B, the Metric View's `comment` on one measure was set to `""`, then to blank spaces.
+Databricks stored neither: the view text it returns has no comment there.
+Mode b cleared the description, a row under Changes; the import removed it; the next run listed no row for it.
 
-**D3, Step 11c and a TIMESTAMP dimension.** The Metric View's `DATE_TRUNC('MONTH', d)` is a
+### D3: Step 11c and a TIMESTAMP dimension
+
+The Metric View's `DATE_TRUNC('MONTH', d)` is a
 TIMESTAMP; the Model's `start_of_month` is a date.
 `ts databricks verify` puts the Databricks value in the cluster's zone and the Model's not.
 On a cluster not on UTC the month rows land on one side only, in either zone.
 Paired by month, the 30 cells matched on all four Models.
 This predates semantic sync. BL-714.
 
-### Carries from the earlier tasks, each settled 2026-12-10
+### Further checks, 2026-12-10
 
 1. **Second run, zero changed rows, from the real export: D2.**
    Converter formula text and join `on` text came back from the server as imported.
@@ -119,11 +137,23 @@ This predates semantic sync. BL-714.
    - `DATE_ADD` and `ADD_MONTHS` over a TIMESTAMP with a time of day: matched.
    - `CAST(ts AS TIMESTAMP)` and `UPPER(MAX(s))` were refused into `skipped[]`.
      Step 11c listed them as skipped, not failed.
-   - Deferred Minor C is settled: on Databricks, `date ( d )` compiles to `DATE(d)`, on a DATE column too.
-   - The Snowflake probes `CAST(amount AS VARCHAR)` and `GREATEST(n1, NULL)` were NOT RUN:
+   - On Databricks, `date ( d )` compiles to `DATE(d)`, on a DATE column too. The docs had stated a Snowflake result for every connection.
+   - The Snowflake probes `CAST(amount AS VARCHAR)` and `GREATEST(n1, NULL)` did not run:
      there was no Snowflake profile in this run.
-6. **`ANY_VALUE` text in SKILL.md:** corrected to the task 8b rule.
+     `GREATEST` with a NULL argument is emitted, not refused, and is unverified. BL-717.
+6. **`ANY_VALUE` text in SKILL.md:** now says it is inlined only for a dimension constant per group, and cites BL-712 item 2.
 7. **Versions:** bumped with this release; `check_version_sync.py --base origin/main` passes.
+8. **A formula measure removed from the Metric View: VERIFIED.**
+   On Model B, `net_amount` (`SUM(amount) - SUM(discount)`, a formula in the Model) was dropped.
+   The store's source identity mapped `net_amount` to the Model's `formula_Net Amount`.
+   Mode b flagged it under "Needs a decision" ("removed from the source; kept") and kept it, as it did the physical column.
+   The import kept it, and the next run listed no row for it.
+9. **The ts-object-formula-translate live smoke: passed** on the dev cluster, against Model B.
+   All 9 dialects translated at level 0, including the Databricks `date ( )` form.
+   `--validate compile` and `--validate execute` passed, and no scratch object was left.
+   The Excel regression set was skipped: its table is on another cluster.
 
-Also found: a Model filter with `oper: not_in` is refused at import.
+### Also found
+
+A Model filter with `oper: not_in` is refused at import.
 "Invalid Filter operator", error 14519; `not in` is accepted. BL-716.

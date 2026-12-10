@@ -4016,7 +4016,7 @@ ts semantic merge \
 
 For what the source supplies:
 
-- **a**: the source is master. ThoughtSpot's extras are removed. Values the source cannot supply are cleared after `--confirm-clear`.
+- **a**: the source is master. ThoughtSpot's extras are removed. Values the source cannot supply are cleared after `--confirm-clear`. A clear removes the key from `merged.model.tml`, and the import does the rest: it cleared `ai_context`, but an import without `spotter_config` turned Spotter on (live 2026-12-10). So `take: current` on that row keeps a Model's Spotter off.
 - **b**: the source is master. ThoughtSpot's extras are kept. An edit the source's value replaces needs a decision.
 - **c**: ThoughtSpot is master. Its value wins where it has one; the source fills the rest. With a base, a value ThoughtSpot never changed still takes the source's update.
 

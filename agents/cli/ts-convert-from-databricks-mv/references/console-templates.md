@@ -104,9 +104,9 @@ Removals and their dependants (Step 10U.4):
 
 Mode a only, before --confirm-clear:
   ⚠ Confirming clears {len(pending_clears)} value(s) Databricks does not supply,
-    including Spotter (turned off) and any table scope on the Metric View filter
-    (the filter then applies to every query). Override a row with take: current
-    to keep it.
+    including any table scope on the Metric View filter (the filter then applies
+    to every query). It also turns Spotter on if the Model has it off.
+    Override a row with take: current to keep it.
 
 Override a row:  {item key} {property} current|proposed
 Confirm clears:  confirm   (mode a only)

@@ -407,7 +407,7 @@ are roughly ordered by value÷effort.
 | BL-705 | SV `MEDIAN`, `STDDEV` or `VARIANCE` `OVER (PARTITION BY dim)` drops the aggregate and emits a malformed `group_aggregate`, reported translated | 2027-01-15 |
 | BL-706 | from-Databricks-MV `__MVREF_n__` placeholder is substituted inside string literals: a literal spelling one becomes a measure's formula, reported translated | 2027-01-15 |
 | BL-714 | `ts databricks verify` misreads a TIMESTAMP dimension's keys on a cluster not on UTC | 2027-01-31 |
-| BL-715 | Semantic sync before phase 2: mode a cannot turn Spotter off, rows that change nothing recur, compact formula text reads as an edit | 2027-01-31 |
+| BL-715 | Semantic sync before phase 2: mode a turns Spotter on, rows that change nothing recur, compact formula text reads as an edit | 2027-01-31 |
 
 ### Tier 3 — Opportunistic
 
@@ -590,6 +590,7 @@ are roughly ordered by value÷effort.
 | BL-711 | Parse source SQL with sqlglot in the Databricks and Snowflake translators, or route them through Ossie (decision first) | 2027-02-28 |
 | BL-712 | Databricks MV `ANY_VALUE` wrong-number risks: of a measure, of an LOD at a coarser grain; quotes in an LOD name slip past the pass-through check | 2027-01-31 |
 | BL-716 | The Model TML schema lists `not_in` as a filter operator; ThoughtSpot refuses it | 2027-01-31 |
+| BL-717 | Snowflake `GREATEST`/`LEAST` with a NULL argument is emitted, not refused, and unverified live | 2027-01-31 |
 
 ### Tier 4 — Deferred
 
@@ -21348,7 +21349,11 @@ Use OKF's `bundles/acme_retail` (Apache-2.0, synthetic) as the test fixture.
 
 **Filed:** 2026-12-10. **Source:** the semantic-sync phase 1 live run (ts-convert-from-databricks-mv open-items #2, D3). It predates semantic sync. **Target:** 2027-01-31.
 
-**What.** A Metric View dimension `DATE_TRUNC('MONTH', d)` is a TIMESTAMP in Databricks, and the converter's `start_of_month ( d )` is a date. `mv_verify_compare._timestamp_text` decodes the Model's value in the cluster's zone, and converts the Databricks value (`2025-01-01T00:00:00.000Z`) into that zone as well. On a cluster in `America/Los_Angeles` every month lands on one side only, in either zone:
+### What
+
+A Metric View dimension `DATE_TRUNC('MONTH', d)` is a TIMESTAMP in Databricks. The converter's `start_of_month ( d )` is a date.
+
+`mv_verify_compare._timestamp_text` decodes the Model's value in the cluster's zone. It converts the Databricks value (`2025-01-01T00:00:00.000Z`) into that zone as well. On a cluster in `America/Los_Angeles`, every month lands on one side only, in either zone:
 
 | `--cluster-tz` | Databricks key | ThoughtSpot key |
 |---|---|---|
@@ -21357,28 +21362,77 @@ Use OKF's `bundles/acme_retail` (Apache-2.0, synthetic) as the test fixture.
 
 The run reports `mismatch` (12 one-sided rows over 6 months), so it fails loud, not silent. Paired by month by hand, the 30 measure cells matched on four Models. The module docstring already says TIMESTAMP key handling is not live-verified. SKILL.md Step 11c now tells the user to compare such a shape period by period.
 
-**Do.** Choose the key form from the Model column's type: when it is a date, compare the date of the Databricks TIMESTAMP, read in the warehouse session's zone, with the date decoded in the cluster's zone. Add a test with this run's values, and run it live on a cluster not on UTC.
+### Do
+
+Choose the key form from the Model column's type. When it is a date, compare the date of the Databricks TIMESTAMP, read in the warehouse session's zone, with the date decoded in the cluster's zone. Add a test with this run's values, and run it live on a cluster not on UTC.
 
 ## BL-715 — Semantic sync before phase 2: Spotter in mode a, rows that change nothing, compact formula text `Tier 2`
 
-**Filed:** 2026-12-10. **Source:** the semantic-sync phase 1 live run (ts-convert-from-databricks-mv open-items #2, D1, D2 and carry 2). **Target:** 2027-01-31, before phase 2 moves the Snowflake converter onto the engine.
+**Filed:** 2026-12-10. **Source:** the semantic-sync phase 1 live run (ts-convert-from-databricks-mv open-items #2: D1, D2 and the spaced-text check). **Target:** 2027-01-31, before phase 2 moves the Snowflake converter onto the engine.
 
-**What.**
+### Mode a turns Spotter on
 
-1. **Mode a cannot turn Spotter off.** With `--confirm-clear`, the merge drops `properties.spotter_config` from the TML. An import without it keeps the Model's setting, so the pending clear is listed again on every mode a sync. SKILL.md 10U.5 now says so.
-2. **Rows that change nothing come back on every sync.** A row whose result equals ThoughtSpot's value is listed while ThoughtSpot holds a value that differs from the source. Seen live: a synonym added in ThoughtSpot (modes b and c), a description and a Model filter that mode c keeps, and a column deleted in ThoughtSpot, which mode b lists under "Needs a decision" every time (deferred minor M5 of Task 4). No second run changed a Model.
-3. **Compact formula text reads as a ThoughtSpot edit.** ThoughtSpot rewrites formula text on import: `sum([x])` exports as `sum ( [x] )`, `count(1)` as `count ( 1 )`. `semantic_sync/expr.normalise_formula_expr` reads the two forms as different. So a source that proposes compact text gets an `expr` row, an R1 decision, on every sync. The Databricks converter emits the spaced form, which comes back unchanged, so it is not affected. The Snowflake translator and Ossie-built TML are not checked yet.
+With `--confirm-clear`, the merge drops `properties.spotter_config` from the TML. An import without it turns Spotter on: a Model set off by import came back on.
 
-**Do.**
+- So a mode a sync turns Spotter on for a Model the user turned off.
+- Overriding the row with `take: current` keeps the setting.
+- The pending clear is listed again on every mode a sync.
 
-1. Decide with the product owner: leave the Spotter setting out of mode a's clears, or write `is_spotter_enabled: false` when the user confirms.
-2. Decide how a kept difference is reported once it has been seen: its own "Kept" section, or recorded in the store and left out of the next report.
-3. Make `normalise_formula_expr` ignore spacing around `(`, `)` and `,` outside literals and `[...]` references, with tests from this run's pairs. BL-711's tree comparison would also cover it.
+SKILL.md 10U.5 now says so.
+
+### Rows that change nothing come back on every sync
+
+A row whose result equals ThoughtSpot's value is listed while ThoughtSpot holds a value that differs from the source. Seen live:
+
+- a synonym added in ThoughtSpot (modes b and c);
+- a description or a Model filter that mode c keeps;
+- a column deleted in ThoughtSpot, under "Needs a decision" in mode b every time.
+
+No second run changed a Model. A description Databricks cleared did not recur. Databricks stores an empty or blank comment as none, so the merge cleared the description and the import removed it.
+
+### Compact formula text reads as a ThoughtSpot edit
+
+ThoughtSpot rewrites formula text on import: `sum([x])` exports as `sum ( [x] )`, `count(1)` as `count ( 1 )`. `semantic_sync/expr.normalise_formula_expr` reads the two forms as different. So a source that proposes compact text gets an `expr` row on every sync.
+
+The Databricks converter emits the spaced form, which comes back unchanged, so it is not affected. The Snowflake translator and Ossie-built TML are not checked yet.
+
+### Do
+
+1. Decide with the product owner about Spotter in mode a. Either leave it out of mode a's clears, so ThoughtSpot's setting is kept in every mode, or keep the clear and say it turns Spotter on.
+2. Decide how a kept difference is reported once it has been seen. Either give it a "Kept" section, or record it in the store and leave it out of the next report.
+3. Make `normalise_formula_expr` ignore spacing around `(`, `)` and `,` outside literals and `[...]` references. Test it with this run's pairs. BL-711's tree comparison would also cover it.
 
 ## BL-716 — The Model TML schema lists `not_in` as a filter operator; ThoughtSpot refuses it `Tier 3`
 
 **Filed:** 2026-12-10. **Source:** the semantic-sync phase 1 live run, while adding a Model filter. **Target:** 2027-01-31.
 
-**What.** `agents/shared/schemas/thoughtspot-model-tml.md` lists `not_in` among the valid filter `oper` values. A `VALIDATE_ONLY` import on the dev cluster refused `not_in` and `NOT_IN` (error 14519, "Invalid Filter operator: not_in in edoc.") and accepted `not in`, with a space, and `in`. `thoughtspot-liveboard-tml.md` lists `not_in` for Liveboard filters too; that was not probed. No ts-cli emitter writes `not_in` today.
+### What
 
-**Do.** Probe the whole operator list for Model and Liveboard filters with `VALIDATE_ONLY`, correct both schema docs, and add `ts tml lint` coverage only if an emitter starts writing filters.
+`agents/shared/schemas/thoughtspot-model-tml.md` lists `not_in` among the valid filter `oper` values. A `VALIDATE_ONLY` import on the dev cluster refused `not_in` and `NOT_IN` (error 14519, "Invalid Filter operator: not_in in edoc."). It accepted `not in`, with a space, and `in`.
+
+`thoughtspot-liveboard-tml.md` lists `not_in` for Liveboard filters too; that was not probed. No ts-cli emitter writes `not_in` today.
+
+### Do
+
+Probe the whole operator list for Model and Liveboard filters with `VALIDATE_ONLY`, and correct both schema docs. Add `ts tml lint` coverage only if an emitter starts writing `not_in`.
+
+For Liveboards, half the answer is known. The Sisense converter writes a filter chip with `oper: "not in"`, recorded as live-verified (`ts_cli/sisense/answers.py`, `_chip_from_filter`).
+
+## BL-717 — Snowflake `GREATEST`/`LEAST` with a NULL argument is emitted, not refused, and unverified live `Tier 3`
+
+**Filed:** 2026-12-10. **Source:** the semantic-sync phase 1 live run, which had no Snowflake profile, so its two Snowflake translator probes did not run. **Target:** 2027-01-31.
+
+### What
+
+`ts snowflake translate-formulas` translates `GREATEST(n1, NULL)` to `greatest ( [T::n1] , null )`. It is emitted, not refused, and no live run has checked it. `LEAST` is the same case.
+
+- Snowflake's `GREATEST` returns NULL when any argument is NULL.
+- On Databricks, ThoughtSpot compiles `greatest` to the warehouse's `GREATEST`. It returned the non-NULL value, as Databricks does (`dbx-cond-010`).
+- Whether it compiles to Snowflake's `GREATEST` too, and so returns NULL as the source does, is not shown.
+- Nor is it shown that ThoughtSpot accepts a bare `null` argument.
+
+The second probe, `CAST(amount AS VARCHAR)`, needs no live run. The translator refuses every cast to text, and the unit tests in `tools/ts-cli/tests/test_sv_sql.py` cover it.
+
+### Do
+
+On a Snowflake connection, run `greatest` and `least` over a row where one argument is NULL, and once with a literal `null`. Compare with Snowflake. If ThoughtSpot returns the non-NULL value, refuse the NULL case in `sv_sql.py`, or wrap it to return NULL. Record the result in `ts-snowflake-formula-translation.md`.
