@@ -174,13 +174,13 @@ measures:                           # Optional.
 
 ### Verified Example
 
-From `demo_qsr.prayansh.ecommerce_transactions_basic_sales_metrics_view` on TS_WS
-workspace (retrieved 2026-05-21):
+From a Metric View on the TS_WS workspace (retrieved 2026-05-21; catalog and schema
+names replaced):
 
 ```yaml
 version: 0.1
 
-source: demo_qsr.prayansh.ecommerce_transactions
+source: acme_demo.sales.ecommerce_transactions
 filter: NOT is_return AND transaction_status = 'Completed'
 
 dimensions:
