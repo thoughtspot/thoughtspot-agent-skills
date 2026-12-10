@@ -253,9 +253,9 @@ model:
       is_spotter_enabled: true
 ```
 
-On in-place updates the existing setting is preserved if the user does not
-explicitly answer — Spotter doesn't get silently re-enabled or disabled on a
-re-run.
+On an in-place update the skill does not ask. It reads `is_spotter_enabled` from
+the existing Model's export and passes the matching flag. Omitting the flag would
+turn Spotter on, because an import without `spotter_config` does (live 2026-12-10).
 
 ---
 

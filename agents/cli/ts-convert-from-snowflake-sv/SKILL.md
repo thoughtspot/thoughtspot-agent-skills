@@ -292,8 +292,12 @@ ts snowflake build-model \
   --parsed parsed.json --translated translated.json --tables tables.json \
   --model-name "{model_name}" --output-dir ./tml_out \
   --existing-guid {model_guid} \
+  {--spotter-enabled|--no-spotter-enabled} \
   --profile {profile}
 ```
+
+Pass the Spotter flag that matches the Model's current setting, read from the Step C2
+export (Step 9.5, "Updating a Model in place"). Omitting it turns Spotter on.
 
 The `--existing-guid` flag stamps `guid` at the document root and skips the two-pass
 phase 1 (update-in-place). The import will fail if the GUID is not found — surface the
@@ -819,9 +823,14 @@ Enable Spotter (AI search) for this model? [Y / n] (default: Y)
 Store the answer as a flag for `ts snowflake build-model`:
 - **Y** → pass `--spotter-enabled`
 - **n** → pass `--no-spotter-enabled`
-- Omit the flag entirely to leave the spotter_config block absent (pre-existing
-  models being updated in place: if the user does not explicitly answer, omit the
-  flag to preserve the existing setting).
+
+**Updating a Model in place** (Step 11 with `--existing-guid`, or Mode C's Step C5): don't
+ask. Read `model.properties.spotter_config.is_spotter_enabled` from the Model's export
+(`ts tml export {guid} --profile {profile} --fqn --parse`; Mode C has it from Step C2) and
+pass the matching flag: `true` → `--spotter-enabled`, `false` → `--no-spotter-enabled`.
+Never omit the flag on an update. Without it the TML has no `spotter_config`, and an
+import without it turns Spotter on (live 2026-12-10). If the export has no
+`spotter_config`, ask the question above.
 
 ---
 
@@ -908,7 +917,8 @@ ts snowflake build-model \
   --profile {profile}
 ```
 
-For updating an existing model, add `--existing-guid {guid}`.
+For updating an existing model, add `--existing-guid {guid}`, and take the Spotter flag
+from the Model's export (Step 9.5, "Updating a Model in place").
 
 The command handles:
 - **Two-pass import (L7):** phase 1 imports structure only (no formulas) to capture
@@ -1046,7 +1056,7 @@ ThoughtSpot lowercases both sides of every string comparison (`=`, `!=`, `in { }
 
 | Version | Date | Summary |
 |---|---|---|
-| 1.29.0 | 2026-12-10 | **Refusals for inexact translations, and a case note (ts-cli v0.231.0).** `ts snowflake translate-formulas` refuses a cast to a timestamp (the time of day was lost) and every cast to text, and a row-level `sql_*_op` pass-through over an aggregate (`UPPER(MAX(s))`); each lands in `skipped[]` with its reason. A formula that compares a string with a literal or a text expression carries an `approximate:` annotation, since ThoughtSpot compares strings ignoring case |
+| 1.29.0 | 2026-12-10 | **Refusals for inexact translations, and a case note (ts-cli v0.231.0).** `ts snowflake translate-formulas` refuses a cast to a timestamp (the time of day was lost) and every cast to text, and a row-level `sql_*_op` pass-through over an aggregate (`UPPER(MAX(s))`); each lands in `skipped[]` with its reason. A formula that compares a string with a literal or a text expression carries an `approximate:` annotation, since ThoughtSpot compares strings ignoring case. Correction to 1.3.0: omitting the Spotter flag on an in-place update did not keep the setting, because an import without `spotter_config` turns Spotter on (live 2026-12-10). Step 9.5, Step 11 and Mode C's Step C5 now read `is_spotter_enabled` from the Model's export and pass the matching flag |
 | 1.28.6 | 2026-12-04 | **A window partitioned by an expression is skipped, not translated into invented columns (ts-cli v0.230.2, BL-679).** `PARTITION BY` was split on every comma, so `PARTITION BY DATE_TRUNC('MONTH', orders.ORDER_DATE)` became two columns, `[ORDERS::DATE_TRUNC('MONTH']` and `[ORDERS::ORDER_DATE)]`, and the metric was reported translated. Keys now split on top-level commas only (quote and parenthesis aware; `ORDER BY` too), and a window with no `ORDER BY` whose partition holds an expression (`DATE_TRUNC(...)`, `id + 1`) or a `PARTITION BY EXCLUDING`, qualified or not (BL-260), is skipped with the reason. A quoted window key resolves without its quotes, as it does in an expression: `orders."Ship, Mode"` gives `[ORDERS::Ship, Mode]` and `orders."DATE"` finds the dimension declaring `DATE`, where both kept their quotes inside the reference before. A key with a dot inside its quotes (`"regions.REGION"`, one column) is skipped. |
 | 1.28.5 | 2026-12-02 | **Window frames (ts-cli v0.228.2, BL-242, BL-323).** A moving window keeps its frame: `ROWS BETWEEN N PRECEDING AND M FOLLOWING` becomes `moving_sum ( x , N , M , order )`; it was `-1 , 0` for every frame, which ThoughtSpot rejects at query time. An `ORDER BY` with no frame is a running total, not a grand total. A fixed `PARTITION BY`, which was dropped silently (YTD became a lifetime total), is skipped with the reason; `PARTITION BY EXCLUDING` translates when it names the `ORDER BY` columns. A LAG/LEAD-shaped frame, a `DESC` or expression order and an expression after `OVER (…)` are skipped. Every emitted window carries a note that its numbers match only at the order column's grain. |
 | 1.28.4 | 2026-11-27 | **A change of meaning needs approval (R1, BL-640).** If a converted formula was edited by hand during the run to get past an import error, a lint finding or a number mismatch, and its meaning now differs from the source, the step before import lists each one (source, formula, the difference) and waits for the user to approve it. The rule is in `ts-model-conversion-invariants.md` R1. |
