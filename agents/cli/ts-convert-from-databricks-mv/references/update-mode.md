@@ -15,6 +15,8 @@ This page is the short form the skill works from.
 | **a** | Databricks, for everything. ThoughtSpot's extras are removed | The Model should match the Metric View exactly |
 | **c** | ThoughtSpot, where it has a value. Databricks fills the rest | ThoughtSpot edits come first |
 
+Mode a keeps one ThoughtSpot extra, and the report lists no row for it: a second column showing a Databricks formula.
+
 In mode b, the source's value wins for every property it supplies, even one it did not change.
 A ThoughtSpot edit it replaces is listed under "Needs a decision" with the ThoughtSpot text.
 Mode c keeps that edit.
