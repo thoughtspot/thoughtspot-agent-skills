@@ -103,8 +103,8 @@ def mvc_date_shift(fn: str, args: list[str], resolver=None) -> str:
     Databricks returns a DATE: a TIMESTAMP argument is cast to DATE first. ThoughtSpot's
     functions compile to ``CAST(d as TIMESTAMP) + n * INTERVAL '1 DAY'`` (``'1 MONTH'``; M2
     run, dbx-date-006/007), which keeps the time of day. So a ``d`` not known to be a DATE
-    (``resolver.date_only_refs``, set from column types) is cut with ``date ( d )``:
-    ``CAST(… AS date)`` on a DATETIME, nothing on a DATE (thoughtspot-formula-patterns.md).
+    (``resolver.date_only_refs``, set from column types) is cut with ``date ( d )``, which
+    compiles to ``DATE(d)`` on a Databricks connection, a no-op on a DATE (live 2026-12-10).
     """
     from ts_cli.databricks.mv_sql_constructs import _is_date_valued_call
     d, n = (sqlf_unwrap_conditional(a) for a in args)

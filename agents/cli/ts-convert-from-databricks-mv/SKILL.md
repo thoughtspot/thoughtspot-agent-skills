@@ -70,9 +70,13 @@ covering `source:`, dimensions, measures, windows, joins, and `filter:`):
   are silently dropped on import. v0.1 MVs only have `name` and `expr`.
 - LOD dimensions (with `AGG() OVER (PARTITION BY ...)`) map to ThoughtSpot
   `group_aggregate()` formulas — always 3 arguments: `group_aggregate(expr, {query}, query_filters())`.
-- Cross-measure references (`MEASURE(name)`, `ANY_VALUE(dim)`) must be **inlined** as
-  full expressions during TML import — `[name]` cross-references fail during import
+- Cross-measure references (`MEASURE(name)`, `ANY_VALUE(dim)`) are **inlined** as
+  full expressions — `[name]` cross-references fail during import
   (invariant **I9**, `../../shared/schemas/ts-model-conversion-invariants.md`). After import, users can simplify formulas in the ThoughtSpot UI.
+  `ANY_VALUE(dim)`, and `MEASURE(dim)` of a dimension, is inlined only when the dimension's
+  value is constant per group: an LOD dimension, or one computed from LOD dimensions and
+  literals alone. Of any other dimension it is refused, with the reason in `skipped[]`
+  (coverage matrix L19).
 - **Duplicate column_id:** when the same physical column appears as both an ATTRIBUTE
   dimension and a MEASURE (e.g., `COUNT(col)`), convert the measure to a formula to
   avoid the "unique column_id" import error (invariant **I8**,
@@ -345,6 +349,7 @@ Step 7 reads the Model's Tables from this export. It does not feed the merge: 10
 exports again before each merge.
 
 **The Org:** `{org}` is the Model's Org id, `current_org.id` in `ts auth whoami --profile {profile}`.
+When `current_org` is absent or null (a cluster without Orgs), `{org}` is `0`.
 It is part of the last-sync store's path, so use the same value on every sync of this Model.
 Ask it on both paths: the create path records the sync too (Step 11b).
 
@@ -871,7 +876,7 @@ Re-run the Step 9 `build-model` command appending `--spotter-enabled` (or
 
 **Update path: skip this step.** Databricks does not supply the Spotter setting.
 In modes b and c the merge keeps the live setting. In mode a the setting is on
-the confirm-clear list; Step 10U says what to tell the user before `--confirm-clear`.
+the confirm-clear list, but the import keeps it either way (Step 10U.5).
 
 ---
 
@@ -1013,15 +1018,15 @@ gone from ThoughtSpot and its override has to go.)
 #### 10U.5 Mode a: confirm the clears
 
 `pending_clears` lists the values mode a clears only
-with `--confirm-clear`. Before the user confirms, tell them that confirming:
+with `--confirm-clear`. Before the user confirms, tell them that confirming clears any
+table scope ThoughtSpot set on the Metric View filter, so the filter applies to every
+query, unless they override that row with `take: current`. Then add `--confirm-clear` to
+the merge command.
 
-- turns Spotter off (`properties.spotter_config` is on the list, since Databricks does
-  not supply it), and
-- clears any table scope ThoughtSpot set on the Metric View filter, so the filter
-  applies to every query,
-
-unless they override those rows with `take: current`. Then add `--confirm-clear` to the
-merge command.
+`properties.spotter_config` is on the list too, since Databricks does not supply it.
+Confirming does not turn Spotter off: the merge drops the setting from the TML, and an
+import without it keeps the Model's setting (live 2026-12-10). So the row comes back on
+every mode a sync. To change Spotter, use the ThoughtSpot UI.
 
 #### 10U.6 Collect overrides
 
@@ -1188,6 +1193,10 @@ ts databricks verify \
   (default `UTC`). AgentQL returns a DATE at midnight in that zone. A wrong zone moves each
   date by a day: monthly rows show on one side only, daily rows as value mismatches
   between neighbouring days. Run again with the right zone.
+- A dimension Databricks returns as a TIMESTAMP, i.e. `DATE_TRUNC('MONTH', d)`, is
+  converted to the cluster's zone, while the Model's date formula is not. On a cluster
+  not on UTC, its rows then show on one side only, hours apart, in either zone (BL-714).
+  Compare that shape period by period before reporting a mismatch.
 - `{work}` is a working folder outside the repository and the user's files (the
   scratchpad, or a folder the user names). The report holds warehouse values.
 
@@ -1279,6 +1288,7 @@ ThoughtSpot lowercases both sides of every string comparison (`=`, `!=`, `in { }
 
 | Version | Date | Summary |
 |---|---|---|
+| 1.23.0 | 2026-12-10 | **Update mode merges instead of rebuilding (ts-cli v0.231.0, semantic sync phase 1).** A resync of a Model this skill built no longer replaces it. Step 3.5 asks for a master mode: b (Databricks, for what it defines; the default), a (Databricks, for everything; ThoughtSpot's extras are removed after the user confirms) or c (ThoughtSpot, where it has a value). Step 10U merges the new build into a fresh export with `ts semantic merge`, shows the report ("Needs a decision" first) and imports onto the same GUID; Step 11b records the sync with `ts semantic record`. `ai_context`, synonyms, formulas, a filter's table scope and the Spotter setting made in ThoughtSpot survive modes b and c. In mode a, `--confirm-clear` does not turn Spotter off (live 2026-12-10). `{org}` is `0` on a cluster without Orgs. The translator refuses casts to a timestamp, a row-level pass-through over an aggregate, and `ANY_VALUE` of a dimension that is not constant per group; `DATE_ADD` and `ADD_MONTHS` over a TIMESTAMP cut the time of day with `date ( )`. Step 11c says how to read a TIMESTAMP dimension on a cluster not on UTC (BL-714). Run live end to end on 2026-12-10: open-items #2 |
 | 1.22.2 | 2026-12-04 | **A literal counted under an LOD condition is skipped (ts-cli v0.230.3, BL-676).** A measure that counts or sums a literal under a condition on a partitioned LOD dimension, such as `COUNT(1) FILTER (WHERE region_total > 100)`, `COUNT(*)` or `SUM(5)` with that filter, or `SUM`/`COUNT`/`AVG(CASE WHEN region_total > 100 THEN 1 …)`, was translated with the LOD as its only column input, so ThoughtSpot would count groups where Databricks counts rows (inferred from the derived-table probe; not live-probed, BL-699). It is now skipped with the reason, unless the aggregate also reads a column of the source table other than that LOD's own partition keys. A joined table's column, a string literal and a running or moving aggregate's sort column do not count, so the windowed forms are skipped too. A measure that translates only on such a read carries a `pending_verification` annotation, which Step 6 surfaces. `MAX(x) FILTER (…)`, `MIN` and `COUNT(DISTINCT)` over a partitioned LOD now translate in their `FILTER` form too, as they already did without it. A measure that uses a partitioned LOD is skipped when a name it reads holds `[` or `]` (`Amount [USD]`): how ThoughtSpot escapes a bracket inside a reference is unverified (BL-699). A name holding a lone `]` followed by a quote, a parenthesis or another reference (`` `p]'x` ``, `Owner]'s flag`) is not yet caught and still passes as on main (BL-699 item 6). |
 | 1.22.1 | 2026-12-02 | **A dimension named by another dimension or an aggregate (ts-cli v0.228.1, BL-629).** A direct dimension that is only another dimension's name (`status_code: status`) becomes a formula referencing that dimension, and `SUM`/`AVG`/`MIN`/`MAX`/`COUNT(DISTINCT)` over a dimension aggregates it. Both read the same-named source column before, so a measure filtered on the alias returned 0 in ThoughtSpot while Databricks counted correctly. A name matching a dimension the converter skipped is now refused rather than read as the column, and an additive aggregate over a partitioned LOD dimension is skipped (its grain differs). Re-converting into an existing Model (`--existing-guid`) turns such aliases and aggregates, which were table columns, into formulas of the same name. Still open: a window `order:` through an alias (BL-629). |
 | 1.22.0 | 2026-11-27 | **Verify the numbers (BL-639, ts-cli v0.228.0).** A new Step 11c runs `ts databricks verify` after import when the warehouse is reachable. It runs the same query shapes on the Metric View (`MEASURE()`) and the imported Model (AgentQL) and compares every cell by its Databricks type: counts and integers exactly, DECIMAL at its scale, text exactly, only DOUBLE within a tolerance. Default shapes: the total, each dimension, each boolean flag filtered `= true` and `= false`, and a search filter on one dimension value (a string, else an integer, else a date), which puts a filter beside every LOD column. When no value qualifies and no flag filter compared data, the run is `incomplete`, not a match. An MV entry the Model lacks fails the run unless translate-formulas skipped it, as does one on a column of the wrong type, or an imported Model that differs from the TML file. `--cluster-tz` decodes DATE keys, which AgentQL returns at midnight in the cluster's zone. Before running, the step checks the data can show a difference: a latest period that is not the current one, NULL or unmatched keys, several periods per semi-additive measure, and values that differ only in case. A mismatch is reported, never fixed by changing a formula's meaning (R1). Step 12 reports the result in a new Numbers verified section. |

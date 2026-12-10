@@ -5,6 +5,11 @@ Skill-level changes are tracked in each skill's own `## Changelog` section.
 
 ---
 
+## 2026-12-10
+- feat: `ts semantic merge` and `ts semantic record` merge a re-converted Model into the one in ThoughtSpot instead of replacing it. The merge compares three versions of each column, formula, join and the Model filter: the source's new build, ThoughtSpot's current Model and the last sync's build. It keeps ThoughtSpot's edits under master mode a, b or c, and writes a report that lists each value it overwrote under "Needs a decision". Both commands work offline; `record` keeps the last sync's build under `~/.claude/semantic-sync`, or `TS_SEMANTIC_SYNC_HOME`. `ts databricks build-model` reports each item's source identity for the merge, and refuses a Metric View entry named `__filter__`. ts-convert-from-databricks-mv 1.23.0 uses them in update mode, which ran live on 2026-12-10
+- fix: the Databricks and Snowflake formula translators refuse what they cannot translate exactly, where they used to emit a formula that could import and return a different number. Refused: a cast to a timestamp, a cast to text with no exact form, a row-level `sql_*_op` pass-through over an aggregate (`UPPER(MAX(s))`), and Databricks `ANY_VALUE(dim)` of a dimension that is not constant per group. Databricks `DATE_ADD(d, n)` and `ADD_MONTHS(d, n)` over a TIMESTAMP now cut the time of day with `date ( d )`, as Databricks does, and `DATE_ADD(unit, n, d)` reads its unit as a unit. A string comparison carries a note that ThoughtSpot compares strings ignoring case
+- chore: bump ts-cli to v0.231.0
+
 ## 2026-12-09
 - fix: `ts sisense parse` and `ts sisense build-liveboard --target-model` read a widget or dashboard script's comments in one left-to-right pass. Block comments were stripped before line comments, so a `/*` inside a `//` comment (`// calls /api/v1/*`) swallowed every line up to the next `*/`, or to the end of the script, and a script whose only code sat there passed the refusal as comment-only. Such a script is now NEEDS REVIEW (`parse` lists it under `unsupported`).
 - chore: bump ts-cli to v0.230.4

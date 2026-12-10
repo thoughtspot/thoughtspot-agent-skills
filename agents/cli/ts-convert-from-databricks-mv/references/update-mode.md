@@ -50,6 +50,10 @@ I.e. `ai_context`, hidden, format, Spotter enabled, Spotter instructions and ref
 A table scope ThoughtSpot set on a filter (`apply_on_tables`) is kept in modes b and c.
 Any change to the Model `filters` needs a decision, whoever made it.
 
+Mode a cannot turn Spotter off.
+The merge drops `properties.spotter_config` after `--confirm-clear`, but an import without it keeps the Model's setting (live 2026-12-10).
+So the row is listed again on every mode a sync.
+
 ## What counts as no value
 
 A value is missing when it is null, an empty or blank string, an empty list, or an absent key.
@@ -113,6 +117,10 @@ Errors (0)
 
 The JSON on stdout holds `mode`, `has_base`, `needs_decision`, `changes`, `removals`,
 `pending_clears`, `summary` and `errors`.
+
+A row whose result equals `current` changes nothing in ThoughtSpot.
+Such rows come back on every sync while ThoughtSpot holds a value that differs from Databricks.
+I.e. a synonym added in ThoughtSpot, a description or Model filter that mode c keeps, or a column deleted in ThoughtSpot (live 2026-12-10).
 
 - `removals` lists the item keys the merge drops. A `table:{key}` entry is a Table mode a dropped.
 - `pending_clears` lists the values mode a clears only with `--confirm-clear`.
