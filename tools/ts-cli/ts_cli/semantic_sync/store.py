@@ -7,7 +7,8 @@ ids already rewritten to the ids ThoughtSpot holds, never a ThoughtSpot export: 
 taken from ThoughtSpot would hold ThoughtSpot's own edits, and the next sync would undo
 them without reporting it.
 
-File: `{root}/{profile}/{org}/{model_guid}.json`, mode 0600, written atomically:
+File: `{root}/{profile}/{org}/{model_guid}.json`, mode 0600, written atomically; each
+directory the store creates for it is mode 0700:
 
     {"schema": 1, "saved_at": "...Z", "proposed_tml": {...}, "instructions": [...] | null,
      "identity": {source_name: formula_id}, "source": {...}}
@@ -107,8 +108,8 @@ def store_path(profile: str, org: str, model_guid: str, *, root: Path | None = N
 
 def save_store(path, *, proposed_tml: dict, instructions: list[str] | None,
                identity: dict, source: dict) -> None:
-    """Write the base for the next sync to `path`, atomically, mode 0600, creating the
-    directories. Raises ValueError, naming the problem, for any record `load_store` would
+    """Write the base for the next sync to `path`, atomically, mode 0600, creating any
+    missing directory mode 0700. Raises ValueError, naming the problem, for any record `load_store` would
     discard (`instructions` not None or a list of strings, `identity` not a map of strings
     to strings, `proposed_tml` not a Model `build_bundle` accepts); TypeError when a value
     is not JSON. The file already at `path` is untouched in every failure."""
@@ -127,9 +128,29 @@ def save_store(path, *, proposed_tml: dict, instructions: list[str] | None,
     _write_atomic(Path(path), text)
 
 
+def _make_dirs(directory: Path) -> None:
+    """Create `directory` and each missing parent, mode 0700 whatever the umask: the path
+    names a profile, an Org id and a Model guid, which other local accounts need not list
+    (final review M4). Each level is chmod-ed after mkdir, since the umask can strip
+    the owner's bits too. A directory that already existed keeps its mode."""
+    missing = []
+    for level in (directory, *directory.parents):
+        if level.is_dir():
+            break
+        missing.append(level)
+    for level in reversed(missing):
+        try:
+            level.mkdir(mode=0o700)
+        except FileExistsError:
+            if not level.is_dir():
+                raise
+            continue  # another process made it meanwhile: not this store's to chmod
+        level.chmod(0o700)
+
+
 def _write_atomic(path: Path, text: str) -> None:
     """Write `text` to a temp file beside `path`, chmod 0600, then replace `path`."""
-    path.parent.mkdir(parents=True, exist_ok=True)
+    _make_dirs(path.parent)
     fd, tmp_name = tempfile.mkstemp(dir=path.parent, prefix=f".{path.name}.", suffix=".tmp")
     tmp = Path(tmp_name)
     try:

@@ -114,6 +114,49 @@ def test_save_sets_0600_even_under_a_restrictive_umask(tmp_path):
     assert stat.S_IMODE(path.stat().st_mode) == 0o600
 
 
+# --- final review M4: the directories the store creates are the owner's only -------------
+
+_POSIX_MODES = pytest.mark.skipif(os.name == "nt", reason="POSIX permission bits")
+
+
+@_POSIX_MODES
+@pytest.mark.parametrize("umask", [0o022, 0o002, 0o000, 0o277], ids=oct)
+def test_save_creates_each_new_directory_0700_whatever_the_umask(tmp_path, umask):
+    # the path names a profile, an Org id and a Model guid: other local accounts should
+    # not list them. 0o277 leaves mkdir's 0o700 at 0o500, so only a chmod makes it 0700
+    root = tmp_path / "store"
+    path = store_path("dev", "Primary", MODEL_GUID, root=root)
+    old = os.umask(umask)
+    try:
+        _save(path)
+    finally:
+        os.umask(old)
+    for directory in (root, root / "dev", path.parent):
+        assert stat.S_IMODE(directory.stat().st_mode) == 0o700, directory
+    assert stat.S_IMODE(path.stat().st_mode) == 0o600
+
+
+@_POSIX_MODES
+def test_save_leaves_the_mode_of_a_directory_that_already_existed(tmp_path):
+    root = tmp_path / "store"
+    (root / "dev").mkdir(parents=True)
+    for directory in (tmp_path, root, root / "dev"):
+        directory.chmod(0o755)
+    path = store_path("dev", "Primary", MODEL_GUID, root=root)
+    _save(path)
+    for directory in (tmp_path, root, root / "dev"):
+        assert stat.S_IMODE(directory.stat().st_mode) == 0o755, directory
+    assert stat.S_IMODE(path.parent.stat().st_mode) == 0o700
+
+
+def test_save_under_a_file_where_a_directory_belongs_raises(tmp_path):
+    (tmp_path / "dev").write_text("not a directory", encoding="utf-8")
+    path = store_path("dev", "Primary", MODEL_GUID, root=tmp_path)
+    with pytest.raises(OSError):
+        _save(path)
+    assert (tmp_path / "dev").read_text(encoding="utf-8") == "not a directory"
+
+
 def test_failed_replace_keeps_the_old_file_and_no_temp(tmp_path, monkeypatch):
     path = _path(tmp_path)
     _save(path, instructions=["first"])

@@ -4101,7 +4101,8 @@ ts semantic record --proposed ./tml_out/ACME_SALES.model.tml --identity summary.
 #### The store file
 
 It writes `~/.claude/semantic-sync/{profile}/{org}/{model guid}.json`, mode 0600, and
-prints `{"store": "<path>"}`. An absolute `$TS_SEMANTIC_SYNC_HOME` replaces the root. It
+prints `{"store": "<path>"}`. Each directory it creates on that path is mode 0700; one
+that already exists keeps its mode. An absolute `$TS_SEMANTIC_SYNC_HOME` replaces the root. It
 exits 1 and saves nothing in these cases:
 
 - an unreadable input;
