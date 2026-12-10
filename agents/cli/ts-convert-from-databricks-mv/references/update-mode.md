@@ -84,7 +84,7 @@ The old item usually comes back as a new formula under its old name.
 Answers and Liveboards that use the column follow it, so their numbers change.
 
 The report lists this as plain changes, with no decision.
-To spot it, look for a `name` row plus an `aggregation` or `column_type` row on one `column:` key.
+To spot it, look for a `name` row plus a `properties.aggregation` or `properties.column_type` row on one `column:` key.
 I.e. `column:SFCASE::TTR` renamed "Time To Resolve" → "Max Time To Resolve", with aggregation SUM → MAX.
 Warn the user before import. BL-718 tracks the fix.
 

@@ -962,8 +962,8 @@ merge review". "Needs a decision" comes first.
   included, under "Needs a decision". It may be new, or deleted in ThoughtSpot on purpose.
 - To keep such an item out, override its `item` row with `take: current`, i.e.
   `{"item_key": "column:CUSTOMERS::NAME", "property": "item", "take": "current"}`.
-- **A column moved to a new item:** a `name` row plus an `aggregation` or
-  `column_type` row on one `column:` key, listed as plain changes.
+- **A column moved to a new item:** a `name` row plus a `properties.aggregation`
+  or `properties.column_type` row on one `column:` key, listed as plain changes.
 - That happens when the Metric View adds an item on a column another item uses.
   Answers on the column follow it, so their numbers change. Warn the user before
   import ([update-mode.md](references/update-mode.md#a-column-can-move-to-a-new-measure-or-dimension), BL-718).
