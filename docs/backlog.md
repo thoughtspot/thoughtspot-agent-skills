@@ -21320,7 +21320,7 @@ The phase 1 audit of these translators is in PR #427's terms; its fixes (Task 8b
 **What.** Three Databricks Metric View shapes can import and return a number that differs from Databricks, with no warning:
 
 1. **`ANY_VALUE` of a measure inlines the measure's group sum.** I.e. `ANY_VALUE(revenue)` becomes the `revenue` measure. If Databricks reads `revenue` there as a source column of the same name, its value is one row's, not the sum. Unverified; rare.
-2. **`ANY_VALUE` of an LOD dimension at a grain coarser than its partition.** I.e. `ANY_VALUE(cat_total)` in an Answer grouped by REGION: ThoughtSpot sums the per-category totals, while Databricks returns one category's total, picked arbitrarily. `ts-from-databricks-rules.md` (lines 370-373) cites claim B1 as live proof, but B1 tested only `MEASURE(a) / MEASURE(b)`.
+2. **`ANY_VALUE` of an LOD dimension at a grain coarser than its partition.** I.e. `ANY_VALUE(cat_total)` in an Answer grouped by REGION: ThoughtSpot sums the per-category totals, while Databricks returns one category's total, picked arbitrarily. `ts-from-databricks-rules.md` (lines 375-378) cites claim B1 as live proof, but B1 tested only `MEASURE(a) / MEASURE(b)`.
 3. **Single quotes in an LOD dimension's display name hide it from the pass-through check.** I.e. an LOD named `Cat's 'Top'` lets `UPPER(top2)` and `LIKE` emit a row-level `sql_*_op` over an aggregate, because `sql_forms.py` blanks quoted text inside `[ … ]` names. What ThoughtSpot returns is unknown. Rare.
 
 **Do.** Run items 1 and 2 live against a Metric View with known values, then refuse whichever gives a different number, and correct the rules doc's citation. Item 3 needs no live run: blank only literals outside `[ … ]` names.
