@@ -175,11 +175,11 @@ Use this as the canonical limitations reference.
 |---|---|---|
 | 69 | Scenario A — existing ThoughtSpot Table objects | Reuses GUIDs and column names from exported Table TML |
 | 70 | Scenario B — new Table objects from Databricks schema | Creates Table TML from connection introspection |
-| 71 | Spotter enablement | `model.properties.spotter_config.is_spotter_enabled` (user confirms, create path). An update never changes it, in any mode (row 107) |
+| 71 | Spotter enablement | `model.properties.spotter_config.is_spotter_enabled` (user confirms, create path). Update: row 107 |
 | 72 | File-only mode | Generates TML files without importing — for manual import |
 | 73 | MV version routing (v0.1 / v1.1) | Automatic — `fields:` aliasing, `display_name`/`comment`/`synonyms` extraction |
 | 74 | `materialization:` block | Parsed and passed through; not mapped to TML |
-| 107 | Update mode: resync into an existing Model | Merged, not rebuilt: `ts semantic merge` under master mode a, b (default) or c, then `ts tml import --no-create-new`, then `ts semantic record` (Steps 3.5, 10U, 11, 11b). ThoughtSpot edits to properties Databricks does not supply are kept in modes b and c. The Spotter setting is never changed, in any mode. Rules: [update-mode.md](update-mode.md). Offline only so far; the live round trip is open item #2 |
+| 107 | Update mode: resync into an existing Model | Merged, not rebuilt: `ts semantic merge` under master mode a, b (default) or c, then `ts tml import --no-create-new`, then `ts semantic record` (Steps 3.5, 10U, 11, 11b). ThoughtSpot edits to properties Databricks does not supply are kept in modes b and c. Rules, the Spotter setting's included: [update-mode.md](update-mode.md). Run live 2026-12-10 (open item #2) |
 
 ---
 

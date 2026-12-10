@@ -21374,7 +21374,7 @@ Choose the key form from the Model column's type. When it is a date, compare the
 
 With `--confirm-clear`, the merge dropped `properties.spotter_config` from the TML. An import without it turns Spotter on: a Model set off by import came back on. So a mode a sync turned Spotter on for a Model the user turned off.
 
-**Resolved 2026-12-10.** The user decided: "Spotter settings should not be modified." A sync never modifies the Spotter setting, in any mode (ts-cli v0.231.0). The merge keeps ThoughtSpot's setting as exported and no row names it.
+**Resolved 2026-12-10.** The user decided: "Spotter settings should not be modified." The merge carries the Spotter setting from the export it read, unchanged, in every mode; it ignores the source's value and lists no row (ts-cli v0.231.0).
 
 ### Rows that change nothing come back on every sync
 
@@ -21394,7 +21394,7 @@ The Databricks converter emits the spaced form, which comes back unchanged, so i
 
 ### Do
 
-1. ~~Decide with the product owner about Spotter in mode a.~~ Done 2026-12-10: the setting is never modified.
+1. ~~Decide with the product owner about Spotter in mode a.~~ Done 2026-12-10: the merge carries the setting from the export it read, unchanged, and lists no row.
 2. Decide how a kept difference is reported once it has been seen. Either give it a "Kept" section, or record it in the store and leave it out of the next report.
 3. Make `normalise_formula_expr` ignore spacing around `(`, `)` and `,` outside literals and `[...]` references. Test it with this run's pairs. BL-711's tree comparison would also cover it.
 

@@ -211,6 +211,8 @@ For items and for properties the source does not supply:
 | Item removed from the source | Removed, after the dependency check | Flagged, kept | Flagged, kept |
 | Property the source does not supply | Cleared, after the user confirms the list | Kept | Kept |
 
+Decided 2026-12-10: no mode changes the Spotter setting (`properties.spotter_config`), so it is never on mode a's clear list. The merge carries it from the export it read; an import without it turns Spotter on.
+
 ### What counts as "no value"
 
 A value is missing when it is null, an empty or whitespace-only string, an empty list, or the key is absent.

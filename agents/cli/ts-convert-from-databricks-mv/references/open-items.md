@@ -79,8 +79,8 @@ Step 11c compared the four Models: 5 of 6 shapes matched; the sixth is D3.
 ### D1: mode a turned Spotter on — RESOLVED 2026-12-10
 
 **Resolved by a rule, 2026-12-10.** The user decided: "Spotter settings should not be modified."
-A sync now never changes the Spotter setting, in any mode, and no row names it (ts-cli v0.231.0).
-The merge keeps ThoughtSpot's `properties.spotter_config` as exported. Unit tests cover it; no live rerun.
+The merge now carries the Spotter setting from the export it read, unchanged, in every mode; it ignores the source's value and lists no row (ts-cli v0.231.0).
+Rule: [update-mode.md](update-mode.md#the-spotter-setting). Unit tests cover it; no live rerun.
 
 What the live run found:
 `--confirm-clear` dropped `properties.spotter_config` from

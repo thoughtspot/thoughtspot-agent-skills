@@ -1125,3 +1125,14 @@ def test_spotter_setting_is_not_a_merged_property():
     # source can supply it and the rebuild keeps ThoughtSpot's as exported
     assert SPOTTER not in ITEM_PROPERTIES["model"]
     assert all(SPOTTER not in kinds["model"] for kinds in SUPPLIES.values())
+
+
+@pytest.mark.parametrize("take", ("current", "proposed"))
+def test_an_override_on_the_spotter_setting_is_refused(take):
+    # the task 9 docs told users to override this row; with no row, the override names
+    # nothing, so no CLI input can ask the merge to change the setting
+    overrides = [{"item_key": "model", "property": SPOTTER, "take": take}]
+    with pytest.raises(MergeError, match="names no row"):
+        merge_bundles(proposed=_source(_spotter_doc(SPOTTER_ON, guid=None)),
+                      current=_current(_spotter_doc(SPOTTER_OFF)), base=None, mode="a",
+                      source=SOURCE, overrides=overrides)

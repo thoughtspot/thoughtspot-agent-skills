@@ -50,9 +50,15 @@ I.e. `ai_context`, hidden, format, Spotter instructions and reference questions.
 A table scope ThoughtSpot set on a filter (`apply_on_tables`) is kept in modes b and c.
 Any change to the Model `filters` needs a decision, whoever made it.
 
-A sync never changes the Spotter setting, in any mode.
-The merged Model keeps ThoughtSpot's `properties.spotter_config` as exported, or none if it has none.
-A setting in the Databricks build is ignored, and no report row names it.
+## The Spotter setting
+
+The merge carries the Spotter setting from the export it read, unchanged, in every mode.
+It ignores the source's value and lists no row.
+So the merged TML holds `properties.spotter_config` as 10U.1's export had it, or none if that export had none.
+
+The import applies the merged TML, so a Spotter change made in ThoughtSpot after the 10U.1 export is undone.
+To change Spotter, change it in ThoughtSpot after the import, or before the 10U.1 export.
+Decided 2026-12-10: an import without `spotter_config` turns Spotter on, so the merge never clears it.
 
 ## What counts as no value
 
