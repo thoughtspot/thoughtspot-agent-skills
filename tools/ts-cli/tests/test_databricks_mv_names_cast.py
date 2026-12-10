@@ -31,7 +31,6 @@ R = make_resolver({"source": "FACT"})
 @pytest.mark.parametrize("sql,ts", [
     ("CAST(source.K AS STRING)", 'sql_string_op ( "CAST({0} AS STRING)" , [FACT::K] )'),
     ("CAST(source.K AS VARCHAR(8))", 'sql_string_op ( "CAST({0} AS VARCHAR(8))" , [FACT::K] )'),
-    ("CAST(SUM(source.K) AS STRING)", "to_string ( sum ( [FACT::K] ) )"),
 ])
 def test_cast_to_text_is_kept(sql, ts):
     assert translate_sql_expr(sql, R) == ts
@@ -80,7 +79,6 @@ def test_cast_to_text_over_an_expression_is_refused(sql):
 @pytest.mark.parametrize("sql,ts", [
     ("CAST(NULL AS STRING)", "null"),
     ("CAST('abc' AS STRING)", "'abc'"),
-    ("CAST(COUNT(source.K) AS STRING)", "to_string ( count ( [FACT::K] ) )"),
     ("CAST((DATE_TRUNC('MONTH', source.D)) AS DATE)", "( start_of_month ( [FACT::D] ) )"),
 ])
 def test_cast_forms_left_alone_or_exact(sql, ts):
@@ -125,13 +123,21 @@ def test_cast_to_text_decided_from_the_source(sql):
         translate_sql_expr(sql, R)
 
 
-@pytest.mark.parametrize("sql,ts", [
-    ("CAST(COUNT(DISTINCT source.K) AS STRING)", "to_string ( unique count ( [FACT::K] ) )"),
-    ("CAST(COUNT(*) AS STRING)", "to_string ( count ( 1 ) )"),
-    ("CAST(AVG(source.K) AS STRING)", "to_string ( average ( [FACT::K] ) )"),
+@pytest.mark.parametrize("sql", [
+    "CAST(SUM(source.K) AS STRING)",
+    "CAST(COUNT(source.K) AS STRING)",
+    "CAST(COUNT(DISTINCT source.K) AS STRING)",
+    "CAST(COUNT(*) AS STRING)",
+    "CAST(AVG(source.K) AS VARCHAR(20))",
+    "CAST(5 AS STRING)",      # was `5`, a number where the source has text
+    "CAST(2.50 AS STRING)",
 ])
-def test_cast_to_text_of_one_column_aggregate(sql, ts):
-    assert translate_sql_expr(sql, R) == ts
+def test_cast_to_text_of_an_aggregate_or_number_is_refused(sql):
+    """Task 8b, trap 11: these were to_string ( … ) or the bare number. Nothing in the repo
+    shows to_string renders a number as Databricks' cast does, so they are refused."""
+    from ts_cli.databricks.mv_sql import UntranslatableError
+    with pytest.raises(UntranslatableError, match="to_string"):
+        translate_sql_expr(sql, R)
 
 
 def test_date_no_op_needs_one_whole_call():

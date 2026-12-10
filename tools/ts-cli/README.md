@@ -3787,10 +3787,19 @@ carries `create: true`, no table TML is written and `--connection` becomes unnec
 **Output:** a summary JSON on stdout (the only stdout output — diagnostics are
 on stderr): `model_name`, `model_file`, `table_files`, `connection`, `tables[]`,
 `columns` (`attributes`/`measures`), `formula_count`, `window_measures[]`,
-`skipped[]`, `name_renames`, `filter_applied`, `spotter_enabled`,
+`skipped[]`, `name_renames`, `filter_applied`, `source_identity`, `spotter_enabled`,
 `existing_guid`, `invariant_findings[]`, `lint_findings[]`, `import_status`
 (`not_requested`|`dry_run`|`imported`|`failed`), `model_guid`, and
 `import_error` (only when `import_status` is `failed`).
+
+`source_identity` is `{"source": "databricks", "formulas": {formula id: MV name},
+"columns": {column name: MV name}}`: the Metric View dimension or measure `name` each
+emitted formula and physical column came from, whatever its display title. Every formula
+in the Model TML is listed once; the MV `filter:` formula is listed as `__filter__`, and a
+duplicate measure promoted to a formula under its own MV name. `ts semantic merge
+--identity` reads it, so a formula renamed in the Metric View keeps its ThoughtSpot id,
+once the previous sync was recorded with `ts semantic record`. An MV dimension or measure
+named `__filter__` is refused: rename it in the Metric View.
 
 TML files are always written to `--output-dir` even when invariant/lint
 findings are non-empty, so the user can inspect what was generated.
@@ -3965,6 +3974,142 @@ the model), an unreadable/invalid `--model`/`--tables` file, a structural
 `ValueError` while building an MV (e.g. a duplicate emitted column name, or
 the `build_view_ddl` `$$`-collision guard), or any produced MV ends up with
 zero measures.
+
+---
+
+## `ts semantic` — merge a re-conversion with ThoughtSpot's edits
+
+A re-conversion rebuilds a Model from its source. `ts semantic merge` keeps the edits
+made in ThoughtSpot, under a master mode you choose. `ts semantic record` saves what the
+source said at this sync. The next merge compares against it to tell who changed what.
+
+Both commands run offline. Neither calls ThoughtSpot, and neither imports anything: the
+skill imports the merged Model after review. This release accepts one source,
+`databricks`. The rules are in `docs/superpowers/specs/2026-12-04-semantic-sync-design.md`
+("Master modes", "Last-sync store").
+
+### `ts semantic merge`
+
+```bash
+ts tml export {guid} --fqn --associated --parse > current.json
+ts semantic merge \
+  --proposed ./tml_out/ACME_SALES.model.tml --identity summary.json \
+  --current current.json --source databricks --mode b \
+  --profile {profile} --org {org} --output-dir ./merged
+```
+
+| Option | Required | Meaning |
+|---|---|---|
+| `--proposed` | yes | The source's Model TML, as `ts databricks build-model` writes it without `--profile` |
+| `--identity` | yes | The build-model summary JSON; its `source_identity` is read. The object alone works too: `{"source", "formulas": {formula id: source name}, "columns"}`. It must name every formula in `--proposed`, or the merge exits 1 naming the ones it misses |
+| `--current` | yes | ThoughtSpot's Model now: the `ts tml export {guid} --fqn --associated --parse` output |
+| `--source` | yes | The source platform, `databricks`. Any other value exits 1 |
+| `--mode` | no | `a`, `b` (the default) or `c`, below |
+| `--profile`, `--org` | no | Read the base from the last-sync store for this profile, Org and the current Model's guid. Give both or neither |
+| `--base` | no | Read the base from this store file instead. Not with `--profile`/`--org` |
+| `--instructions-current`, `--instructions-proposed` | no | Spotter instructions, each a JSON list of strings |
+| `--overrides` | no | A JSON list of `{"item_key", "property", "take"}`: `item_key` and `property` strings, `take` being `current` or `proposed`; one per report row decided |
+| `--confirm-clear` | no | Mode a: clear the values listed in `pending_clears`. Without it they are kept |
+| `--output-dir` | yes | Where the five output files go |
+
+#### Master modes
+
+For what the source supplies:
+
+- **a**: the source is master. ThoughtSpot's extras are removed. Values the source cannot supply are cleared after `--confirm-clear`. A clear removes the key from `merged.model.tml`, and the import removes the value: it cleared `ai_context` (live 2026-12-10).
+- **b**: the source is master. ThoughtSpot's extras are kept. An edit the source's value replaces needs a decision.
+- **c**: ThoughtSpot is master. Its value wins where it has one; the source fills the rest. With a base, a value ThoughtSpot never changed still takes the source's update.
+
+The merge carries the Spotter setting (`properties.spotter_config`) from the `--current` export, unchanged, in every mode. It ignores the source's value and lists no row. It is never a pending clear, because an import without the key turns Spotter on.
+
+#### The base
+
+The base is the record `ts semantic record` saved at the last sync. With no base the
+merge is two-way, so who changed what cannot be told. A record whose Model guid differs
+from the current Model's is ignored, with a warning. When the current export has no Model
+guid, there is nothing to check a record against: `--profile`/`--org` look nothing up,
+and `--base` is ignored with a warning.
+
+#### Output files
+
+In `--output-dir`:
+
+| File | Holds |
+|---|---|
+| `merged.model.tml` | The merged Model, to lint and import with `--no-create-new` |
+| `merged-instructions.json` | The merged Spotter instructions, a list or `null` |
+| `merge-report.json` | The report, as printed on stdout |
+| `merged-identity.json` | `{source name: formula id}`, the identity `next-base.json` carries. An entry can name a formula the merged Model lacks, such as one deleted in ThoughtSpot that mode b did not add back |
+| `next-base.json` | The base `ts semantic record --next-base` saves once the import succeeds |
+
+Before it reads any input, the merge removes these five files if an earlier merge left
+them in `--output-dir`. It writes each to a temporary name, then renames them into place.
+If writing fails part-way, it removes what it wrote. So exit 1 leaves none of the five
+files, unless one cannot be removed: then the merge still exits 1, and that file stays.
+Never import from `--output-dir` after exit 1.
+
+#### The report
+
+On stdout: `mode`, `has_base`, `needs_decision` and `changes` (rows with
+`base`, `current`, `proposed`, `result`, `origin` and `why`), `removals`, `errors`,
+`summary` and `pending_clears`. A removal is an item key, or `table:{key}` for a Table
+mode a dropped. `pending_clears` lists the `{"item_key", "property"}` mode a keeps until
+`--confirm-clear`. The console report goes to stderr.
+
+#### Exit codes
+
+- `0`: merged.
+- `1`: none of the five files written. The cause is told in one line on stderr:
+  - an unreadable input, or an unknown `--source` or `--mode`;
+  - an identity that does not name every formula;
+  - a malformed `--overrides`, or an override naming no row or a table row;
+  - two columns sharing a display name;
+  - a filter naming no column;
+  - a join from a table the merged Model does not have;
+  - a merged Model that is not valid.
+- `2`: a usage error, such as a missing option. Nothing is printed on stdout.
+- `3`: every file written and the report printed, but `errors` is not empty. I.e. a formula references a formula id the merged Model lacks. Override or fix it before importing.
+
+### `ts semantic record`
+
+Run it only after a successful import. It saves the source's proposed bundle as the base,
+never a ThoughtSpot export. A base taken from ThoughtSpot would hold ThoughtSpot's edits,
+and the next merge would undo them without reporting it.
+
+#### Update and create paths
+
+```bash
+# update path: after importing merged.model.tml
+ts semantic record --next-base ./merged/next-base.json --model-guid {guid} \
+  --profile {profile} --org {org} --source-name {catalog}.{schema}.{view}
+
+# create path: after the first import of a new Model
+ts semantic record --proposed ./tml_out/ACME_SALES.model.tml --identity summary.json \
+  --model-guid {new guid} --profile {profile} --org {org} --source-name {catalog}.{schema}.{view}
+```
+
+| Option | Required | Meaning |
+|---|---|---|
+| `--next-base` | one of the two | The update path: the `next-base.json` the merge wrote |
+| `--proposed` | one of the two | The create path: the imported `.model.tml`, whose formula ids ThoughtSpot now holds |
+| `--identity` | with `--proposed` | The build-model summary JSON, or its `source_identity` |
+| `--instructions` | no | With `--proposed`: the source's Spotter instructions, a JSON list of strings |
+| `--model-guid` | yes | The imported Model's guid |
+| `--profile`, `--org` | yes | The profile and Org the Model was imported with |
+| `--source-name` | yes | The source object's name, i.e. `catalog.schema.view` for a Metric View |
+
+#### The store file
+
+It writes `~/.claude/semantic-sync/{profile}/{org}/{model guid}.json`, mode 0600, and
+prints `{"store": "<path>"}`. Each directory it creates on that path is mode 0700; one
+that already exists keeps its mode. An absolute `$TS_SEMANTIC_SYNC_HOME` replaces the root. It
+exits 1 and saves nothing in these cases:
+
+- an unreadable input;
+- a blank `--model-guid`;
+- on the create path, an identity that does not name every formula;
+- a `next-base.json` for another Model;
+- a record the store would discard.
 
 ---
 

@@ -5,6 +5,24 @@ Skill-level changes are tracked in each skill's own `## Changelog` section.
 
 ---
 
+## 2026-12-10
+- feat: `ts semantic merge` merges a re-converted Model into the one in ThoughtSpot instead of replacing it
+- feat: the merge compares three versions: the source's new build, ThoughtSpot's current Model and the last sync's build
+- feat: master mode b, the default, keeps ThoughtSpot's edits to what the source does not supply. In mode c, ThoughtSpot's value wins where it changed one since the last sync (every difference, without a base); the source fills the rest, a value deleted in ThoughtSpot included. Synonyms take the union in modes b and c
+- feat: mode a replaces or removes ThoughtSpot's edits. It clears a value the source cannot supply only after `--confirm-clear`
+- feat: the merge carries the Model's Spotter setting from the export it read, unchanged, in every mode. It ignores the source's value and lists no row
+- feat: the merge report lists under "Needs a decision" each ThoughtSpot value the merge replaces that was, or may have been, edited there
+- feat: `ts semantic record` saves each sync's build under `~/.claude/semantic-sync`, or `TS_SEMANTIC_SYNC_HOME`. Neither command calls ThoughtSpot
+- feat: ts-convert-from-databricks-mv 1.23.0 merges on update, run live on 2026-12-10
+- feat: `ts databricks build-model` reports each item's source identity for the merge, and refuses a Metric View entry named `__filter__`
+- fix: the Databricks and Snowflake translators refuse a cast to a timestamp, and a row-level `sql_*_op` pass-through over an aggregate, i.e. `UPPER(MAX(s))`
+- fix: Snowflake refuses every cast to text. Databricks refuses one over an aggregate or a number literal
+- fix: Databricks refuses `ANY_VALUE(dim)` of a dimension that is not constant per group. BL-712 lists shapes that can still return a different number
+- fix: Databricks `DATE_ADD(d, n)` and `ADD_MONTHS(d, n)` over a TIMESTAMP cut the time of day with `date ( d )`, as Databricks does
+- fix: Databricks `DATE_ADD(unit, n, d)` reads its unit as a unit
+- feat: a translated string comparison gets a note that ThoughtSpot compares strings ignoring case
+- chore: bump ts-cli to v0.231.0
+
 ## 2026-12-09
 - fix: `ts sisense parse` and `ts sisense build-liveboard --target-model` read a widget or dashboard script's comments in one left-to-right pass. Block comments were stripped before line comments, so a `/*` inside a `//` comment (`// calls /api/v1/*`) swallowed every line up to the next `*/`, or to the end of the script, and a script whose only code sat there passed the refusal as comment-only. Such a script is now NEEDS REVIEW (`parse` lists it under `unsupported`).
 - chore: bump ts-cli to v0.230.4

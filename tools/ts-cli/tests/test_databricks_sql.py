@@ -571,3 +571,157 @@ class TestAggregateHook:
     def test_count_distinct_under_hook_raises(self):
         with pytest.raises(UntranslatableError, match="DISTINCT"):
             translate_sql_expr("COUNT(DISTINCT a)", _resolver, agg_hook=self.hook)
+
+
+class TestTranslatorTraps8b:
+    """Task 8b (translator-traps audit): a construct with no exact ThoughtSpot form is
+    refused, never translated to the nearest function."""
+
+    @pytest.mark.parametrize("target", ["TIMESTAMP", "TIMESTAMP_NTZ", "TIMESTAMP_LTZ"])
+    def test_cast_to_timestamp_is_refused(self, target):
+        # trap 11: it was to_date, which drops the time of day
+        with pytest.raises(UntranslatableError, match="time of day"):
+            t(f"CAST(order_ts AS {target})")
+
+    def test_cast_to_date_still_translates(self):
+        assert t("CAST(order_ts AS DATE)") == "to_date ( [TRANSACTIONS::order_ts] )"
+
+
+class TestRowPassThroughOverAggregate8b:
+    """Task 8b, trap 14: a row-level sql_*_op pass-through cannot wrap an aggregate. The
+    audit's reproductions; SUBSTRING already refused this shape."""
+
+    @pytest.mark.parametrize("sql", [
+        "UPPER(MAX(s))", "LOWER(MIN(s))", "TRIM(MAX(s))",
+        "MINUTE(MAX(d))", "SECOND(MAX(d))",
+        "DATE_FORMAT(MAX(d), 'yyyy-MM')",
+        "DATE_TRUNC('hour', MAX(d))",
+        "REPLACE(MAX(s), 'a', 'b')",
+        "MAX(s) LIKE 'A%'",
+        "SUBSTRING(MAX(s), 0, 3)",
+    ])
+    def test_refused(self, sql):
+        with pytest.raises(UntranslatableError,
+                           match="over an aggregate has no exact ThoughtSpot form"):
+            t(sql)
+
+    def test_measure_reference_counts_as_an_aggregate(self):
+        from ts_cli.databricks.mv_parse import parse_metric_view
+        from ts_cli.databricks.mv_translate import translate_metric_view
+        mv = """
+version: 1.1
+source: cat.sch.orders
+dimensions:
+  - name: region
+    expr: source.REGION
+measures:
+  - name: top_name
+    expr: MAX(source.CUSTOMER_NAME)
+  - name: top_name_upper
+    expr: UPPER(MEASURE(top_name))
+  - name: revenue
+    expr: SUM(source.AMOUNT)
+  - name: revenue_whole
+    expr: CAST(MEASURE(revenue) AS BIGINT)
+"""
+        out = translate_metric_view(parse_metric_view(mv), {"source": "ORDERS"})
+        skipped = {s["name"]: s["reason"] for s in out["skipped"]}
+        assert "over an aggregate" in skipped["top_name_upper"]
+        # native, as CAST(SUM(x) AS BIGINT) is (fix round 1, Important 2)
+        whole = {e["name"]: e["ts_expr"] for e in out["translated"]}["revenue_whole"]
+        assert whole.startswith("( if ( ( sum ( [ORDERS::AMOUNT] ) ) >= 0 ) then floor")
+
+    @pytest.mark.parametrize("sql,ts", [
+        ("UPPER(s)", 'sql_string_op ( "UPPER({0})" , [TRANSACTIONS::s] )'),
+        ("MAX(UPPER(s))", 'max ( sql_string_op ( "UPPER({0})" , [TRANSACTIONS::s] ) )'),
+        ("CAST(SUM(x) AS BIGINT)",
+         "( if ( sum ( [TRANSACTIONS::x] ) >= 0 ) then floor ( sum ( [TRANSACTIONS::x] ) ) "
+         "else ceil ( sum ( [TRANSACTIONS::x] ) ) )"),
+    ])
+    def test_row_level_or_native_still_translates(self, sql, ts):
+        assert t(sql) == ts
+
+
+def _date_resolver(path: str) -> str:
+    return _resolver(path)
+
+
+_date_resolver.date_only_refs = {"[TRANSACTIONS::order_date]"}  # type: ignore[attr-defined]
+
+
+class TestDateAddUnitForm8b:
+    """Task 8b side finding: DATE_ADD(unit, n, d) read the unit as a column —
+    add_days ( [TRANSACTIONS::day] , 1 , [TRANSACTIONS::d] )."""
+
+    @pytest.mark.parametrize("sql,ts", [
+        ("DATE_ADD(DAY, 7, order_date)", "add_days ( [TRANSACTIONS::order_date] , 7 )"),
+        ("DATE_ADD(day, -1, order_date)", "add_days ( [TRANSACTIONS::order_date] , - 1 )"),
+        ("DATE_ADD(MONTH, 1, order_date)", "add_months ( [TRANSACTIONS::order_date] , 1 )"),
+    ])
+    def test_day_and_month_over_a_date_column(self, sql, ts):
+        assert translate_sql_expr(sql, _date_resolver) == ts
+
+    @pytest.mark.parametrize("sql", [
+        "DATE_ADD(day, 1, d)",             # the audit's reproduction: d's type is unknown
+        "DATE_ADD(MONTH, 1, order_ts)",
+        "DATE_ADD(QUARTER, 1, order_date)",
+        "DATE_ADD(HOUR, 1, order_date)",
+        "DATE_ADD(WEEK, 1, order_date)",
+        "DATE_ADD(YEAR, 1, order_date)",
+        "DATE_ADD(DAYOFYEAR, 1, order_date)",
+    ])
+    def test_other_units_or_unknown_types_are_refused(self, sql):
+        with pytest.raises(UntranslatableError, match="DATE_ADD"):
+            translate_sql_expr(sql, _date_resolver)
+
+    def test_unit_is_never_resolved_as_a_column(self):
+        with pytest.raises(UntranslatableError):
+            t("DATE_ADD(day, 1, d)")
+
+    def test_two_argument_form_reads_a_column_named_like_a_unit(self):
+        # its type is unknown, so it is cut to a date (fix round 1, Critical 1)
+        assert t("DATE_ADD(day, 30)") == "add_days ( date ( [TRANSACTIONS::day] ) , 30 )"
+
+    def test_unknown_unit_is_refused(self):
+        with pytest.raises(UntranslatableError, match="DATE_ADD"):
+            t("DATE_ADD(fortnight, 1, order_date)")
+
+
+class TestTwoArgumentDateArithmetic8bR1:
+    """Task 8b fix round 1, Critical 1. Databricks DATE_ADD(d, n) and ADD_MONTHS(d, n)
+    return a DATE: a TIMESTAMP argument is cast to DATE first. ThoughtSpot's add_days /
+    add_months compile to CAST(d as TIMESTAMP) + n * INTERVAL '1 DAY' / '1 MONTH' (M2
+    dbx-date-006/007), which keeps the time of day, so a d not known to be a DATE is cut to
+    a date first: date ( d ) is CAST(… AS date) on a DATETIME and nothing on a DATE
+    (thoughtspot-formula-patterns.md, `date`)."""
+
+    @pytest.mark.parametrize("sql,ts", [
+        ("DATE_ADD(order_ts, 1)", "add_days ( date ( [TRANSACTIONS::order_ts] ) , 1 )"),
+        ("ADD_MONTHS(order_ts, 1)", "add_months ( date ( [TRANSACTIONS::order_ts] ) , 1 )"),
+        ("DATE_ADD(order_ts, -7)", "add_days ( date ( [TRANSACTIONS::order_ts] ) , - 7 )"),
+        ("DATE_ADD(CURRENT_TIMESTAMP(), 1)", "add_days ( date ( now ( ) ) , 1 )"),
+    ])
+    def test_a_value_of_unknown_type_is_cut_to_a_date(self, sql, ts):
+        assert t(sql) == ts
+
+    @pytest.mark.parametrize("sql,ts", [
+        ("DATE_ADD(CURRENT_DATE(), 1)", "add_days ( today ( ) , 1 )"),
+        ("DATE_ADD(DATE_ADD(order_ts, 1), 1)",
+         "add_days ( add_days ( date ( [TRANSACTIONS::order_ts] ) , 1 ) , 1 )"),
+        ("ADD_MONTHS(DATE_TRUNC('MONTH', order_ts), 1)",
+         "add_months ( start_of_month ( [TRANSACTIONS::order_ts] ) , 1 )"),
+    ])
+    def test_a_date_only_value_is_not_cut_again(self, sql, ts):
+        assert t(sql) == ts
+
+    @pytest.mark.parametrize("sql,ts", [
+        ("DATE_ADD(order_date, 30)", "add_days ( [TRANSACTIONS::order_date] , 30 )"),
+        ("ADD_MONTHS(order_date, 1)", "add_months ( [TRANSACTIONS::order_date] , 1 )"),
+    ])
+    def test_a_known_date_column_keeps_the_number_matched_form(self, sql, ts):
+        assert translate_sql_expr(sql, _date_resolver) == ts
+
+    def test_a_timestamp_column_is_cut_to_a_date_even_with_column_types(self):
+        assert translate_sql_expr("ADD_MONTHS(order_ts, 2)", _date_resolver) == (
+            "add_months ( date ( [TRANSACTIONS::order_ts] ) , 2 )")
+

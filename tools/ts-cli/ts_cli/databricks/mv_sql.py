@@ -56,7 +56,9 @@ from ts_cli.formula_text import (
     sql_trig_to_ts,
 )
 from ts_cli.databricks.mv_sql_calls import (
+    mvc_add_months,
     mvc_bround,
+    mvc_date_shift,
     mvc_concat_ws,
     mvc_floor_ceil,
     mvc_instr,
@@ -68,6 +70,7 @@ from ts_cli.databricks.mv_sql_calls import (
     mvc_try_divide,
 )
 from ts_cli.sql_forms import (sqlf_if_chain, sqlf_unwrap_conditional,
+    sqlf_refuse_row_passthrough_over_aggregate,
     SQLF_BINARY_OPS,
     SQLF_DIV_MARK,
     sqlf_fold_concat,
@@ -217,6 +220,7 @@ def translate_sql_expr(sql: str, resolver: Callable[[str], str],
     kind, text = cur.peek()
     if kind is not None:
         raise UntranslatableError(f"unexpected trailing token {text!r}")
+    sqlf_refuse_row_passthrough_over_aggregate(out, resolver)  # trap 14 (task 8b)
     # string literals into their exact ThoughtSpot form; `a * b / c` bracketed (BL-365)
     return ts_finalize_formula(out)
 
@@ -352,7 +356,8 @@ _RENAME = {
     # day_number_of_week is a silent wrong number — see _DBX_WEEKDAY below.
     "WEEKOFYEAR": "week_number_of_year",
     "DAYOFYEAR": "day_number_of_year", "DATE": "date",
-    "DATE_ADD": "add_days", "ADD_MONTHS": "add_months",
+    # DATE_ADD and ADD_MONTHS deliberately not here (task 8b): a TIMESTAMP argument
+    # needs date ( ), and DATE_ADD's unit is not a column — _call_date_add, mvc_add_months.
     "SUM": "sum", "AVG": "average", "MIN": "min", "MAX": "max",
     "COUNT": "count", "STDDEV": "stddev", "VARIANCE": "variance",
     "MEDIAN": "median",
@@ -493,7 +498,7 @@ _EXACT_FORM_CALLS = {"MONTHS_BETWEEN": _call_months_between,
                      "CEILING": mvc_floor_ceil, "TRY_DIVIDE": mvc_try_divide,
                      "NVL2": mvc_nvl2, "TRUNC": mvc_trunc, "LAST_DAY": mvc_last_day,
                      "BROUND": mvc_bround, "INSTR": mvc_instr, "CONCAT_WS": mvc_concat_ws,
-                     "TO_DATE": mvc_to_date_expr, "MOD": mvc_mod,
+                     "TO_DATE": mvc_to_date_expr, "MOD": mvc_mod, "ADD_MONTHS": mvc_add_months,
                      # BL-364 — radians on both sides (formula_text.sql_trig_to_ts)
                      "SIN": _call_trig, "COS": _call_trig, "TAN": _call_trig,
                      "ASIN": _call_trig, "ACOS": _call_trig, "ATAN": _call_trig,
@@ -511,7 +516,7 @@ EXACT_FORM_EMITS = {"MONTHS_BETWEEN": ("sql_double_op",),
                     "LAST_DAY": ("add_days", "add_months", "start_of_month"),
                     "BROUND": ("sql_double_op",), "INSTR": ("sql_int_op",),
                     "CONCAT_WS": ("sql_string_op",), "TO_DATE": ("sql_date_op",),
-                    "MOD": ("mod", "sql_double_op"),
+                    "MOD": ("mod", "sql_double_op"), "ADD_MONTHS": ("add_months", "date"),
                     "SIN": ("sin",), "COS": ("cos",), "TAN": ("tan",), "ASIN": ("asin",),
                     "ACOS": ("acos",), "ATAN": ("atan",), "COT": ("tan",),
                     "ATAN2": ("sql_double_op",), "DEGREES": ("sql_double_op",),
@@ -812,6 +817,45 @@ def _datediff3(unit: str, args: list[str], resolver) -> str:
     return f'sql_int_op ( "DATEDIFF({unit}, {{0}}, {{1}})" , {args[0]} , {args[1]} )'
 
 
+#: Units of the 3-argument date_add(unit, value, expr), a timestampadd synonym (task 8b).
+_DATE_ADD_UNITS = _DATEDIFF_UNITS | {"DAYOFYEAR"}
+#: The units with an exact native form over a DATE: the functions the 2-argument DATE_ADD
+#: and ADD_MONTHS already emit (live MATCH over a DATE: M2 dbx-date-006 / dbx-date-007).
+_DATE_ADD_NATIVE = {"DAY": "add_days", "MONTH": "add_months"}
+
+
+def _call_date_add(name: str, cur: _Cursor, resolver) -> str:
+    """DATE_ADD(d, n) returns a DATE -> add_days, with d cut to a date unless it is a known
+    DATE column (mv_sql_calls.mvc_date_shift: add_days keeps the time of day, M2).
+    The 3-argument DATE_ADD(unit, n, d) is timestampadd: a TIMESTAMP that keeps the time of
+    day (docs.databricks.com/aws/en/sql/language-manual/functions/date_add3). Its unit was
+    resolved as a column (``add_days ( [T::day] , 1 , [T::d] )``, task 8b); it is read as a
+    unit now. Over a known DATE column (``date_only_refs``, as DATEDIFF DAY), DAY and MONTH
+    are add_days / add_months, number-matched over a DATE (M2). Over a TIMESTAMP add_days
+    also keeps the time (CAST(d as TIMESTAMP) + n * INTERVAL '1 DAY'), but whether that
+    equals timestampadd across a DST change or at a month end is unverified, so anything
+    else is refused; the MV converter knows no column types, so it refuses every
+    3-argument form."""
+    start = cur.i
+    kind, text = cur.peek()
+    if kind == "ident" and text.upper() in _DATE_ADD_UNITS and cur.peek(1) == ("op", ","):
+        cur.advance()
+        cur.advance()
+        rest = _call_args(cur, resolver)
+        if len(rest) == 2:
+            unit, (value, date) = text.upper(), rest
+            if unit in _DATE_ADD_NATIVE and date.strip() in (
+                    getattr(resolver, "date_only_refs", ()) or ()):
+                return _emit(_DATE_ADD_NATIVE[unit], [date, value])
+            raise UntranslatableError(
+                f"DATE_ADD({unit}, n, d) keeps the time of day; only DAY or MONTH over a "
+                "known DATE column has an exact form (add_days / add_months)")
+        cur.i = start  # two arguments: the first is a column named like a unit
+    args = _call_args(cur, resolver)
+    _need(args, 2, name)
+    return mvc_date_shift("add_days", args, resolver)
+
+
 def _call_nullif(name: str, args: list[str]) -> str:
     """``NULLIF(x, 0)`` / ``nullifzero(x)`` -> the divisor marker, collapsed by
     ``_collapse_nullif_markers``."""
@@ -925,6 +969,7 @@ def _call_count_pre(name: str, cur: _Cursor, resolver) -> str:
 _PRE_ARGS = {
     "EXTRACT": _call_extract_pre, "COUNT": _call_count_pre,
     "DATEDIFF": lambda name, cur, resolver: _call_datediff(cur, resolver),
+    "DATE_ADD": _call_date_add,
     "IF": lambda name, cur, resolver: _call_if(cur, resolver),
     # `iff` is Databricks' documented synonym for `if` (BL-374)
     "IFF": lambda name, cur, resolver: _call_if(cur, resolver),

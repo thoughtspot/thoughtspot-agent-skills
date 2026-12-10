@@ -523,6 +523,8 @@ def _build_summary(
         "skipped": skipped,
         "name_renames": build_info["rename_map"],
         "filter_applied": build_info["filter_applied"],
+        # read by `ts semantic merge --identity`: formula id / column name -> MV name
+        "source_identity": build_info["source_identity"],
         "spotter_enabled": spotter_enabled,
         "existing_guid": existing_guid,
         "invariant_findings": invariant_findings,

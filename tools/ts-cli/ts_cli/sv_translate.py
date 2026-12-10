@@ -18,6 +18,7 @@ from typing import Any
 
 from ts_cli.formula_common import (UntranslatableError, bare_column_name,
                                    unique_count_formula)
+from ts_cli.formula_text import string_case_note
 from ts_cli.formula_week import week_start_note
 from ts_cli.sv_naming import (  # noqa: F401  (re-exported for callers/tests)
     build_node_id_map,
@@ -69,7 +70,7 @@ def _entry(
         "comment": source.get("comment"),
         "synonyms": source.get("synonyms") or [],
         "is_private": source.get("is_private", False),
-        "annotations": _with_week_note(annotations or [], ts_expr),
+        "annotations": _with_review_notes(annotations or [], ts_expr),
     }
 
 
@@ -83,12 +84,13 @@ _WINDOW_GRAIN_NOTE = (
     "the column description (BL-323).")
 
 
-def _with_week_note(annotations: list[str], ts_expr: str | None) -> list[str]:
-    """``annotations`` plus the shared Monday-week-start advisory when ``ts_expr``
-    calls a week-dependent function (BL-334 item 2) — a review flag, not a skip."""
-    note = week_start_note(ts_expr)
-    if note and note not in annotations:
-        annotations = [*annotations, note]
+def _with_review_notes(annotations: list[str], ts_expr: str | None) -> list[str]:
+    """``annotations`` plus the shared advisories ``ts_expr`` calls for: the Monday week start
+    (BL-334 item 2) and a string comparison ThoughtSpot runs ignoring case (task 8b, trap 6;
+    BL-333). Review flags, never a skip."""
+    for note in (week_start_note(ts_expr), string_case_note(ts_expr)):
+        if note and note not in annotations:
+            annotations = [*annotations, note]
     return annotations
 
 

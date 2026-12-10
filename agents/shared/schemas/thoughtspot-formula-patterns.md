@@ -376,7 +376,7 @@ live-verified for all seven start days on 120 dates, 2026-10-07).** Rebuild it f
 |---|---|---|
 | `today` | `today ()` | Current date |
 | `now` | `now ()` | Current date and time |
-| `date` | `date ( [datetime] )` | Date portion of a datetime. On a genuine DATETIME it compiles to `CAST(… AS date)` (`date ( now ( ) )`, live 2026-10-07). On an expression ThoughtSpot already types as DATE it compiles to nothing. That includes `add_seconds ( [a DATE] , n )`, whose warehouse value keeps its time of day (probe record §8) |
+| `date` | `date ( [datetime] )` | Date portion of a datetime. On a Snowflake connection (probe record §8, live 2026-10-07), on a genuine DATETIME it compiles to `CAST(… AS date)` (`date ( now ( ) )`), and on an expression ThoughtSpot already types as DATE it compiles to nothing. That includes `add_seconds ( [a DATE] , n )`, whose warehouse value keeps its time of day. On a Databricks connection it compiles to `DATE(…)`, on a DATE column too, a no-op there (live 2026-12-10) |
 | `time` | `time ( [datetime] )` | Time portion of a datetime |
 | `year` | `year ( [date] )` | Calendar year (integer). Optional `fiscal` param. |
 | `year_name` | `year_name ( [date] )` | Year as string. With fiscal: `"FY_2014"` |

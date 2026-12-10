@@ -1471,3 +1471,182 @@ measures:
         assert expr.endswith(", 52 , -52 , [formula_Week] )")
         assert "add_days ( add_days ( today ( ) , -1 ) , - 364 )" in expr
         assert validate_tml_invariants(doc) == []
+
+
+# ---------------------------------------------------------------------------
+# source_identity — which MV entry each emitted formula and column came from,
+# read by `ts semantic merge --identity` (semantic-sync phase 1, Task 7)
+# ---------------------------------------------------------------------------
+
+class TestSourceIdentity:
+    ECOMMERCE_FORMULAS = {
+        "formula_Transaction Month": "transaction_month",
+        "formula_Total Revenue": "total_revenue",
+        "formula_Unique Customers": "unique_customers",
+        "formula_Avg Order Value": "avg_order_value",
+        "formula_High Value Revenue": "high_value_revenue",
+        "formula_7-Day Rolling Revenue": "revenue_7d_rolling",
+        "formula_Return Rate": "return_rate",
+        "formula_MV Filter": "__filter__",
+    }
+    ECOMMERCE_COLUMNS = {
+        "Transaction Id": "transaction_id",
+        "Product Category": "product_category",
+        "Region": "customer_region",
+        "Transaction Date": "transaction_date",
+    }
+
+    def test_identity_maps_each_formula_and_column_to_its_mv_name(self):
+        _, info = TestGoldenEcommerce()._build()
+        assert info["source_identity"] == {"source": "databricks",
+                                           "formulas": self.ECOMMERCE_FORMULAS,
+                                           "columns": self.ECOMMERCE_COLUMNS}
+
+    def test_identity_display_name_title_maps_to_the_mv_name(self):
+        _, info = TestGoldenEcommerce()._build()
+        assert info["source_identity"]["formulas"]["formula_Total Revenue"] == "total_revenue"
+        assert info["source_identity"]["columns"]["Region"] == "customer_region"
+
+    def test_identity_filter_maps_to_the_fixed_name(self):
+        _, info = TestGoldenEcommerce()._build()
+        assert info["source_identity"]["formulas"]["formula_MV Filter"] == "__filter__"
+
+    def test_identity_without_a_filter_has_no_filter_entry(self):
+        doc, info = TestGoldenSqlView()._build()
+        formulas = info["source_identity"]["formulas"]
+        assert "__filter__" not in formulas.values()
+        assert set(formulas) == {f["id"] for f in doc["model"]["formulas"]}
+
+    def test_identity_names_every_emitted_formula_once(self):
+        doc, info = TestGoldenEcommerce()._build()
+        formulas = info["source_identity"]["formulas"]
+        assert set(formulas) == {f["id"] for f in doc["model"]["formulas"]}
+        assert len(set(formulas.values())) == len(formulas)
+        physical = {c["name"] for c in doc["model"]["columns"] if "column_id" in c}
+        assert set(info["source_identity"]["columns"]) == physical
+
+    def test_identity_promoted_duplicate_maps_to_its_own_mv_name(self):
+        # two MV measures over one physical column: the second becomes a formula
+        translated_doc = {"translated": [
+            _t("time_to_resolve", "column", "MEASURE", table="SFCASE",
+               column="TTR", aggregation="SUM"),
+            _t("avg_ttr", "column", "MEASURE", table="SFCASE", column="TTR",
+               aggregation="AVERAGE", display_name="Avg Time To Resolve")],
+            "window_measures": []}
+        doc, info = build_model_tml_dbx(
+            model_name="M", parsed=PARSED_MIN, translated_doc=translated_doc,
+            tables={"source": "SFCASE"})
+        assert [f["id"] for f in doc["model"]["formulas"]] == [
+            "formula_Avg Time To Resolve"]
+        assert info["source_identity"]["formulas"] == {
+            "formula_Avg Time To Resolve": "avg_ttr"}
+        assert info["source_identity"]["columns"] == {"Time To Resolve": "time_to_resolve"}
+
+    def test_summary_json_carries_source_identity(self, tmp_path):
+        result = TestBuildModelCommand()._run(_write_build_inputs(tmp_path))
+        assert result.exit_code == 0, result.output
+        summary = json.loads(result.output.strip().splitlines()[-1])
+        assert summary["source_identity"] == {"source": "databricks", "formulas": {},
+                                              "columns": {"Region": "region"}}
+
+    @pytest.mark.parametrize("with_filter", (True, False), ids=("filter", "no filter"))
+    def test_an_mv_entry_named_like_the_filter_is_refused(self, with_filter):
+        """`__filter__` is the identity's name for the MV filter: an MV entry of that
+        name would share it now, or take over the filter's id in a later sync."""
+        translated_doc = {"translated": [
+            _t("region", "column", "ATTRIBUTE", table="T", column="region"),
+            _t("__filter__", "formula", "MEASURE", ts_expr="sum ( [T::a] )",
+               aggregation="SUM", display_name="Filter Count")],
+            "window_measures": [],
+            "filter": ({"name": "MV Filter", "ts_expr": "[T::status] != 'x'"}
+                       if with_filter else None)}
+        with pytest.raises(ValueError, match="__filter__.*rename"):
+            build_model_tml_dbx(model_name="M", parsed=PARSED_MIN,
+                                translated_doc=translated_doc, tables={"source": "T"})
+
+    def test_existing_guid_still_stamps_the_document(self):
+        parsed = PARSED_MIN
+        doc, _ = build_model_tml_dbx(model_name="M", parsed=parsed,
+                                     translated_doc=TRANSLATED_MIN,
+                                     tables={"source": "T"}, existing_guid="g-1")
+        assert doc["guid"] == "g-1"
+
+    @pytest.mark.parametrize("mode", ("a", "b", "c"))
+    def test_merge_of_a_build_against_itself_changes_nothing(self, tmp_path, monkeypatch,
+                                                             mode):
+        """End to end: build-model's Model and summary, merged by `ts semantic merge`
+        against that same Model as ThoughtSpot's export, report zero rows."""
+        from runners import runner
+        from ts_cli.commands.databricks import _build_summary
+        from ts_cli.semantic_sync.store import ENV_HOME
+        from ts_cli.tml_common import dump_tml_yaml
+
+        monkeypatch.setenv(ENV_HOME, str((tmp_path / "store").resolve()))
+        doc, info = TestGoldenEcommerce()._build()
+        summary = _build_summary(
+            model_name="Transactions_MV_Model", model_file="m.model.tml", table_files=[],
+            connection=None, tables_entries=[], build_info=info, skipped=[],
+            spotter_enabled=None, existing_guid=None, invariant_findings=[],
+            lint_findings=[], import_status="not_requested", model_guid=None)
+        guid = "00000000-0000-4000-8000-0000000000d7"
+        current = [{"type": "model", "guid": guid, "tml": {"guid": guid, **doc},
+                    "info": {"name": doc["model"]["name"]}}]
+        (tmp_path / "p.model.tml").write_text(dump_tml_yaml(doc), encoding="utf-8")
+        (tmp_path / "summary.json").write_text(json.dumps(summary), encoding="utf-8")
+        (tmp_path / "current.json").write_text(json.dumps(current), encoding="utf-8")
+        result = runner.invoke(app, [
+            "semantic", "merge", "--proposed", str(tmp_path / "p.model.tml"),
+            "--identity", str(tmp_path / "summary.json"),
+            "--current", str(tmp_path / "current.json"), "--source", "databricks",
+            "--mode", mode, "--output-dir", str(tmp_path / "out")])
+        assert result.exit_code == 0, result.output
+        report = json.loads(result.stdout)
+        assert report["summary"] == {"needs_decision": 0, "changes": 0, "removals": 0,
+                                     "errors": 0}
+        assert report["needs_decision"] == [] and report["changes"] == []
+        assert report["pending_clears"] == []
+        assert not (tmp_path / "store").exists()
+
+    def test_measure_renamed_in_the_mv_keeps_its_thoughtspot_id(self, tmp_path, monkeypatch):
+        """Recorded once, then rebuilt with a new display_name: the merge matches the
+        formula by its MV name through the base, so ThoughtSpot's id survives the rename."""
+        from runners import runner
+        from ts_cli.semantic_sync.store import ENV_HOME
+        from ts_cli.tml_common import dump_tml_yaml
+
+        monkeypatch.setenv(ENV_HOME, str((tmp_path / "store").resolve()))
+        guid, scope = "00000000-0000-4000-8000-0000000000d8", ("--profile", "dev",
+                                                               "--org", "Primary")
+
+        def build(mv_yaml, name):
+            golden = TestGoldenEcommerce()
+            golden.MV_YAML = mv_yaml
+            doc, info = golden._build()
+            (tmp_path / f"{name}.model.tml").write_text(dump_tml_yaml(doc), encoding="utf-8")
+            (tmp_path / f"{name}.json").write_text(
+                json.dumps({"source_identity": info["source_identity"]}), encoding="utf-8")
+            return doc
+
+        first = build(TestGoldenEcommerce.MV_YAML, "first")
+        result = runner.invoke(app, [
+            "semantic", "record", "--proposed", str(tmp_path / "first.model.tml"),
+            "--identity", str(tmp_path / "first.json"), "--model-guid", guid, *scope,
+            "--source-name", "analytics.ecommerce.ecommerce_transactions_mv"])
+        assert result.exit_code == 0, result.output
+        renamed = TestGoldenEcommerce.MV_YAML.replace("display_name: 'Total Revenue'",
+                                                      "display_name: 'Net Revenue'")
+        assert "formula_Net Revenue" in {f["id"] for f in build(renamed, "second")["model"]
+                                         ["formulas"]}
+        current = [{"type": "model", "guid": guid, "tml": {"guid": guid, **first},
+                    "info": {"name": first["model"]["name"]}}]
+        (tmp_path / "current.json").write_text(json.dumps(current), encoding="utf-8")
+        result = runner.invoke(app, [
+            "semantic", "merge", "--proposed", str(tmp_path / "second.model.tml"),
+            "--identity", str(tmp_path / "second.json"),
+            "--current", str(tmp_path / "current.json"), "--source", "databricks",
+            *scope, "--output-dir", str(tmp_path / "out")])
+        assert result.exit_code == 0, result.output
+        merged = yaml.safe_load((tmp_path / "out" / "merged.model.tml").read_text())
+        names = {f["id"]: f["name"] for f in merged["model"]["formulas"]}
+        assert names["formula_Total Revenue"] == "Net Revenue"
+        assert "formula_Net Revenue" not in names
