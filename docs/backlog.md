@@ -126,6 +126,7 @@ are roughly ordered by value÷effort.
 | BL-707 | Formula translators rewrite text inside string literals: `ts formula translate` collapses spacing and misreads `\'` in non-SQL dialects; Qlik `<>` → `!=` inside literals | 2026-12-31 |
 | BL-708 | Qlik `&` → `concat`: ThoughtSpot `concat` is NULL on any NULL argument; whether Qlik's `&` reads NULL as empty text is unverified — a possible wrong value, reported OK | 2027-01-15 |
 | BL-702 | from-Databricks-MV window `PARTITION BY` an expression becomes an invented column, reported translated (BL-679's defect in the MV converter) | 2026-12-31 |
+| BL-713 | OKF (Open Knowledge Format) integration: a recipe that loads an OKF bundle's governance metadata into warehouse tables and a Model, binds concepts to Model columns, and writes summaries into their `ai_context` | 2027-01-31 |
 
 ### Tier 2 — Schedule soon
 
@@ -21278,3 +21279,23 @@ A sibling: a literal `'__MVREF_1__'` in a measure with one `MEASURE(Rev)` raises
 3. The "is caught" tests assert only a non-empty result, not which step was reported, and none covers `actions/cache` at a tag or branch ref, `actions/cache/restore@`, `actions/cache/save@`, a changed cache `key` or an added `with:` key (all are caught today). The docstring's "the `with:` below" means `_EXACT_USES`.
 
 **Do.** Require a 40-hex ref for every action in both workflows (in `pr_ready.py` or a small validator); decide whether plumbing steps are allowed once each in `suite`; tighten the tests to assert the reported step.
+
+## BL-713 — OKF integration: knowledge tables recipe, then Model augmentation `Tier 1`
+
+**Filed:** 2026-12-10. **Source:** research on [Open Knowledge Format](https://github.com/open-knowledge-format/open-knowledge-format) v0.3 and its [Apache Ossie use case](https://github.com/open-knowledge-format/open-knowledge-format/tree/main/usecases/ossie). **Target:** 2027-01-31.
+
+**What.** OKF is a format for agent context: Markdown concepts with YAML frontmatter. It carries context and governance, not modelling. It defines no joins, measures or aggregation. Its trust fields (`verified`, `stale_after`, `status`, `superseded_by`, `sources`) have no home in TML, so ThoughtSpot cannot answer who approved a metric, when it expires or what cites it. Agents Schema (dbt Labs and Fivetran) stores context as warehouse tables but has no approver, expiry or status columns.
+
+**Do.** Ship one recipe, `ts-recipe-model-okf-knowledge-snowflake` (Databricks variant to follow):
+
+1. Parse a bundle deterministically: frontmatter, links, path fields, stage-one `#<kind>:<name>` fragments.
+2. Load `OKF_CONCEPT`, `OKF_VERIFICATION`, `OKF_SOURCE`, `OKF_LINK`, `OKF_SURFACE` and `OKF_TS_BINDING` via `ts-load-source-data`'s provisioning.
+3. Bind concepts to Model columns: stage-one fragment first, then `resource` matched to `db.schema.table`, then a title match the user confirms.
+4. Generate a knowledge Model; compute staleness at query time (`stale_after < today()`), never at load.
+5. Optionally write a short summary into each bound column's `ai_context`, so Spotter's data answers carry the warning.
+
+Use OKF's `bundles/acme_retail` (Apache-2.0, synthetic) as the test fixture.
+
+**Later, not in this item.** Import OKF prose into the coaching surfaces (`ts-object-model-coach` as a source); export a stage-one concept from a Model through the Ossie converter; bootstrap a Model from a bundle with no model (`ts-convert-from-okf`). Each reuses the step-1 parser.
+
+**Open.** Decide whether the tables extend [Agents Schema](https://github.com/dbt-labs/agents_schema) (MIT) or stand alone. OKF is pre-1.0, so pin the version the parser reads and record it in `bundle_commit`.
