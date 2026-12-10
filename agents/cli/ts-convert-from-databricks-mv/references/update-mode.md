@@ -46,14 +46,13 @@ Mode c keeps that edit.
 - **The Model:** description, the Model `filters` (the Metric View's `filter:`), and `join_progressive`.
 
 Everything else is ThoughtSpot's in modes b and c.
-I.e. `ai_context`, hidden, format, Spotter enabled, Spotter instructions and reference questions.
+I.e. `ai_context`, hidden, format, Spotter instructions and reference questions.
 A table scope ThoughtSpot set on a filter (`apply_on_tables`) is kept in modes b and c.
 Any change to the Model `filters` needs a decision, whoever made it.
 
-In mode a, confirming the clears turns Spotter on for a Model that has it off.
-The merge drops `properties.spotter_config` after `--confirm-clear`, and an import without it turns Spotter on (live 2026-12-10).
-`take: current` on that row keeps the Model's setting.
-The row is listed again on every mode a sync.
+A sync never changes the Spotter setting, in any mode.
+The merged Model keeps ThoughtSpot's `properties.spotter_config` as exported, or none if it has none.
+A setting in the Databricks build is ignored, and no report row names it.
 
 ## What counts as no value
 

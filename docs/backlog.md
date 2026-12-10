@@ -407,7 +407,7 @@ are roughly ordered by value÷effort.
 | BL-705 | SV `MEDIAN`, `STDDEV` or `VARIANCE` `OVER (PARTITION BY dim)` drops the aggregate and emits a malformed `group_aggregate`, reported translated | 2027-01-15 |
 | BL-706 | from-Databricks-MV `__MVREF_n__` placeholder is substituted inside string literals: a literal spelling one becomes a measure's formula, reported translated | 2027-01-15 |
 | BL-714 | `ts databricks verify` misreads a TIMESTAMP dimension's keys on a cluster not on UTC | 2027-01-31 |
-| BL-715 | Semantic sync before phase 2: mode a turns Spotter on, rows that change nothing recur, compact formula text reads as an edit | 2027-01-31 |
+| BL-715 | Semantic sync before phase 2: rows that change nothing recur, compact formula text reads as an edit (Spotter in mode a resolved 2026-12-10) | 2027-01-31 |
 
 ### Tier 3 — Opportunistic
 
@@ -21370,15 +21370,11 @@ Choose the key form from the Model column's type. When it is a date, compare the
 
 **Filed:** 2026-12-10. **Source:** the semantic-sync phase 1 live run (ts-convert-from-databricks-mv open-items #2: D1, D2 and the spaced-text check). **Target:** 2027-01-31, before phase 2 moves the Snowflake converter onto the engine.
 
-### Mode a turns Spotter on
+### Mode a turns Spotter on — RESOLVED 2026-12-10
 
-With `--confirm-clear`, the merge drops `properties.spotter_config` from the TML. An import without it turns Spotter on: a Model set off by import came back on.
+With `--confirm-clear`, the merge dropped `properties.spotter_config` from the TML. An import without it turns Spotter on: a Model set off by import came back on. So a mode a sync turned Spotter on for a Model the user turned off.
 
-- So a mode a sync turns Spotter on for a Model the user turned off.
-- Overriding the row with `take: current` keeps the setting.
-- The pending clear is listed again on every mode a sync.
-
-SKILL.md 10U.5 now says so.
+**Resolved 2026-12-10.** The user decided: "Spotter settings should not be modified." A sync never modifies the Spotter setting, in any mode (ts-cli v0.231.0). The merge keeps ThoughtSpot's setting as exported and no row names it.
 
 ### Rows that change nothing come back on every sync
 
@@ -21398,7 +21394,7 @@ The Databricks converter emits the spaced form, which comes back unchanged, so i
 
 ### Do
 
-1. Decide with the product owner about Spotter in mode a. Either leave it out of mode a's clears, so ThoughtSpot's setting is kept in every mode, or keep the clear and say it turns Spotter on.
+1. ~~Decide with the product owner about Spotter in mode a.~~ Done 2026-12-10: the setting is never modified.
 2. Decide how a kept difference is reported once it has been seen. Either give it a "Kept" section, or record it in the store and leave it out of the next report.
 3. Make `normalise_formula_expr` ignore spacing around `(`, `)` and `,` outside literals and `[...]` references. Test it with this run's pairs. BL-711's tree comparison would also cover it.
 

@@ -560,9 +560,9 @@ def test_mode_a_lists_pending_clears(tmp_path):
     pending = report["pending_clears"]
     assert all(set(p) == {"item_key", "property"} for p in pending)
     keys = {(p["item_key"], p["property"]) for p in pending}
-    # an unsupplied property, the filter scope only ThoughtSpot sets, and the Spotter setting
-    assert keys == {(AMOUNT, "properties.ai_context"), ("model", "filters"),
-                    ("model", "properties.spotter_config")}
+    # an unsupplied property and the filter scope only ThoughtSpot sets; never the Spotter
+    # setting (task 9b)
+    assert keys == {(AMOUNT, "properties.ai_context"), ("model", "filters")}
     assert all(_row(report, *key) in report["needs_decision"] for key in keys)
 
 
@@ -573,6 +573,22 @@ def test_confirm_clear_and_overrides_leave_nothing_pending(tmp_path):
     report = _mode_a(tmp_path, "--overrides", str(overrides), out="overridden")
     keys = {(p["item_key"], p["property"]) for p in report["pending_clears"]}
     assert (AMOUNT, "properties.ai_context") not in keys and ("model", "filters") in keys
+
+
+@pytest.mark.parametrize("mode", ("a", "b", "c"))
+def test_merged_tml_keeps_spotter_off_and_the_report_never_names_it(tmp_path, mode):
+    # task 9b: the source's build stamps Spotter on; ThoughtSpot has it off. An import
+    # without spotter_config would turn it on, so the merged TML must still say off.
+    proposed = _source_doc()
+    proposed["model"]["properties"]["spotter_config"] = {"is_spotter_enabled": True}
+    current = _imported(_source_doc())
+    current["model"]["properties"]["spotter_config"] = {"is_spotter_enabled": False}
+    result, out = _merge(tmp_path, proposed, current, "--confirm-clear", mode=mode)
+    report = _ok(result)
+    merged = yaml.safe_load((out / "merged.model.tml").read_text(encoding="utf-8"))
+    assert merged["model"]["properties"]["spotter_config"] == {"is_spotter_enabled": False}
+    assert "spotter" not in json.dumps(report).lower()
+    assert "spotter" not in (out / "merge-report.json").read_text(encoding="utf-8").lower()
 
 
 def test_mode_a_rerun_of_a_databricks_build_has_no_pending_clears(tmp_path):

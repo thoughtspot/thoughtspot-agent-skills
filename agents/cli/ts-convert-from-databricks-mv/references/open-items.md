@@ -65,7 +65,7 @@ The store was a scratch `TS_SEMANTIC_SYNC_HOME`.
 | `ai_context` | Cleared after `--confirm-clear` | Kept | Kept | Kept |
 | Synonym added in ThoughtSpot | Replaced; Needs a decision | Kept (union) | Kept (union) | Kept (union) |
 | Filter scope (`apply_on_tables`) | Cleared after `--confirm-clear` | Kept | Kept | Kept |
-| Spotter on | Still on after `--confirm-clear` (D1) | Kept | Kept | Kept |
+| Spotter on | Still on after `--confirm-clear` (D1, since resolved) | Kept | Kept | Kept |
 | Second run: rows that change the Model | 0 | 0 | 0 | 0 |
 | Second run: rows listed | 1 (D1) | 1 (D2) | 2 (D2) | 1 (D2) |
 
@@ -76,17 +76,19 @@ The no-base run read "unknown origin" on every row.
 Its "Needs a decision" listed each ThoughtSpot value Databricks replaced, and each item only in ThoughtSpot.
 Step 11c compared the four Models: 5 of 6 shapes matched; the sixth is D3.
 
-### D1: mode a turns Spotter on
+### D1: mode a turned Spotter on — RESOLVED 2026-12-10
 
-`--confirm-clear` drops `properties.spotter_config` from
+**Resolved by a rule, 2026-12-10.** The user decided: "Spotter settings should not be modified."
+A sync now never changes the Spotter setting, in any mode, and no row names it (ts-cli v0.231.0).
+The merge keeps ThoughtSpot's `properties.spotter_config` as exported. Unit tests cover it; no live rerun.
+
+What the live run found:
+`--confirm-clear` dropped `properties.spotter_config` from
 the merged TML, and an import without it turns Spotter on.
 The four Models had Spotter on and kept it.
 The probe Model was then set off by import, and an import of its own TML without the key turned it back on.
-So a mode a sync turns Spotter on for a Model the user turned off.
-The pending clear also comes back on every mode a sync.
-Overriding that row with `take: current` keeps the setting.
-In an offline merge of the probe Model, the merged TML then held `is_spotter_enabled: false`.
-SKILL.md 10U.5 and the console template said confirming turns Spotter off; both corrected. BL-715.
+So a mode a sync turned Spotter on for a Model the user turned off.
+The pending clear also came back on every mode a sync. BL-715 item 1.
 
 ### D2: rows that change nothing recur
 

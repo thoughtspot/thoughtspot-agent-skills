@@ -3,6 +3,7 @@ collision check (design: Part 3 "The merge engine", "Master modes"; plan Review 
 3, 4 and 5). The base is the source's last proposed bundle (formula ids already in the
 ids ThoughtSpot holds); current is a ThoughtSpot export. Fixtures are synthetic."""
 import copy
+import json
 
 import pytest
 from ts_cli.semantic_sync.bundle import (
@@ -14,6 +15,7 @@ from ts_cli.semantic_sync.bundle import (
 )
 from ts_cli.semantic_sync.merge import MergeError, merge_bundles, rewrite_formula_ids
 from ts_cli.semantic_sync.missing import MISSING
+from ts_cli.semantic_sync.supplies import ITEM_PROPERTIES, SUPPLIES
 
 from tests.semantic_sync.fixtures import MODEL_GUID, export_items, model_doc, table_doc
 
@@ -345,17 +347,14 @@ def test_mode_a_unsupplied_kept_without_confirm_clear():
     assert merged.instructions == []
 
 
-def test_mode_a_confirmed_clears_unsupplied_model_properties_and_keeps_join_progressive():
+def test_mode_a_confirmed_keeps_join_progressive_and_the_spotter_setting():
     # Databricks' build sets join_progressive (review finding I4), so mode a keeps it; the
-    # Spotter setting it does not supply is cleared once confirmed; keys outside the items
-    # stay as exported
+    # Spotter setting is never merged (task 9b), and keys outside the items stay as exported
     merged, report, _ = merge_bundles(proposed=_source(), current=_current(),
                                       base=_source(), mode="a", source=SOURCE,
                                       confirm_clear=True)
-    assert merged.model["model"]["properties"] == {"is_bypass_rls": False,
-                                                   "join_progressive": True}
-    assert {r.property for r in report.rows if r.item_key == "model"} == {
-        "properties.spotter_config"}
+    assert merged.model["model"]["properties"] == model_doc()["model"]["properties"]
+    assert [r for r in report.rows if r.item_key == "model"] == []
 
 
 def test_model_description_from_source_and_other_model_keys_from_current():
@@ -1065,3 +1064,64 @@ def test_a_collision_no_row_covers_says_so():
                                 {"name": "AMOUNT", "formula_id": "formula_Amount2"})
     message = _collision(model_doc(guid=None), current_doc)
     assert "no item or name row" in message
+
+
+# --- task 9b: the Spotter setting is never modified ----------------------------------------
+# User decision 2026-12-10: semantic sync carries ThoughtSpot's current Spotter setting into
+# the merged Model unchanged, in every mode, and never lists it. An import without
+# `spotter_config` turns Spotter on (task 9, fix round 1), so a clear would not be neutral.
+
+SPOTTER = "properties.spotter_config"
+SPOTTER_ON = {"is_spotter_enabled": True}
+SPOTTER_OFF = {"is_spotter_enabled": False}
+# (current, proposed): the brief's two cases, and a Model with no setting at all
+SPOTTER_CASES = {
+    "current_off_proposed_on": (SPOTTER_OFF, SPOTTER_ON),
+    "current_on_proposed_absent": (SPOTTER_ON, MISSING),
+    "current_absent_proposed_on": (MISSING, SPOTTER_ON),
+}
+
+
+def _spotter_doc(value, *, guid=MODEL_GUID):
+    doc = model_doc(guid=guid)
+    set_path(doc["model"], SPOTTER, copy.deepcopy(value))
+    return doc
+
+
+def _assert_no_spotter_rows(report):
+    rows = [r for r in report.rows
+            if "spotter" in f"{r.item_key} {r.property} {r.why}".lower()]
+    assert rows == [], rows
+    assert "spotter_config" not in json.dumps(report.to_json(), default=str)
+    assert "spotter_config" not in report.render_console()
+    assert all(p["property"] != SPOTTER for p in report.pending_clears())
+
+
+@pytest.mark.parametrize("confirm_clear", (False, True))
+@pytest.mark.parametrize("declared", (False, True), ids=("not_supplied", "declared_supplied"))
+@pytest.mark.parametrize("base_like", (None, "proposed", "current"))
+@pytest.mark.parametrize("case", SPOTTER_CASES)
+@pytest.mark.parametrize("mode", MODES)
+def test_spotter_setting_is_never_modified(monkeypatch, mode, case, base_like, declared,
+                                           confirm_clear):
+    # `declared`: even a source declared to supply the setting (as a phase 2 source whose
+    # build stamps one might be) cannot move it
+    if declared:
+        monkeypatch.setitem(SUPPLIES[SOURCE], "model", SUPPLIES[SOURCE]["model"] | {SPOTTER})
+    current_value, proposed_value = SPOTTER_CASES[case]
+    proposed = _source(_spotter_doc(proposed_value, guid=None))
+    base = None if base_like is None else _source(_spotter_doc(
+        proposed_value if base_like == "proposed" else current_value, guid=None))
+    merged, report, _ = merge_bundles(proposed=proposed,
+                                      current=_current(_spotter_doc(current_value)),
+                                      base=base, mode=mode, source=SOURCE,
+                                      confirm_clear=confirm_clear)
+    assert get_path(merged.model["model"], SPOTTER) == current_value
+    _assert_no_spotter_rows(report)
+
+
+def test_spotter_setting_is_not_a_merged_property():
+    # the one place the rule lives: the model item does not carry the setting, so no
+    # source can supply it and the rebuild keeps ThoughtSpot's as exported
+    assert SPOTTER not in ITEM_PROPERTIES["model"]
+    assert all(SPOTTER not in kinds["model"] for kinds in SUPPLIES.values())

@@ -25,8 +25,12 @@ ITEM_PROPERTIES: dict[str, tuple[str, ...]] = {
     "formula_column": _COLUMN_PROPERTIES,
     "join": ("on", "type", "cardinality"),
     # `filters` is the whole Model filter list, compared on its canonical form (missing.py).
-    "model": ("description", "filters", "properties.spotter_config",
-              "properties.join_progressive"),
+    # The Spotter setting (`properties.spotter_config`) is deliberately not here: a sync
+    # never modifies it, in any mode (user decision, 2026-12-10). Left out of the item, it
+    # is a Model key the rebuild keeps as ThoughtSpot exported it, absent stays absent, and
+    # a source's value is never read. Clearing it would not be neutral: an import without
+    # it turns Spotter on.
+    "model": ("description", "filters", "properties.join_progressive"),
     "instructions": ("text",),
 }
 
