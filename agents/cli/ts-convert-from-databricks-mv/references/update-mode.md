@@ -83,7 +83,17 @@ With no base the merge is two-way, and the report says "unknown origin" on each 
 This happens on the first resync of a Model built before update mode, or on another machine.
 A lost base does not block a sync.
 In mode b, "Needs a decision" then lists every ThoughtSpot value Databricks overwrites.
-Tell the user they can rerun with mode c to keep those edits.
+Tell the user they can rerun with mode c to keep those values.
+
+An item in the Metric View but not in ThoughtSpot comes back in every mode, mode c included.
+It may be new in the Metric View, or deleted in ThoughtSpot on purpose.
+I.e. a column deleted from the Model to hide it.
+So it is listed under "Needs a decision".
+To keep it out, override its `item` row with `take: current`:
+
+```json
+{"item_key": "column:CUSTOMERS::NAME", "property": "item", "take": "current"}
+```
 
 ## The merge report
 

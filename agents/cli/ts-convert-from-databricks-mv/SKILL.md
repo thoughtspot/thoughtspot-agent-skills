@@ -957,7 +957,11 @@ merge review". "Needs a decision" comes first.
 
 - **No base** (`has_base` is false): the merge is two-way, and each row reads "unknown
   origin". In mode b, "Needs a decision" lists every ThoughtSpot value Databricks
-  overwrites. Tell the user they can rerun with mode c to keep those edits.
+  overwrites. Tell the user they can rerun with mode c to keep those values.
+- **No base, an item not in ThoughtSpot:** it comes back in every mode, mode c
+  included, under "Needs a decision". It may be new, or deleted in ThoughtSpot on purpose.
+- To keep such an item out, override its `item` row with `take: current`, i.e.
+  `{"item_key": "column:CUSTOMERS::NAME", "property": "item", "take": "current"}`.
 - **R1:** each `expr` row in "Needs a decision" changes what a formula means, or keeps
   a meaning that differs from the Metric View. Show base, current and proposed, and the
   difference in one line ([R1](../../shared/schemas/ts-model-conversion-invariants.md#r1--a-formula-whose-meaning-differs-from-the-source-is-approved-before-import)).

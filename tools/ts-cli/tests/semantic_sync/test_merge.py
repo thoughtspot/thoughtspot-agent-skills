@@ -256,6 +256,36 @@ def test_item_deleted_in_ts_not_readded_in_b_and_c(mode):
     assert report.removals == []
 
 
+# --- final review I2: no base, an item not in ThoughtSpot -------------------------------
+
+@pytest.mark.parametrize("mode", MODES)
+def test_without_a_base_an_item_not_in_ts_needs_a_decision_in_every_mode(mode):
+    # new in the source, or deleted in ThoughtSpot (i.e. hidden for privacy): without a
+    # base the two cannot be told apart, so the item is added and the user decides
+    current = _current(_drop_column(model_doc(), "Customer Name"))
+    merged, report, _ = merge_bundles(proposed=_source(), current=current, base=None,
+                                      mode=mode, source=SOURCE)
+    row = _row(report, "column:CUSTOMERS::NAME", "item")
+    assert row.needs_decision and row.origin == "unknown origin"
+    assert row.base is MISSING and (row.current, row.proposed) == ("absent", "present")
+    assert row.result == "present" and col(merged, "CUSTOMERS::NAME") is not None
+    assert row in report.needs_decision()
+    assert report.removals == []
+
+
+@pytest.mark.parametrize("mode", MODES)
+def test_without_a_base_take_current_keeps_an_item_deleted_in_ts_out(mode):
+    # the remedy the docs give: an override on the item row with take: current
+    current = _current(_drop_column(model_doc(), "Customer Name"))
+    overrides = [{"item_key": "column:CUSTOMERS::NAME", "property": "item", "take": "current"}]
+    merged, report, _ = merge_bundles(proposed=_source(), current=current, base=None,
+                                      mode=mode, source=SOURCE, overrides=overrides)
+    assert col(merged, "CUSTOMERS::NAME") is None
+    row = _row(report, "column:CUSTOMERS::NAME", "item")
+    assert row.result == "absent" and not row.needs_decision
+    assert report.removals == []
+
+
 def test_display_name_collision_raises():
     # Review Focus 3: the source renames Amount to a name a TS-only formula already uses
     # (ThoughtSpot names are case-insensitive)

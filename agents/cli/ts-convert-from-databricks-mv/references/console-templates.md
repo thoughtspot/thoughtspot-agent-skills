@@ -88,7 +88,12 @@ Summary: {summary.needs_decision} need a decision, {summary.changes} change(s),
 If has_base is false and mode is b:
   ⚠ No record of the last sync, so each difference reads "unknown origin".
     Databricks' value replaces each ThoughtSpot edit listed above.
-    Rerun with mode c to keep those edits.
+    Rerun with mode c to keep those values.
+
+If has_base is false and an item row reads "not in ThoughtSpot":
+  ⚠ It comes back in every mode, mode c included. It may be new in the Metric
+    View, or deleted in ThoughtSpot on purpose. To keep it out, override it:
+      {item key} item current
 
 Formula expressions (R1, approve each):
   {item name}: current {current} → result {result}

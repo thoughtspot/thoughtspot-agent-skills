@@ -9,9 +9,10 @@ last sync, its formula ids already those ThoughtSpot holds, so base items match 
    in b/c and removed in a, with a row in every mode when there is no base, and with
    one (ThoughtSpot added it) a row only for mode a's removal; base and current only,
    kept with a "removed from the source" row in b/c and removed in a; base and proposed
-   only, a "deleted in ThoughtSpot" row, re-added only in a; proposed only, added. A
-   `formula_column` item is ThoughtSpot-only by construction: kept verbatim in every mode
-   unless its formula leaves the Model.
+   only, a "deleted in ThoughtSpot" row, re-added only in a; proposed only, added, with a
+   row in every mode, which needs a decision when there is no base (it may have been
+   deleted in ThoughtSpot). A `formula_column` item is ThoughtSpot-only by construction:
+   kept verbatim in every mode unless its formula leaves the Model.
 3. **Properties** resolve through `resolve.py`, `properties.column_type` first, so the
    rest are judged on the merged column's type; synonyms have their own resolver, and the
    Model's `filters` list resolves as one value compared on its canonical form (`same`),
@@ -23,7 +24,7 @@ last sync, its formula ids already those ThoughtSpot holds, so base items match 
    the source does not supply it, and ThoughtSpot's filter settings (`filters.py`). A
    column-only property is never written to a formula no column surfaces; it gets a row
    instead.
-4. **Needs a decision:** removals, items only in ThoughtSpot when there is no base,
+4. **Needs a decision:** removals, items only on one side when there is no base,
    "deleted in ThoughtSpot" rows, formula `expr` rows (R1), every change to the Model's
    `filters` whatever its origin (rule B), overwritten ThoughtSpot values and pending
    mode-a clears. Overrides apply after.
@@ -136,12 +137,18 @@ def _from_current(ctx: _Ctx, c: Item, p: Item | None, b: Item | None) -> _Entry:
 
 
 def _from_proposed(ctx: _Ctx, p: Item, b: Item | None) -> _Entry:
+    """An item only in proposed. Without a base it may be new in the source or deleted in
+    ThoughtSpot, so it is added and flagged in every mode (final review I2), the mirror of
+    `_not_in_source`; with one it is new in the source, or (in the base) deleted in
+    ThoughtSpot, which only mode a undoes."""
     entry = _Entry(p.kind, p.key, p.name, copy.deepcopy(p.raw), None, p, b)
-    if b is None:
-        origin = "source" if ctx.has_base else "unknown origin"
-        why = ("new in the source; added" if ctx.has_base else
-               "not in ThoughtSpot, maybe deleted there (no base); added")
-        _item_row(ctx, entry, keep=True, origin=origin, why=why, needs=False)
+    if b is None and ctx.has_base:
+        _item_row(ctx, entry, keep=True, origin="source", why="new in the source; added",
+                  needs=False)
+    elif b is None:
+        why = (f"{ctx.mode}: not in ThoughtSpot; it may be new in the source or deleted "
+               "there (no base); added")
+        _item_row(ctx, entry, keep=True, origin="unknown origin", why=why, needs=True)
     elif ctx.mode == "a":
         _item_row(ctx, entry, keep=True, origin="thoughtspot",
                   why="a: deleted in ThoughtSpot; re-added from the source", needs=True)
