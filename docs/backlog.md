@@ -409,6 +409,7 @@ are roughly ordered by value÷effort.
 | BL-706 | from-Databricks-MV `__MVREF_n__` placeholder is substituted inside string literals: a literal spelling one becomes a measure's formula, reported translated | 2027-01-15 |
 | BL-714 | `ts databricks verify` misreads a TIMESTAMP dimension's keys on a cluster not on UTC | 2027-01-31 |
 | BL-715 | Semantic sync before phase 2: rows that change nothing recur, compact formula text reads as an edit (Spotter in mode a resolved 2026-12-10) | 2027-01-31 |
+| BL-719 | Semantic sync phase 1 leftovers: the 10U.4 formula lookup can check the wrong column (high), plus minor skill-text, engine, store, command and translator lines | 2027-01-31 |
 
 ### Tier 3 — Opportunistic
 
@@ -21466,3 +21467,130 @@ Until this is fixed, `ts-convert-from-databricks-mv` warns the user (Step 10U.3 
 2. In the merge, a `column_id` whose source name changed becomes a "Needs a decision" row.
 3. Test it with both cases above: a measure added above, and a dimension added over a measure's column.
 4. Then drop the warning from the skill.
+
+## BL-719 — Semantic sync phase 1 leftovers `Tier 2`
+
+**Filed:** 2026-12-10. **Source:** the reviews of semantic-sync phase 1 (ts-cli 0.231.0, ts-convert-from-databricks-mv 1.23.0); each line was deferred as minor, and the final review kept them open. **Target:** 2027-01-31, before phase 2.
+
+The first line is high: it can break an Answer after a mode a import. The rest are minor; most fail safe or loudly.
+
+### High
+
+1. **High.** Step 10U.4 finds a `formula:{id}` removal's column by `formula_id`. With two columns on one formula, it can preview the copy twice and never the first, so an Answer on the first can break after a mode a import. Use the first matching `columns[]` entry, and add a rule for a formula no column shows.
+
+### Skill text: import and record
+
+2. Step 11's update import counts only status OK; `ts tml import` also exits 0 on WARNING, so a partial import is undecided.
+3. Step 11b's check searches by the Databricks Model name; a Model renamed in ThoughtSpot is not found. Use the name in `current.json`.
+4. Step 7 finds the Model's Tables by name; a Table reused under another name still goes to Step 8B. Match on `db`, `schema` and `db_table`.
+5. The no-profile route writes create-path TML; importing it by hand adds a second Model. Say so.
+
+### Skill text: the work folder and detours
+
+6. Two Metric Views with the same short name share one `{work}` folder.
+7. Quoting `"{work}"` stops `~` expanding, so the folder can land in the working tree.
+8. After a `/ts-dependency-manager` detour, the override is deleted even when the item stayed (Repoint, an Answer-only delete, error 14544). The removal is undone: fails safe.
+9. After a Remove-mode detour on a `formula_column:` entry, the text is ambiguous: the rerun can exit 1 again or drop a wanted override. Fails safe.
+
+### Skill text: checks and reports
+
+10. 10U.4 does not warn that a preview can take 250-300 s, or say to run it in the background and never rerun one cut off.
+11. 10U.4 says a display name "matches 0 or 2 columns"; the command fails on any count but 1.
+12. After mode c, Step 11c reports a column renamed in ThoughtSpot as a mismatch, not as "not compared: renamed in ThoughtSpot".
+13. Step 11c's month workaround gives no method, and the recorded match used a looser rounding than `verify`.
+14. Step 12 has no update-path variant: nowhere to report the mode, decisions, overrides, removals and the record.
+15. open-items.md #2 has no controls: remove a column nothing uses (the check passes), and a formula an Answer filters on (the check stops).
+16. Two smoke checks guard less than they claim: `"by name"` is met by other text, and moving Step 11b's record before the import passes.
+
+### `semantic_sync/missing.py`
+
+17. An unhashable list falls back to an ordered comparison.
+18. The `same()` symmetry tests do not cover every pair.
+19. `MISSING` is falsy, and not stable under pickle.
+20. The module docstring's nested quotes read garbled.
+21. Normalising leaves nested lists, and dicts inside lists, uncleaned.
+22. No guard for a list that contains itself.
+23. `0 == False` also holds inside list sets.
+24. No test for an all-blank list on a path with a default.
+
+### `semantic_sync/bundle.py`
+
+25. `set_path` with `MISSING` prunes a parent that was already empty.
+26. `Item.props` shares nested objects with `raw`.
+27. Five raise paths are untested, and the join-key test (id before alias) is weak.
+28. `split_formula` rewrites a `formulas[]` column type that disagreed with its column when read.
+29. Rebuilding in item order reorders `formulas[]`.
+30. The `formula_column` props test cannot fail.
+31. The check for a formula no column shows uses `!=`, not `same()`, so it raises on an explicit default.
+32. On such a formula, clearing a column-only path is ignored, and clearing `name` deletes `formulas[].name`.
+33. 3 of `split_formula`'s 8 non-entry paths are untested.
+34. `ts tml lint` and the audit disagree on whether a formula no column shows survives import. Check it live.
+
+### `semantic_sync/resolve.py`
+
+35. A synonym value that is not a list is not handled.
+36. A synonym union that only adds is reported as overwriting ThoughtSpot, with or without a base.
+37. Nothing stops synonyms going through `resolve_property`.
+38. `Resolution`'s docstring says "unchanged" means C and P agree; that is stale.
+39. The module docstring omits that list items are stripped, and the held-default case.
+40. Mode a gives origin "source" for clearing an explicit default that `same()` finds equal.
+41. No test pins mode a, unsupplied, ThoughtSpot at the default: no value, "unchanged", no flag.
+
+### `semantic_sync/merge.py` and formula ids
+
+42. A join's `on` text is compared stripped, not in a canonical form.
+43. A source column on a Table ThoughtSpot removed passes with no error.
+44. An override can force a column-only value onto a formula no column shows; it fails with a generic MergeError.
+45. Mode a without `--confirm-clear` keeps a filter's `apply_on_tables` naming a Table mode a drops; the import may reject it.
+46. The collision message's name-row suggestion gives no `take`.
+47. A filter's `display_name` is not carried like its two settings, so a mode c `why` is false.
+48. Some mode a and b filter reasons do not name the setting (all are decisions).
+49. `formula_ids.py`: the id rewrite also edits `[formula_x]` text inside string literals, i.e. `concat ( '[formula_Rev]' , ... )`.
+50. `ts snowflake diff` (`snowflake_ops.normalise_expr`) still lowercases single-quoted literals; semantic sync's `expr.py` does not.
+
+### `semantic_sync/store.py`
+
+51. `save_store` relabels an internal `build_bundle` bug as ValueError "not a usable Model".
+52. More slug collisions (a trailing dot or space; `CON` and `-CON`). They clash only for one profile, Org and guid.
+53. An absolute `TS_SEMANTIC_SYNC_HOME` raises with no home directory: `default_root` computes the fallback first.
+54. The Windows reserved-name rule should follow CPython's `ntpath.isreserved` (spaces before the extension, `CONIN$`, `CONOUT$`).
+55. Docstring nits: "never" in the module docstring; lone surrogates and superscripts in `_segment`'s.
+56. Windows `MAX_PATH` with three capped segments is not checked.
+
+### `ts semantic` and `ts databricks build-model`
+
+57. `ts semantic merge`: without a base, a formula measure with no index type becomes `DONT_INDEX` as a plain row, in every mode.
+58. `ts semantic merge`: a lone surrogate in instructions gives a traceback and leaves `.tmp` files.
+59. `ts semantic merge`: a killed run's `.tmp` files survive a later failed merge.
+60. `ts semantic merge` and `record`: odd guids such as `' g '`, `'...'` and `'??'` are accepted.
+61. `ts semantic merge --help` omits a malformed `--overrides` from the exit-1 causes.
+62. A hand-written `--proposed` holding a YAML date gives a traceback in `json.dumps`.
+63. README: "a formula renamed in the Metric View keeps its id" holds for a display-title change. A new MV `name` mints a new id, with a "removed from the source" row.
+64. The `__filter__` refusal sits in `build_model_tml_dbx`, not where `sources` is filled.
+
+### Translators
+
+65. Snowflake: `CAST(5 AS VARCHAR)` is refused, though `to_string` of a number literal is proven. Keep it, or correct `formula_common.py`'s note.
+66. Snowflake refuses `CAST(col AS VARCHAR)`; Databricks keeps an exact pass-through for it.
+67. Databricks: `DATE_ADD(DAY|MONTH, n, ts)` is refused, though exact in a UTC session. A test pins the refusal on a false premise.
+68. A quoted column that reads as an aggregate is refused in both translators, i.e. `UPPER("Count (Orders)")`. Coverage row L17 and the mapping doc call such a column row-level.
+69. A refusal names the template's first word: `MAX(s) NOT LIKE 'A%'` is refused as "NOT over an aggregate".
+70. The string-case note misses `[T::s] = ( 'Abc' )`, and fires on `[T::s] != ''`, where case cannot matter.
+71. A typed date literal, `d >= DATE '2024-01-01'`, gives a malformed formula; it fails at import.
+72. Databricks: `MOD` or `%` over a DOUBLE LOD dimension emits native `mod`, which fails at import.
+73. Databricks: `MEASURE()` of a row-level dimension is refused with a reason naming `ANY_VALUE`.
+74. The docs say an LOD dimension is constant per group; it is constant within its own partition only.
+75. `sv_sql.py` (992 lines), `formula_common.py` (988) and `databricks/mv_sql.py` (978) sit under the 1,000-line gate. Split them before phase 2 changes `sv_sql.py`.
+
+### Docs, tests and tooling
+
+76. The Snowflake worked example (`ts-from-snowflake-dunder.md`) says "the skill does not ask"; Step 9.5 asks when the export has no `spotter_config`.
+77. ts-cli README: `ts snowflake build-model`'s Spotter default reads "enabled"; the code writes no key without a flag. BL-319's target, the next Snowflake converter edit, has passed.
+78. The design spec's Spotter line opens with an absolute, "no mode changes the Spotter setting"; lead with the rule.
+79. The open-items index generator drops the "Open items by blocker" heading when no tagged item remains.
+80. The formula-translate live smoke skips the Excel regression set, whose table is on another cluster, with no exit.
+81. The full ts-cli suite prints 10 warnings no one has looked at.
+
+### Do
+
+Line 1 first. Then line 75 before phase 2 starts. The rest opportunistically, by file.
