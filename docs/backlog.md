@@ -21591,6 +21591,18 @@ The first line is high: it can break an Answer after a mode a import. The rest a
 80. The formula-translate live smoke skips the Excel regression set, whose table is on another cluster, with no exit.
 81. The full ts-cli suite prints 10 warnings no one has looked at.
 
+### Left from the final review
+
+These shipped as known gaps: the PR went up without a second fix round.
+
+82. The `resolve.py` review noted test gaps without listing them. Review that module's tests before phase 2.
+83. Four places still say mode a removes ThoughtSpot's extras: the 1.23.0 changelog row and Step 3.5's mode prompt in ts-convert-from-databricks-mv's `SKILL.md`, mode a in the ts-cli README, and the 2026-12-10 `CHANGELOG.md` line. Mode a keeps a second column that shows a source formula, with no row; `update-mode.md` says so.
+84. The design spec (`docs/superpowers/specs/2026-12-04-semantic-sync-design.md`) says every removal runs the dependency check first, in its items table and its removal rule. A `join:` removal is listed as "not checked"; say so there, as `update-mode.md` does.
+85. The ts-cli README's exit-1 text says "that file stays"; every later output file stays too. Its exit-1 list also omits three causes: `--profile` without `--org`, `--base` with `--profile`, and an `--output-dir` that cannot be written.
+86. The re-pointing warning (BL-718) names one cause: an item the Metric View adds. Removing a dimension, or reordering two measures on one column, re-points it too. The rows are plain changes with a base and decisions without one. Fix the wording in `update-mode.md` and Step 10U, and add both cases to BL-718's tests.
+87. With no base, when a whole Table was deleted in ThoughtSpot, taking `current` on its column and join rows leaves the Table in `model_tables` with no column and no join. Say what to do in `update-mode.md`; in the engine, drop a proposed Table nothing uses.
+
+
 ### Do
 
 Line 1 first. Then line 75 before phase 2 starts. The rest opportunistically, by file.
