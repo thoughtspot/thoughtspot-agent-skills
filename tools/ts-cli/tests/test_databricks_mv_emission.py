@@ -948,4 +948,7 @@ def test_an_lod_reference_inside_a_string_literal_is_not_a_use():
     assert "lit_only" not in skipped, skipped.get("lit_only")
     assert done["lit_only"]["ts_expr"] == (
         "count_if ( [ORDERS::region] != '[formula_Region Total]' , 1 )")
-    assert not done["lit_only"].get("annotations")
+    # no BL-699 premise flag: the LOD sits in a literal. The one note is the case
+    # advisory every translated string comparison gets (BL-333).
+    assert not _premise_notes(done["lit_only"])
+    assert [a["kind"] for a in done["lit_only"]["annotations"]] == ["string_case_approximate"]
