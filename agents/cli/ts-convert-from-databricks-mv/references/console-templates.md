@@ -106,6 +106,8 @@ Removals and their dependants (Step 10U.4):
   ✓ {item key}: checked, no dependants
   ✗ {item key}: {n} dependant(s): {names}. Not removed until resolved.
   ⚠ {item key}: not checked ({status or stderr line}). Kept with take: current.
+  ⚠ {join key}: not checked (no check exists for a join). An Answer that used
+    the join's path can fail after import. Keep it with take: current, or accept.
 
 Mode a only, before --confirm-clear:
   ⚠ Confirming clears {len(pending_clears)} value(s) Databricks does not supply,

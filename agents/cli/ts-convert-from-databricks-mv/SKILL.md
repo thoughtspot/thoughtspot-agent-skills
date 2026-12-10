@@ -974,11 +974,18 @@ merge review". "Needs a decision" comes first.
 
 #### 10U.4 Check each removal for dependants
 
-The check asks what depends on the Model column the merge removes. It runs on every
-`removals` entry not checked yet, here and after each rerun in 10U.6. Keep a list of
-the entries checked and their result.
+The check asks what depends on the Model column the merge removes. It runs on each
+column and formula entry in `removals` not checked yet, here and after each rerun in
+10U.6. Keep a list of the entries checked and their result.
 
-- Skip a `table:{key}` or `join:` entry. The check runs on column and formula keys only.
+- A `table:{key}` entry needs no check: mode a drops only a Table nothing in the merged
+  Model uses.
+- A `join:` entry is not checked: nothing reports what uses a join. Mode a removes
+  joins, and so does an override in mode b or c.
+- List each `join:` entry in the report as "not checked". An Answer that used the
+  join's path can fail after import.
+- The user keeps such a join with `take: current` on its `item` row, or accepts that
+  risk.
 - Find the Model column's display name in `{work}/current.json`:
   - `column:{TABLE}::{COL}`: the `columns[]` entry with that `column_id`;
   - `formula:{id}`: the `columns[]` entry with that `formula_id`;
@@ -1113,7 +1120,7 @@ Model's `guid:` at the document root, so the import updates it in place.
    user's approval (Step 10U.3).
 2. **Every removal checked:** each `column:`, `formula:` and `formula_column:` entry in
    the last report's `removals` was checked in 10U.4 with no dependants. Otherwise go back
-   to 10U.4.
+   to 10U.4. A `join:` entry has no check; the user saw it listed as "not checked".
 3. **Lint:** `ts tml lint --file ./merged/merged.model.tml`. Do not import until it
    reports `"clean": true`.
 4. **Import:**

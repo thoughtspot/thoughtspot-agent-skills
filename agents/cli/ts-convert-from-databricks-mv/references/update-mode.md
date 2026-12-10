@@ -35,9 +35,9 @@ Mode c keeps that edit.
 
 | Case | a | b | c |
 |---|---|---|---|
-| Item only in ThoughtSpot (i.e. an added formula) | Removed, after the dependency check | Kept | Kept |
+| Item only in ThoughtSpot (i.e. an added formula) | Removed; a column or formula after the dependency check | Kept | Kept |
 | Item new in the Metric View | Added | Added | Added |
-| Item removed from the Metric View | Removed, after the dependency check | Flagged, kept | Flagged, kept |
+| Item removed from the Metric View | Removed; a column or formula after the dependency check | Flagged, kept | Flagged, kept |
 | Property Databricks does not supply | Cleared, after the user confirms the list | Kept | Kept |
 
 ## What Databricks supplies
@@ -178,12 +178,20 @@ Do not drop that `formula:{id}` override and import the removal instead.
 
 ## Removals and the dependency check
 
-Each removal is checked before import: what depends on the Model column it removes?
+A column or formula removal is checked before import: what depends on the Model column it removes?
 SKILL.md Step 10U.4 runs `ts dependency cascade-preview` on that column.
 A removal counts as checked only on exit 0 with `"status": "PREVIEW"`.
 Dependants, or `"status": "BLOCKED"`, stop it.
 Any other outcome means "not checked", and the item is kept with `take: current`.
 An override can add a removal, so the check runs again after each rerun.
+
+A join removal (`join:`) is not checked: nothing reports what uses a join.
+Mode a removes a join, and so does an override in mode b or c.
+The report lists it as "not checked", since an Answer that used the join's path can fail after import.
+The user keeps the join with `take: current` on its `item` row, or accepts that risk.
+
+A Table removal (`table:`) needs no check.
+Mode a drops only a Table that no column, formula or join of the merged Model uses.
 
 The user can deal with the dependants first, i.e. with `/ts-dependency-manager`.
 That removes the item in ThoughtSpot, so the next export lacks it.
