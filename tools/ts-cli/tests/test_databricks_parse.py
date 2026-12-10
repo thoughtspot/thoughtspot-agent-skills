@@ -580,7 +580,7 @@ class TestParseJoins:
 MV_V01_BASIC_SALES = """\
 version: 0.1
 
-source: demo_qsr.prayansh.ecommerce_transactions
+source: acme_demo.sales.ecommerce_transactions
 filter: NOT is_return AND transaction_status = 'Completed'
 
 dimensions:
@@ -815,7 +815,7 @@ class TestParseMetricViewGolden:
         assert r["unsupported"] == []
         assert r["version"] == "0.1"
         assert r["source"]["kind"] == "table_fqn"
-        assert r["source"]["parts"] == ["demo_qsr", "prayansh", "ecommerce_transactions"]
+        assert r["source"]["parts"] == ["acme_demo", "sales", "ecommerce_transactions"]
         assert r["filter"] == "NOT is_return AND transaction_status = 'Completed'"
         dims = _by_name(r["dimensions"])
         assert dims["Transaction Date"]["kind"] == "computed"
