@@ -73,6 +73,19 @@ In modes b and c, an empty Databricks value means "no opinion", not "clear it".
 The one exception needs a base: see the fourth row of the first table.
 Synonyms take the union in modes b and c.
 
+## A column can move to a new measure or dimension
+
+The Metric View can add a measure or dimension on a column another item already uses.
+The new item can then take the Model column: the merge re-points it.
+The column keeps its `column_id`, and takes the new item's name, aggregation or column type.
+The old item usually comes back as a new formula under its old name.
+Answers and Liveboards that use the column follow it, so their numbers change.
+
+The report lists this as plain changes, with no decision.
+To spot it, look for a `name` row plus an `aggregation` or `column_type` row on one `column:` key.
+I.e. `column:SFCASE::TTR` renamed "Time To Resolve" → "Max Time To Resolve", with aggregation SUM → MAX.
+Warn the user before import. BL-718 tracks the fix.
+
 ## The base, and a first resync without one
 
 After each import, `ts semantic record` saves what Databricks proposed as the base.

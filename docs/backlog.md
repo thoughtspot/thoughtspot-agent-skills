@@ -127,6 +127,7 @@ are roughly ordered by value÷effort.
 | BL-708 | Qlik `&` → `concat`: ThoughtSpot `concat` is NULL on any NULL argument; whether Qlik's `&` reads NULL as empty text is unverified — a possible wrong value, reported OK | 2027-01-15 |
 | BL-702 | from-Databricks-MV window `PARTITION BY` an expression becomes an invented column, reported translated (BL-679's defect in the MV converter) | 2026-12-31 |
 | BL-713 | OKF (Open Knowledge Format) integration: a recipe that loads an OKF bundle's governance metadata into warehouse tables and a Model, binds concepts to Model columns, and writes summaries into their `ai_context` | 2027-01-31 |
+| BL-718 | Semantic sync: a new Metric View measure or dimension can re-point a Model column, and Answers follow it to the new metric, reported as plain changes | 2027-01-31 |
 
 ### Tier 2 — Schedule soon
 
@@ -21432,3 +21433,36 @@ The second probe, `CAST(amount AS VARCHAR)`, needs no live run. The translator r
 ### Do
 
 On a Snowflake connection, run `greatest` and `least` over a row where one argument is NULL, and once with a literal `null`. Compare with Snowflake. If ThoughtSpot returns the non-NULL value, refuse the NULL case in `sv_sql.py`, or wrap it to return NULL. Record the result in `ts-snowflake-formula-translation.md`.
+
+## BL-718 — Semantic sync: a new Metric View measure or dimension can re-point a Model column, and Answers follow it `Tier 1`
+
+**Filed:** 2026-12-10. **Source:** the semantic-sync phase 1 final review, which re-ran a design question the phase left open. **Target:** 2027-01-31, before phase 2.
+
+### What
+
+The Databricks build gives each physical column to the first Metric View item on it, dimensions first.
+So when the Metric View adds a measure or dimension on a column another item already uses, the new item can take the column.
+The merge then re-points that Model column: same `column_id`, new name, aggregation or column type.
+The old item comes back as a new formula.
+
+I.e. the Metric View has `time_to_resolve = SUM(ttr)`; the user adds `max_ttr = MAX(ttr)` above it and resyncs in mode b.
+
+- `column:SFCASE::TTR` is renamed "Time To Resolve" → "Max Time To Resolve", and its aggregation goes SUM → MAX.
+- "Time To Resolve" comes back as a new formula column.
+- The report lists 3 changes and no decision.
+
+Answers and Liveboards reference the column, so they follow it to the new metric, and their numbers change.
+Adding a dimension on the column does the same: the column becomes an ATTRIBUTE.
+Main's update path, a rebuild with `--existing-guid`, re-points the same way.
+
+The build already reports which Metric View name each column came from (`source_identity.columns`).
+Nothing in the merge reads it, and the store does not save it.
+
+Until this is fixed, `ts-convert-from-databricks-mv` warns the user (Step 10U.3 and `update-mode.md`).
+
+### Do
+
+1. Save each column's source name in the last-sync store, beside the formula identity.
+2. In the merge, a `column_id` whose source name changed becomes a "Needs a decision" row.
+3. Test it with both cases above: a measure added above, and a dimension added over a measure's column.
+4. Then drop the warning from the skill.

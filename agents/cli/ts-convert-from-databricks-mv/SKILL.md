@@ -962,6 +962,11 @@ merge review". "Needs a decision" comes first.
   included, under "Needs a decision". It may be new, or deleted in ThoughtSpot on purpose.
 - To keep such an item out, override its `item` row with `take: current`, i.e.
   `{"item_key": "column:CUSTOMERS::NAME", "property": "item", "take": "current"}`.
+- **A column moved to a new item:** a `name` row plus an `aggregation` or
+  `column_type` row on one `column:` key, listed as plain changes.
+- That happens when the Metric View adds an item on a column another item uses.
+  Answers on the column follow it, so their numbers change. Warn the user before
+  import ([update-mode.md](references/update-mode.md#a-column-can-move-to-a-new-measure-or-dimension), BL-718).
 - **R1:** each `expr` row in "Needs a decision" changes what a formula means, or keeps
   a meaning that differs from the Metric View. Show base, current and proposed, and the
   difference in one line ([R1](../../shared/schemas/ts-model-conversion-invariants.md#r1--a-formula-whose-meaning-differs-from-the-source-is-approved-before-import)).
