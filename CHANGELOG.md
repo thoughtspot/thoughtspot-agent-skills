@@ -8,10 +8,10 @@ Skill-level changes are tracked in each skill's own `## Changelog` section.
 ## 2026-12-10
 - feat: `ts semantic merge` merges a re-converted Model into the one in ThoughtSpot instead of replacing it
 - feat: the merge compares three versions: the source's new build, ThoughtSpot's current Model and the last sync's build
-- feat: master mode b, the default, keeps ThoughtSpot's edits to what the source does not supply. Mode c keeps each value ThoughtSpot changed
+- feat: master mode b, the default, keeps ThoughtSpot's edits to what the source does not supply. In mode c, ThoughtSpot's value wins where it changed one since the last sync (every difference, without a base); the source fills the rest, a value deleted in ThoughtSpot included. Synonyms take the union in modes b and c
 - feat: mode a replaces or removes ThoughtSpot's edits. It clears a value the source cannot supply only after `--confirm-clear`
 - feat: the merge carries the Model's Spotter setting from the export it read, unchanged, in every mode. It ignores the source's value and lists no row
-- feat: the merge report lists each ThoughtSpot value the merge replaced under "Needs a decision"
+- feat: the merge report lists under "Needs a decision" each ThoughtSpot value the merge replaces that was, or may have been, edited there
 - feat: `ts semantic record` saves each sync's build under `~/.claude/semantic-sync`, or `TS_SEMANTIC_SYNC_HOME`. Neither command calls ThoughtSpot
 - feat: ts-convert-from-databricks-mv 1.23.0 merges on update, run live on 2026-12-10
 - feat: `ts databricks build-model` reports each item's source identity for the merge, and refuses a Metric View entry named `__filter__`

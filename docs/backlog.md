@@ -21563,7 +21563,7 @@ The first line is high: it can break an Answer after a mode a import. The rest a
 58. `ts semantic merge`: a lone surrogate in instructions gives a traceback and leaves `.tmp` files.
 59. `ts semantic merge`: a killed run's `.tmp` files survive a later failed merge.
 60. `ts semantic merge` and `record`: odd guids such as `' g '`, `'...'` and `'??'` are accepted.
-61. `ts semantic merge --help` omits a malformed `--overrides` from the exit-1 causes.
+61. `ts semantic merge --help` omits three exit-1 causes the README lists: a malformed `--overrides`, a join from a table the merged Model lacks, and a merged Model that is not valid.
 62. A hand-written `--proposed` holding a YAML date gives a traceback in `json.dumps`.
 63. README: "a formula renamed in the Metric View keeps its id" holds for a display-title change. A new MV `name` mints a new id, with a "removed from the source" row.
 64. The `__filter__` refusal sits in `build_model_tml_dbx`, not where `sources` is filled.

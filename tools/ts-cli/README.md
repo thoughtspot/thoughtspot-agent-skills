@@ -4044,8 +4044,9 @@ In `--output-dir`:
 
 Before it reads any input, the merge removes these five files if an earlier merge left
 them in `--output-dir`. It writes each to a temporary name, then renames them into place.
-If writing fails part-way, none of the five is left under its final name. So after any
-exit 1, there is nothing in `--output-dir` to import by mistake.
+If writing fails part-way, it removes what it wrote. So exit 1 leaves none of the five
+files, unless one cannot be removed: then the merge still exits 1, and that file stays.
+Never import from `--output-dir` after exit 1.
 
 #### The report
 
@@ -4058,7 +4059,14 @@ mode a dropped. `pending_clears` lists the `{"item_key", "property"}` mode a kee
 #### Exit codes
 
 - `0`: merged.
-- `1`: none of the five files written. The cause is told in one line on stderr: an unreadable input, an unknown `--source` or `--mode`, an identity that does not name every formula, a malformed `--overrides`, or a merge error. A merge error is two columns sharing a display name, a filter naming no column, or an override naming no row.
+- `1`: none of the five files written. The cause is told in one line on stderr:
+  - an unreadable input, or an unknown `--source` or `--mode`;
+  - an identity that does not name every formula;
+  - a malformed `--overrides`, or an override naming no row or a table row;
+  - two columns sharing a display name;
+  - a filter naming no column;
+  - a join from a table the merged Model does not have;
+  - a merged Model that is not valid.
 - `2`: a usage error, such as a missing option. Nothing is printed on stdout.
 - `3`: every file written and the report printed, but `errors` is not empty. I.e. a formula references a formula id the merged Model lacks. Override or fix it before importing.
 
