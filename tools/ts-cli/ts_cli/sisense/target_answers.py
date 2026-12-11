@@ -753,13 +753,11 @@ NOTE_WIDGET_TYPES = ("WidgetsTabber", "richtexteditor")
 
 def is_note_widget(widget: dict) -> bool:
     """A parsed widget that becomes a note tile and gets no report row: a tab container, a rich
-    text widget, or a BloX card that plots nothing (``text_card``) and has no script. A script
-    can rewrite the card's text and is not run, so a scripted card keeps its row and is reported.
+    text widget, or a BloX text card (``text_card``: it plots nothing and nothing on it is
+    unsupported, ``parsing._blox_card``). Any other BloX card keeps its row and is reported.
     The one statement of this rule: ``scripts/render_report_html.py`` imports it to line report
     rows up with widgets."""
-    if widget.get("wtype") in NOTE_WIDGET_TYPES:
-        return True
-    return bool(widget.get("text_card")) and "script" not in (widget.get("unsupported") or [])
+    return widget.get("wtype") in NOTE_WIDGET_TYPES or bool(widget.get("text_card"))
 
 
 def _widget_tiles(inv, widgets, binder, model_fqn) -> tuple:

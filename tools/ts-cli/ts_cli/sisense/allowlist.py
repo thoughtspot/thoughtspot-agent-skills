@@ -142,29 +142,68 @@ def _strip_comments(script: str) -> str:
     return re.sub(r"//[^\n\r\u2028\u2029]*", "", re.sub(r"/\*.*?(\*/|$)", "", script or "", flags=re.S)).strip()
 
 
+# A BloX card read as text: what its template may hold. Anything else (another element, an
+# action, a template script, an unknown template key) can query, navigate or rewrite the text.
+_BLOX_ELEMENTS = frozenset({"Container", "ColumnSet", "Column", "TextBlock"})
+_BLOX_CARD_KEYS = frozenset({"body", "actions", "script", "style", "title", "showCarousel",
+                             "carouselAnimation"})
+# a placeholder ({panel:Value}, {{x}}) is filled from data; an iframe loads another page
+_BLOX_DYNAMIC_TEXT = re.compile(r"[{}]|<\s*iframe", re.I)
+
+
+def _blox_card_problem(card) -> Optional[str]:
+    """Why a BloX template is not plain text, else None."""
+    if not isinstance(card, dict):
+        return "no template"
+    extra = sorted(set(card) - _BLOX_CARD_KEYS)
+    if extra:
+        return "template key " + ", ".join(extra)
+    script = card.get("script")
+    if script not in (None, "") and (not isinstance(script, str) or _strip_comments(script)):
+        return "template script"
+    if card.get("actions"):
+        return "template actions"
+    return None
+
+
+def _blox_body_text(node, texts: list) -> bool:
+    """Collect TextBlock text under ``node``; False on an element this rule does not read, or
+    on text that is not static (a placeholder or an iframe)."""
+    if isinstance(node, list):
+        return all(_blox_body_text(v, texts) for v in node)
+    if not isinstance(node, dict):
+        return True
+    kind = node.get("type")
+    if kind is not None and kind not in _BLOX_ELEMENTS:
+        return False
+    if kind == "TextBlock":
+        text = node.get("text")
+        if not isinstance(text, str) or _BLOX_DYNAMIC_TEXT.search(text):
+            return False
+        texts.append(text)
+    return all(_blox_body_text(v, texts) for k, v in node.items() if k not in ("type", "text"))
+
+
 def blox_text(widget: dict) -> Optional[str]:
-    """The text of a BloX card that plots nothing (every panel empty), else None. Such a card is a
-    banner: its TextBlocks are what it shows, and it runs no query. Its script, when it has one,
-    is still reported (``widget_unsupported``): a script can rewrite the text, typically writing
-    the dashboard's filter values into it, and this converter does not run it."""
+    """The text of a BloX card that plots nothing, else None.
+
+    A card qualifies when every panel is empty and its template holds only Container,
+    ColumnSet, Column and TextBlock elements with static text: no template script, no actions,
+    no template key outside ``_BLOX_CARD_KEYS``, no placeholder (a brace) and no iframe. Such a
+    card runs no query and its TextBlocks are what it shows. The widget-level ``script`` and every
+    other widget key are judged by ``widget_unsupported``; a card is a text card only when that
+    also reports nothing (``parsing``)."""
     if not isinstance(widget, dict) or (widget.get("type") or "") != "BloX":
         return None
     panels = ((widget.get("metadata") or {}).get("panels") or []) if isinstance(widget.get("metadata"), dict) else []
     if any(isinstance(p, dict) and (p.get("items") or []) for p in panels):
         return None
     card = (widget.get("style") or {}).get("currentCard") if isinstance(widget.get("style"), dict) else None
+    if _blox_card_problem(card):
+        return None
     texts: list = []
-
-    def walk(node):
-        if isinstance(node, dict):
-            if node.get("type") == "TextBlock" and isinstance(node.get("text"), str):
-                texts.append(node["text"])
-            for v in node.values():
-                walk(v)
-        elif isinstance(node, list):
-            for v in node:
-                walk(v)
-    walk(card)
+    if not _blox_body_text(card.get("body"), texts):
+        return None
     return " ".join(texts)
 
 

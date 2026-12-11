@@ -377,10 +377,23 @@ def parse_widget(widget: dict, warnings: list) -> dict:
     if source:
         out["datasource"] = source
     _widget_settings(widget, out, acc, warnings)
+    _blox_card(widget, out, acc)
     for key in ("disabled_filters", "unsupported"):
         if acc[key]:
             out[key] = sorted(acc[key]) if key == "unsupported" else acc[key]
     return out
+
+
+def _blox_card(widget: dict, out: dict, acc: dict) -> None:
+    """A BloX card that plots nothing (``allowlist.blox_text``) -> ``blox_card``; it is a
+    ``text_card``, read as rich text, only when nothing else on the widget is unsupported."""
+    text = blox_text(widget)
+    if text is None:
+        return
+    out["blox_card"] = True
+    if not acc["unsupported"]:
+        out["text_card"] = True
+        out["richtext"] = {"html": text, "bg_color": ""}
 
 
 def _widget_settings(widget: dict, out: dict, acc: dict, warnings: list) -> None:
@@ -424,10 +437,6 @@ def _widget_extras(widget: dict) -> dict:
     if wtype == "richtexteditor":
         content = style.get("content") or {}
         extras["richtext"] = {"html": content.get("html") or "", "bg_color": content.get("bgColor") or ""}
-    text = blox_text(widget)
-    if text is not None:            # a BloX banner that plots nothing reads as rich text
-        extras["text_card"] = True
-        extras["richtext"] = {"html": text, "bg_color": ""}
     drill = widget.get("drillToDashboardConfig") or {}
     targets = _drill_targets(drill)
     if targets:

@@ -1,0 +1,255 @@
+{
+  "_dataSourcePermission": "edit",
+  "_toDisableOptionsList": {
+    "widgets": {
+      "duplicate": false
+    }
+  },
+  "custom": {
+    "barcolumnchart": {
+      "addTotalOption": "No",
+      "currModalOpened": "None",
+      "customMenuEnabled": false,
+      "isTypeValid": false,
+      "sortBreakByOption": "Default",
+      "sortCategoriesOption": "Default",
+      "totalSeriesName": "Total",
+      "type": "BloX",
+      "updateOnEveryChange": true
+    }
+  },
+  "dashboardid": "example-dashboard",
+  "datasource": {
+    "address": "LocalHost",
+    "database": "aEXAMPLE",
+    "fullname": "LocalHost/example-cube",
+    "id": "aLOCALHOST_aEXAMPLE",
+    "title": "example-cube"
+  },
+  "desc": null,
+  "displayMenu": false,
+  "drillToDashboardConfig": {
+    "dashboardIds": [],
+    "displayDashboardsPane": true,
+    "displayFilterPane": true,
+    "displayHeaderRow": true,
+    "displayToolbarRow": true,
+    "drillToDashboardByName": false,
+    "drillToDashboardMenuCaption": "Jump to dashboard",
+    "drillToDashboardNavigateType": 4,
+    "drillToDashboardNavigateTypeCharts": 1,
+    "drillToDashboardNavigateTypeOthers": 3,
+    "drillToDashboardNavigateTypePivot": 2,
+    "drillToDashboardRightMenuCaption": "Jump to ",
+    "drilledDashboardDisplayType": 2,
+    "drilledDashboardPrefix": "_drill",
+    "drilledDashboardsFolderPrefix": "",
+    "excludeFilterDims": [],
+    "forceZeroInsteadNull": false,
+    "hideDrilledDashboards": true,
+    "hideSharedDashboardsForNonOwner": true,
+    "includeFilterDims": [],
+    "mergeTargetDashboardFilters": false,
+    "modalWindowResize": false,
+    "resetDashFiltersAfterJTD": false,
+    "sameCubeRestriction": true,
+    "sendPieChartMeasureFiltersOnClick": true,
+    "showFolderNameOnMenuSelection": false,
+    "showJTDIcon": true,
+    "volatile": false
+  },
+  "drilledDashboardDisplay": {},
+  "instanceid": "B0001-0000-00",
+  "metadata": {
+    "ignore": {
+      "all": false,
+      "dimensions": [],
+      "ids": []
+    },
+    "panels": [
+      {
+        "items": [],
+        "name": "Items"
+      },
+      {
+        "items": [],
+        "name": "Values"
+      },
+      {
+        "items": [],
+        "name": "filters"
+      }
+    ],
+    "usedFormulasMapping": {}
+  },
+  "oid": "blox-banner-1",
+  "options": {
+    "autoUpdateOnEveryChange": true,
+    "dashboardFiltersMode": "select",
+    "drillTarget": "dummy",
+    "selector": false,
+    "title": false,
+    "triggersDomready": true
+  },
+  "script": "widget.on('ready', function () {\n    // writes the dashboard's filter values into the card text\n    var el = document.getElementById('dashboard-description');\n    if (el) { el.innerText = 'Pipeline overview: ' + dashboard.filters.$$items.length + ' filters'; }\n});\n",
+  "selection": null,
+  "source": "blox-banner-1-source",
+  "style": {
+    "currentCard": {
+      "actions": [],
+      "body": [
+        {
+          "items": [
+            {
+              "id": "dashboard-description",
+              "style": {
+                "color": "white",
+                "font-size": "16px",
+                "margin-left": "20px"
+              },
+              "text": "Pipeline overview",
+              "type": "TextBlock",
+              "wrap": true
+            }
+          ],
+          "type": "Container"
+        }
+      ],
+      "carouselAnimation": {
+        "showButtons": false
+      },
+      "script": "",
+      "showCarousel": true,
+      "style": "",
+      "title": ""
+    },
+    "currentCardName": "default",
+    "currentConfig": {
+      "actions": {
+        "actionAlignment": "center",
+        "actionsOrientation": "horizontal",
+        "backgroundColor": "white",
+        "buttonSpacing": 20,
+        "color": "",
+        "maxActions": 5,
+        "showCard": {
+          "actionMode": "inline",
+          "inlineTopMargin": 16,
+          "style": "default"
+        },
+        "spacing": "extraLarge"
+      },
+      "containerStyles": {
+        "default": {
+          "backgroundColor": "#313138",
+          "foregroundColors": {
+            "accent": {
+              "normal": "#2E89FC"
+            },
+            "attention": {
+              "normal": "#cc3300"
+            },
+            "black": {
+              "normal": "#000000"
+            },
+            "default": {
+              "normal": "#000000"
+            },
+            "good": {
+              "normal": "#54a254"
+            },
+            "green": {
+              "normal": "#54a254"
+            },
+            "grey": {
+              "normal": "#5C6372"
+            },
+            "lightGreen": {
+              "normal": "#3ADCCA"
+            },
+            "orange": {
+              "normal": "#f2B900"
+            },
+            "red": {
+              "normal": "#dd1111"
+            },
+            "warning": {
+              "normal": "#e69500"
+            },
+            "white": {
+              "normal": "#ffffff"
+            },
+            "yellow": {
+              "normal": "#ffcb05"
+            }
+          }
+        }
+      },
+      "factSet": {
+        "spacing": 20,
+        "title": {
+          "color": "default",
+          "size": "default",
+          "warp": true,
+          "weight": "bold"
+        },
+        "value": {
+          "color": "default",
+          "size": "default",
+          "warp": true,
+          "weight": "default"
+        }
+      },
+      "fontFamily": "Open Sans",
+      "fontSizes": {
+        "default": 14,
+        "extraLarge": 32,
+        "large": 50,
+        "medium": 20,
+        "small": 16
+      },
+      "fontWeights": {
+        "bold": 1000,
+        "default": 500,
+        "light": 100
+      },
+      "height": 21.6,
+      "imageBaseUrl": "",
+      "imageSet": {
+        "imageSize": "medium",
+        "maxImageHeight": 100
+      },
+      "imageSizes": {
+        "default": 40,
+        "large": 160,
+        "medium": 80,
+        "small": 40
+      },
+      "separator": {
+        "lineColor": "#eeeeee",
+        "lineThickness": 1
+      },
+      "spacing": {
+        "default": 5,
+        "extraLarge": 40,
+        "large": 20,
+        "medium": 60,
+        "padding": 0,
+        "small": 20
+      },
+      "supportsInteractivity": true
+    },
+    "narration": {
+      "aggregation": "sum",
+      "display": "above",
+      "enabled": false,
+      "format": "bullets",
+      "labels": [],
+      "up_sentiment": "good",
+      "verbosity": "medium"
+    }
+  },
+  "subtype": "BloX",
+  "title": "",
+  "type": "BloX"
+}

@@ -1,11 +1,16 @@
-"""BloX cards that plot nothing read as text cards; a script on one is still reported.
+"""BloX cards that plot nothing read as text cards only when nothing else on them is unread.
 
-Pure functions over synthetic widgets. A BloX card with every panel empty runs no query, so
-its TextBlocks are what it shows. A script can rewrite that text (typically with the
-dashboard's filter values) and is not run by the converter, so it stays NEEDS REVIEW.
+Pure functions over synthetic widgets and one sanitised real card. A BloX card with every
+panel empty runs no query, so its TextBlocks are what it shows. Anything the allowlist does not
+read (a widget or template script, an action, another element, a placeholder, an iframe, an
+unknown key) can change that text or what the card does, so the card stays NEEDS REVIEW.
 """
+import copy
 import importlib.util
+import json
 from pathlib import Path
+
+import pytest
 
 from ts_cli.sisense.allowlist import blox_text, widget_unsupported
 from ts_cli.sisense.answers import _widget_answer, chart_type_for
@@ -13,11 +18,13 @@ from ts_cli.sisense.parsing import parse_widget
 from ts_cli.sisense.target_answers import is_note_widget
 
 SCRIPT = "widget.on('ready', function(){ document.querySelector('#d').innerText = 'x'; });"
+FIXTURE = Path(__file__).resolve().parent / "fixtures" / "sisense" / "blox_banner_widget.json"
 RENDERER = (Path(__file__).resolve().parents[3] / "agents" / "cli" / "ts-convert-from-sisense"
             / "scripts" / "render_report_html.py")
 
 
 def _blox(items=None, text="Candidates at each stage <span id='d'>All time</span>", script=None):
+    """A synthetic BloX card with only keys the allowlist reads."""
     w = {"oid": "b1", "type": "BloX", "subtype": "BloX", "title": "",
          "metadata": {"panels": [{"name": "Items", "items": items or []},
                                  {"name": "Values", "items": []}, {"name": "filters", "items": []}]},
@@ -55,6 +62,73 @@ def test_blox_text_card_with_script_is_needs_review():
     assert "script" in widget_unsupported(w)          # never exempted for a text card
     row = _row(parse_widget(w, []))
     assert row["status"] == "NEEDS REVIEW" and "script" in row["note"]
+
+
+def _card(w):
+    return w["style"]["currentCard"]
+
+
+@pytest.mark.parametrize("change", [
+    pytest.param(lambda c: c.update(script="widget.on('ready', f);"), id="template-script"),
+    pytest.param(lambda c: c.update(actions=[{"type": "Action.OpenUrl", "url": "x"}]),
+                 id="actions"),
+    pytest.param(lambda c: c["body"][0]["items"].append({"type": "Image", "url": "x"}),
+                 id="other-element"),
+    pytest.param(lambda c: c["body"][0]["items"][0].update(text="Jobs: {panel:Values}"),
+                 id="placeholder"),
+    pytest.param(lambda c: c["body"][0]["items"][0].update(text="<iframe src='x'></iframe>"),
+                 id="iframe"),
+    pytest.param(lambda c: c.update(onLoad="x"), id="unknown-template-key"),
+])
+def test_blox_card_that_is_not_static_text_is_not_a_text_card(change):
+    w = _blox()
+    change(_card(w))
+    assert blox_text(w) is None
+    parsed = parse_widget(w, [])
+    assert not parsed.get("text_card") and not is_note_widget(parsed)
+
+
+def test_blox_text_card_needs_no_unsupported_key_on_the_widget():
+    w = dict(_blox(), someNewSetting=True)               # a widget key the allowlist does not read
+    assert blox_text(w) is not None
+    parsed = parse_widget(w, [])
+    assert "someNewSetting" in parsed["unsupported"]
+    assert not parsed.get("text_card") and not is_note_widget(parsed)
+    row = _row(parsed)
+    assert row["status"] == "NEEDS REVIEW" and "someNewSetting" in row["note"]
+    res = _target_result(w)
+    assert [r["status"] for r in res["visual_rows"]] == ["NEEDS REVIEW"]
+
+
+# A real BloX banner from a production Sisense instance, sanitised: every identifier, title,
+# datasource and the card text replaced; the script reduced to a stub of the same shape (it
+# writes the dashboard's filter values into the text). It also carries a chart plugin's
+# ``custom`` block, which the allowlist does not read. All six banners on the source
+# dashboards keep their script at the widget level, with an empty template script and no
+# actions, and use only Container and TextBlock.
+def _fixture():
+    return json.loads(FIXTURE.read_text())
+
+
+def test_real_blox_banner_is_reported_for_its_script_and_plugin_setting():
+    w = _fixture()
+    assert w["script"].strip() and _card(w)["script"] == "" and _card(w)["actions"] == []
+    assert blox_text(w) == "Pipeline overview"
+    unread = widget_unsupported(w)
+    assert len(unread) == 2 and unread[0].startswith("custom=") and unread[1] == "script"
+    parsed = parse_widget(w, [])
+    assert parsed["blox_card"] and not parsed.get("text_card")
+    row = _row(parsed)
+    assert row["status"] == "NEEDS REVIEW" and "script" in row["note"]
+
+
+def test_real_blox_banner_without_its_script_and_plugin_setting_is_a_text_card():
+    w = copy.deepcopy(_fixture())
+    w["script"] = ""
+    del w["custom"]
+    parsed = parse_widget(w, [])
+    assert parsed["text_card"] and is_note_widget(parsed)
+    assert _row(parsed)["status"] == "Skipped"
 
 
 def test_blox_with_only_a_comment_script_is_skipped():
