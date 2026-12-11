@@ -159,7 +159,7 @@ def build_liveboard_cmd(
     re-infer the chart from a mark and report everything as Migrated).
     """
     from ts_cli.sisense.parsing import parse_inventory
-    from ts_cli.sisense.answers import build_liveboard_result, extract_liveboard_filters
+    from ts_cli.sisense.answers import build_liveboard_result
     from ts_cli.sisense.tables import _slug
     from ts_cli.tml_common import dump_tml_yaml
 
@@ -182,7 +182,7 @@ def build_liveboard_cmd(
     column_names, measure_names = _model_names(inv, ov, connection, database, schema,
                                                join_type, lower_db_table, model_name)
     result = build_liveboard_result(inv, model_name, model_fqn, column_names, measure_names, ov)
-    chips = extract_liveboard_filters(inv, column_names, measure_names)
+    chips = result["filters"]           # each carries the tiles excluded from it
 
     for w in inv.get("warnings", []):
         typer.echo(f"warning: {w}", err=True)

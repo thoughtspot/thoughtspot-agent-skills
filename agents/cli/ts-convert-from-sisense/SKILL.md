@@ -127,13 +127,11 @@ Answer formulas"):
   from the bundle is NEEDS REVIEW, not read as "all";
 - a **widget filter** goes into the search, through the same allowlist as `--target-model`
   (a date value, an aggregate filter or an unread filter key is NEEDS REVIEW). On a column
-  that also has a dashboard filter, the widget's filter wins in Sisense, so it goes inside
-  each measure, which drops the Liveboard filter on that column; a widget with no measure
-  is NEEDS REVIEW there;
-- **`metadata.ignore`** (dashboard filters the widget does not take) → `group_aggregate ( agg ,
-  { } , query_filters ( ) - { [col] } )`, and `ignore.all` → `group_aggregate ( agg , { } , { } )`
-  (`query_groups ( )` instead of `{ }` on a grouped chart); the widget's own filter on a
-  dropped column moves inside the measure so it is not dropped with it;
+  that also has a dashboard filter, the widget's filter wins in Sisense, so the tile is
+  listed in that Liveboard filter's `excluded_visualizations`;
+- **`metadata.ignore`** (dashboard filters the widget does not take) lists the tile in those
+  Liveboard filters' `excluded_visualizations`, and `ignore.all` in every one; the widget's
+  own filters stay in its search;
 - a **pivot** with no Columns panel, or whose Columns dimension has a member list, is emitted as
   a flat GRID_TABLE (one conditional measure per member): PIVOT_TABLE refuses a large unfiltered
   result. A pivot whose column values are unknown, or are date members, is kept and noted:

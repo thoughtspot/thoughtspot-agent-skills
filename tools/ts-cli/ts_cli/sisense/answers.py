@@ -206,8 +206,8 @@ def _widget_columns(widget, ct, ctx):
     """Resolve a widget into answer columns -> dict (see _widget_answer)."""
     from ts_cli.sisense.widget_fields import build_scope, flatten_pivot, measure_formulas
     dims, bucket_tokens, missing = _resolve_dims(widget, ctx["norm"])
-    scope, search, notes, ok = build_scope(widget, ctx["dash_filters"], ctx["norm"],
-                                           ctx["lb_cols"], bool(_measure_fields(widget)))
+    scope, search, notes, ok, excluded = build_scope(widget, ctx["dash_filters"],
+                                                     ctx["norm"], ctx["lb_cols"])
     formulas, plain, mstatus, mnotes, mmissing = measure_formulas(
         _measure_fields(widget), scope, ctx["norm"], ctx["measures"])
     notes += mnotes
@@ -217,7 +217,7 @@ def _widget_columns(widget, ct, ctx):
         notes.append(pnote)
     return {"ct": ct, "dims": dims, "formulas": formulas, "plain": plain,
             "bucket_tokens": bucket_tokens, "search": search, "notes": notes,
-            "missing": missing + mmissing,
+            "excluded": excluded, "missing": missing + mmissing,
             "status": _worse(mstatus, "Migrated" if ok else "NEEDS REVIEW")}
 
 
@@ -228,8 +228,9 @@ def _widget_answer(widget, idx, tab, model_name, model_fqn, ctx, build_answer):
     rather than letting build_from_spec re-infer the chart from a mark (main's emitter ignores
     a per-visual ts_chart and hardcodes "Migrated"). So the Sisense widget-type mapping and the
     Approximated / NEEDS REVIEW signal both survive into the migration report. Widget measures
-    become Answer formulas and widget filters search tokens or measure conditions
-    (``widget_fields``); the formulas are attached to the emitted Answer.
+    become Answer formulas and widget filters search tokens (``widget_fields``); the formulas
+    are attached to the emitted Answer, and the tile item carries ``excluded``, the Liveboard
+    filter columns it must be excluded from (``build_liveboard_result``).
     """
     ct, status, note = chart_type_for(widget.get("wtype"), widget.get("subtype"))
     # An untitled widget (every Sisense indicator) is named after its first measure.
@@ -255,7 +256,7 @@ def _widget_answer(widget, idx, tab, model_name, model_fqn, ctx, build_answer):
                          set(ctx["measures"]) | set(fnames), roles, r["bucket_tokens"],
                          _widget_top_n(widget))
     _decorate(a_obj["answer"], ct, r)
-    return a_obj, {"answer": a_obj["answer"], "tile": None}, \
+    return a_obj, {"answer": a_obj["answer"], "tile": None, "excluded": r["excluded"]}, \
         {"page": tab, "visual": title, "ts_chart": ct, "status": status, "note": note}
 
 
@@ -291,12 +292,26 @@ def _widget_ctx(inv: dict, column_names, measure_names) -> dict:
     return {"norm": {n.lower(): n for n in (column_names or [])},
             "measures": set(measure_names or []),
             "dash_filters": (inv.get("dashboard") or {}).get("filters") or [],
-            "lb_cols": {c["column"][0] for c in chips}}
+            "chips": chips, "lb_cols": {c["column"][0] for c in chips}}
+
+
+def _exclude_tiles(chips: list, items: list) -> list:
+    """Attach ``excluded_visualizations`` to each Liveboard filter a tile must not take.
+
+    Tile ids follow ``build_liveboard``'s numbering (``Viz_1``… in item order, one tab)."""
+    out = []
+    for chip in chips:
+        col = chip["column"][0]
+        vids = [f"Viz_{n}" for n, it in enumerate(items, 1) if col in it.get("excluded", ())]
+        out.append(dict(chip, excluded_visualizations=vids) if vids else chip)
+    return out
 
 
 def build_liveboard_result(inv: dict, model_name: str, model_fqn=None, column_names=None,
                            measure_names=None, overrides=None) -> dict:
-    """Parsed Sisense inventory -> ``{answers, liveboard, visual_rows, report_name}``.
+    """Parsed Sisense inventory -> ``{answers, liveboard, filters, visual_rows, report_name}``.
+
+    ``filters`` are the Liveboard filter chips, each carrying the tiles excluded from it.
 
     Mirrors the shared ``build_from_spec`` output contract, but emits each widget's Answer via
     the emitter's ``build_answer`` using the Sisense-resolved ``ts_chart`` (COLUMN/PIE/KPI/…)
@@ -321,7 +336,8 @@ def build_liveboard_result(inv: dict, model_name: str, model_fqn=None, column_na
             items.append(item)
         rows.append(row)
     liveboard = build_liveboard(report_name, [(tab, items)]) if items else None
-    return {"answers": answers, "liveboard": liveboard, "visual_rows": rows,
+    return {"answers": answers, "liveboard": liveboard,
+            "filters": _exclude_tiles(ctx["chips"], items), "visual_rows": rows,
             "report_name": report_name}
 
 

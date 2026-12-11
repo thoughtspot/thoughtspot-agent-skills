@@ -1,5 +1,6 @@
 """Widget measures -> Answer formulas: measured values, ignored dashboard filters, tile
-filters on a Liveboard filter column, KPI axis, pivot flattening, disabled items.
+filters on a Liveboard filter column (tile excluded from that filter), KPI axis, pivot
+flattening, disabled items.
 
 Pure functions, synthetic bundles (an order-lines table). Each behaviour here was
 verified by importing the generated TML on a cluster and reading every tile back
@@ -105,19 +106,41 @@ def _indicator(title, ignore=None, filters=()):
                    {"name": "filters", "items": list(filters)}]}}
 
 
-def _bundle(widgets):
+def _bundle(widgets, status_filter=None):
     return {"dashboard": {"title": "Orders", "filters": [
         {"instanceid": "F-STATUS", "jaql": {"dim": "[Orders.Status]", "datatype": "text",
-                                            "filter": {"all": True}}},
+                                            "filter": status_filter or {"all": True}}},
         {"instanceid": "F-REGION", "jaql": {"dim": "[Orders.Region]", "datatype": "text",
                                             "filter": {"all": True}}}]},
         "widgets": widgets}
 
 
-def _answers(widgets):
-    inv = parse_inventory(_bundle(widgets))
-    res = build_liveboard_result(inv, "Orders Model", None, COLS, MEAS, {})
+def _result(widgets, status_filter=None):
+    inv = parse_inventory(_bundle(widgets, status_filter))
+    return build_liveboard_result(inv, "Orders Model", None, COLS, MEAS, {})
+
+
+def _answers(widgets, status_filter=None):
+    res = _result(widgets, status_filter)
     return {a["answer"]["name"]: a["answer"] for a in res["answers"]}, res["visual_rows"]
+
+
+def _excluded(res) -> dict:
+    """Liveboard filter column -> the tile ids excluded from it."""
+    return {c["column"][0]: c.get("excluded_visualizations", []) for c in res["filters"]}
+
+
+def _column_chart(title, by, filters=(), ignore=None):
+    return {"oid": title, "type": "chart/column", "title": title, "metadata": {
+        "ignore": ignore or {"dimensions": [], "ids": [], "all": False},
+        "panels": [{"name": "categories", "items": [
+            {"jaql": {"dim": f"[Orders.{by}]", "datatype": "text", "title": by}}]},
+            {"name": "values", "items": [_count_item("Orders")]},
+            {"name": "filters", "items": list(filters)}]}}
+
+
+_SHIPPED = {"jaql": {"dim": "[Orders.Status]", "datatype": "text", "title": "Status",
+                     "filter": {"members": ["SHIPPED"]}}}
 
 
 def test_indicator_formula_is_a_kpi_with_y_axis():
@@ -130,47 +153,101 @@ def test_indicator_formula_is_a_kpi_with_y_axis():
     assert rows[0]["status"] == "Migrated"
 
 
-def test_ignored_dashboard_filter_drops_it_from_query_filters():
-    ans, _ = _answers([_indicator("All Statuses",
-                                  {"dimensions": [], "ids": ["F-STATUS"], "all": False})])
-    assert ans["All Statuses"]["formulas"][0]["expr"] == (
-        "group_aggregate ( unique count ( [Order Id] ) , { } , "
-        "query_filters ( ) - { [Status] } )")
+def test_ignored_dashboard_filter_excludes_the_tile_from_it():
+    res = _result([_indicator("All Statuses",
+                              {"dimensions": [], "ids": ["F-STATUS"], "all": False})])
+    assert res["answers"][0]["answer"]["formulas"][0]["expr"] == "unique count([Order Id])"
+    assert _excluded(res) == {"Status": ["Viz_1"], "Region": []}
+    assert "excluded from that Liveboard filter" in res["visual_rows"][0]["note"]
 
 
-def test_ignore_all_drops_every_query_filter():
-    ans, _ = _answers([_indicator("Everything", {"dimensions": [], "ids": [], "all": True})])
-    assert ans["Everything"]["formulas"][0]["expr"] == \
-        "group_aggregate ( unique count ( [Order Id] ) , { } , { } )"
+def test_ignore_all_excludes_the_tile_from_every_liveboard_filter():
+    res = _result([_indicator("Everything", {"dimensions": [], "ids": [], "all": True})])
+    assert res["answers"][0]["answer"]["formulas"][0]["expr"] == "unique count([Order Id])"
+    assert _excluded(res) == {"Status": ["Viz_1"], "Region": ["Viz_1"]}
 
 
 def test_widget_filter_wins_over_liveboard_filter_on_same_column():
     # Sisense (production instance, 2026-12-05): a widget filter and a dashboard filter on
     # the same field -> the widget's filter wins and the dashboard one is dropped for that
-    # widget. So the measure applies SHIPPED and drops the Liveboard Status filter; a
-    # search token would be replaced by the chip, an *_if alone would intersect with it.
-    f = {"jaql": {"dim": "[Orders.Status]", "datatype": "text", "title": "Status",
-                  "filter": {"members": ["SHIPPED"]}}}
-    ans, rows = _answers([_indicator("Shipped", filters=[f])])
-    a = ans["Shipped"]
-    assert a["formulas"][0]["expr"] == (
-        "group_aggregate ( unique_count_if ( [Status] = 'SHIPPED' , [Order Id] ) , { } , "
-        "query_filters ( ) - { [Status] } )")
-    assert "Status" not in a["search_query"].replace("[Shipped]", "")   # not a search filter
-    assert "widget's own filter wins" in rows[0]["note"]
-    assert rows[0]["status"] == "Migrated"
+    # widget. The filter stays in the search and the tile leaves the Status filter.
+    res = _result([_indicator("Shipped", filters=[_SHIPPED])], {"members": ["OPEN"]})
+    a, row = res["answers"][0]["answer"], res["visual_rows"][0]
+    assert a["formulas"][0]["expr"] == "unique count([Order Id])"
+    assert a["search_query"] == "[Shipped] [Status] = 'SHIPPED'"
+    assert _excluded(res)["Status"] == ["Viz_1"]
+    assert "widget's own filter wins" in row["note"]
+    assert row["status"] == "Migrated"
 
 
-def test_measureless_widget_with_filter_on_liveboard_column_is_flagged():
+def test_grouped_tile_under_a_valued_liveboard_filter_keeps_only_its_rows():
+    # "Orders by Status" filtered to SHIPPED under a dashboard Status filter set to OPEN:
+    # Sisense shows one bar, SHIPPED. A condition inside the measure would also return an
+    # OPEN row at 0, so the filter must restrict the rows (search) and the chip must not
+    # reach the tile. A second tile without its own filter keeps the chip.
+    res = _result([_column_chart("By Status", "Status", [_SHIPPED]),
+                   _column_chart("By Region", "Region")], {"members": ["OPEN"]})
+    by_status = res["answers"][0]["answer"]
+    assert "[Status] = 'SHIPPED'" in by_status["search_query"]
+    assert by_status["formulas"][0]["expr"] == "unique count([Order Id])"
+    assert "group_aggregate" not in str(res["answers"])
+    assert _excluded(res)["Status"] == ["Viz_1"]
+    chip = next(c for c in res["filters"] if c["column"] == ["Status"])
+    assert chip["values"] == ["OPEN"]                     # the chip still filters Viz_2
+
+
+def test_grouped_tile_ignoring_every_filter_keeps_its_own_filter_in_search():
+    # ignore.all + Customer = Acme, grouped by Region: only Acme's regions, every chip off.
+    f = {"jaql": {"dim": "[Orders.Customer]", "datatype": "text", "title": "Customer",
+                  "filter": {"members": ["Acme"]}}}
+    res = _result([_column_chart("Acme by Region", "Region", [f],
+                                 {"dimensions": [], "ids": [], "all": True})])
+    assert "[Customer] = 'Acme'" in res["answers"][0]["answer"]["search_query"]
+    assert _excluded(res) == {"Status": ["Viz_1"], "Region": ["Viz_1"]}
+
+
+def test_measureless_widget_with_filter_on_liveboard_column_keeps_it():
     w = {"oid": "t", "type": "tablewidget", "title": "Shipped Orders", "metadata": {"panels": [
         {"name": "columns", "items": [
             {"jaql": {"dim": "[Orders.Customer]", "datatype": "text", "title": "Customer"}}]},
-        {"name": "filters", "items": [
-            {"jaql": {"dim": "[Orders.Status]", "datatype": "text", "title": "Status",
-                      "filter": {"members": ["SHIPPED"]}}}]}]}}
-    _, rows = _answers([w])
-    assert rows[0]["status"] == "NEEDS REVIEW"
-    assert "needs a measure to carry it" in rows[0]["note"]
+        {"name": "filters", "items": [_SHIPPED]}]}}
+    res = _result([w])
+    assert "[Status] = 'SHIPPED'" in res["answers"][0]["answer"]["search_query"]
+    assert _excluded(res)["Status"] == ["Viz_1"]
+    assert res["visual_rows"][0]["status"] == "Migrated"
+
+
+def test_ignored_column_with_the_widgets_own_filter_on_it():
+    f = {"jaql": {"dim": "[Orders.Region]", "datatype": "text", "title": "Region",
+                  "filter": {"members": ["West"]}}}
+    res = _result([_indicator("West", {"dimensions": ["[Orders.Region]"], "ids": [],
+                                       "all": False}, filters=[f])])
+    assert res["answers"][0]["answer"]["search_query"] == "[West] [Region] = 'West'"
+    assert _excluded(res) == {"Status": [], "Region": ["Viz_1"]}
+
+
+def test_measured_value_in_a_nested_formula_takes_the_widget_grouping():
+    # A nested formula is translated with the widget's scope, so an indicator's measured
+    # value groups by { } there as it does at the top level.
+    inner = {"formula": "(count([K]),[S])", "context": _ctx(**_status(["SHIPPED"]))}
+    out, _, _ = translate_jaql("[N] / count([K])", _ctx(**{"[N]": inner}), Scope(groups="{ }"))
+    assert out.startswith("(group_aggregate ( unique_count_if ( [Status] = 'SHIPPED' , "
+                          "[Order Id] ) , { } , query_filters ( ) - { [Status] } ))")
+
+
+def test_measured_value_under_a_widget_filter_on_its_column_drops_only_that_filter():
+    # The widget filter sits in the search; the measured value replaces it on its own
+    # column (query_filters ( ) - { [Status] }), as Sisense does.
+    w = _indicator("Shipped Share", filters=[_SHIPPED])
+    w["metadata"]["panels"][0]["items"] = [{"jaql": {
+        "title": "Shipped Share", "formula": "(count([K]),[S]) / count([K])",
+        "context": dict(_ctx(), **_status(["SHIPPED"]))}}]
+    res = _result([w])
+    a = res["answers"][0]["answer"]
+    assert a["formulas"][0]["expr"].startswith(
+        "group_aggregate ( unique_count_if ( [Status] = 'SHIPPED' , [Order Id] ) , { } , "
+        "query_filters ( ) - { [Status] } )")
+    assert "[Status] = 'SHIPPED'" in a["search_query"]
 
 
 def test_tile_filter_on_other_column_stays_in_search():
@@ -206,15 +283,11 @@ def test_pivot_columns_with_members_flattened_to_conditional_measures():
     a = ans["Pivot"]
     assert a["chart"]["type"] == "GRID_TABLE"
     assert [f["name"] for f in a["formulas"]] == ["OPEN", "SHIPPED"]
-    # Status also has a Liveboard filter here, so the widget's member list goes into the
-    # measures, which drop the Liveboard Status filter (the widget's filter wins), and each
-    # column's own member condition still reaches inside that group_aggregate.
-    assert a["formulas"][1]["expr"] == (
-        "group_aggregate ( unique_count_if ( ( [Status] in { 'OPEN' , 'SHIPPED' } )"
-        " and ( [Status] = 'SHIPPED' ) , [Order Id] ) , query_groups ( ) , "
-        "query_filters ( ) - { [Status] } )")
+    # The widget's member list restricts the rows in the search (and the tile leaves the
+    # Liveboard Status filter); each column's measure is restricted to its own member.
+    assert a["formulas"][1]["expr"] == "unique_count_if ( [Status] = 'SHIPPED' , [Order Id] )"
     assert a["formulas"][0]["expr"] != a["formulas"][1]["expr"]   # one per member
-    assert a["search_query"] == "[Customer] [OPEN] [SHIPPED]"
+    assert a["search_query"] == "[Customer] [OPEN] [SHIPPED] [Status] = 'OPEN' [Status] = 'SHIPPED'"
 
 
 def test_pivot_date_members_not_flattened():
@@ -252,30 +325,6 @@ def test_disabled_items_stay_in_the_inventory_for_target_model():
 def test_formula_named_like_model_column_is_renamed():
     ans, _ = _answers([_indicator("Status")])
     assert ans["Status"]["formulas"][0]["name"] == "Status Value"
-
-
-def test_ignore_all_keeps_the_widgets_own_filter():
-    # group_aggregate ( … , { } ) drops every query filter, the tile's own search tokens
-    # included, so the widget's filter must sit inside the measure.
-    f = {"jaql": {"dim": "[Orders.Customer]", "datatype": "text", "title": "Customer",
-                  "filter": {"members": ["Acme"]}}}
-    ans, rows = _answers([_indicator("Acme Ever", {"dimensions": [], "ids": [], "all": True},
-                                     filters=[f])])
-    a = ans["Acme Ever"]
-    assert a["formulas"][0]["expr"] == (
-        "group_aggregate ( unique_count_if ( [Customer] = 'Acme' , [Order Id] ) , { } , { } )")
-    assert "Customer" not in a["search_query"]
-    assert rows[0]["status"] == "Migrated"
-
-
-def test_ignored_column_keeps_the_widgets_own_filter_on_it():
-    f = {"jaql": {"dim": "[Orders.Region]", "datatype": "text", "title": "Region",
-                  "filter": {"members": ["West"]}}}
-    ans, _ = _answers([_indicator("West", {"dimensions": ["[Orders.Region]"], "ids": [],
-                                           "all": False}, filters=[f])])
-    assert ans["West"]["formulas"][0]["expr"] == (
-        "group_aggregate ( unique_count_if ( [Region] = 'West' , [Order Id] ) , { } , "
-        "query_filters ( ) - { [Region] } )")
 
 
 def test_date_value_widget_filter_is_flagged_not_searched():

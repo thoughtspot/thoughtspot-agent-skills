@@ -114,17 +114,16 @@ and reported Migrated; ThoughtSpot cannot parse it.
 | Sisense | ThoughtSpot |
 |---|---|
 | Widget filter on a column with **no** Liveboard filter | search tokens: `[c] = 'a' [c] = 'b'` (ORed), `[c] != 'a'`, `[n] >= 5`, through the same allowlist as `--target-model` (`target_filters.widget_filter`): a date value, an aggregate filter or an unread filter key is NEEDS REVIEW, never a row filter |
-| Widget filter on a column that **also** has a dashboard filter | applied inside every measure, which drops the Liveboard filter on that column: `group_aggregate ( unique_count_if ( [c] = 'a' , [id] ) , G , query_filters ( ) - { [c] } )`. In Sisense the widget's filter wins and the dashboard filter on that field is dropped for that widget (verified on a production Sisense instance, 2026-12-05); a search token would be replaced by the Liveboard filter, and a bare `*_if` would intersect with it. A widget with no measure has nowhere to carry it: NEEDS REVIEW |
-| `metadata.ignore.ids` / `.dimensions` (dashboard filters the widget does not take) | each aggregate → `group_aggregate ( agg , G , query_filters ( ) - { [col] … } )` |
-| `metadata.ignore.all` | each aggregate → `group_aggregate ( agg , G , { } )` |
-| Widget filter on a column the measures drop (`ignore` on it, or `ignore.all`) | applied inside the measure (`agg_if`), since the dropped query filters would take the tile's own search token with them |
+| Widget filter on a column that **also** has a dashboard filter | the same search tokens, and the tile is listed in that Liveboard filter's `excluded_visualizations`. In Sisense the widget's filter wins and the dashboard filter on that field is dropped for that widget (verified on a production Sisense instance, 2026-12-05); in ThoughtSpot a Liveboard filter would replace the tile's. A condition inside the measure would not restrict the rows, so a grouped tile would show the other groups at 0 |
+| `metadata.ignore.ids` / `.dimensions` (dashboard filters the widget does not take) | the tile is listed in each ignored Liveboard filter's `excluded_visualizations` |
+| `metadata.ignore.all` | the tile is listed in every Liveboard filter's `excluded_visualizations`; its own filters stay in its search |
 
-`G` is `{ }` for a single-value widget (indicator) and `query_groups ( )` otherwise. Inside a
-measured value the tile condition is applied too, except on the measured value's own columns.
-All of these but the widget filter on a Liveboard-filter column were imported on a cluster and
-every tile read back against direct SQL (`ts-convert-from-sisense` open-item #9, which also
-records the one still to read back live, and the Liveboard-filter table in
-[thoughtspot-formula-patterns.md](../../schemas/thoughtspot-formula-patterns.md#group_aggregate)).
+A measured value is the only widget measure wrapped in `group_aggregate`; `G` is `{ }` for a
+single-value widget (indicator) and `query_groups ( )` otherwise, in a nested formula too. The
+measured value drops the query filter on its own columns, the widget's search filter
+included, as Sisense does. The measured value forms were imported on a cluster and every tile
+read back against direct SQL (`ts-convert-from-sisense` open-item #9); the widget-filter and
+ignore forms above are open-item #11, still to read back live.
 
 ## `round` (BL-331)
 

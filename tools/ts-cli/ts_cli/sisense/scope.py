@@ -1,27 +1,21 @@
-"""Filter scope for Sisense widget measures: conditions, measured values, ignored filters.
+"""Filter scope for Sisense widget measures: conditions and measured values.
 
-Pure functions, no I/O. Shared by ``functions.translate_jaql`` (measured values inside a
-JAQL formula) and ``answers`` (widget filters and ``metadata.ignore``). Every expression this
+Pure functions, no I/O. Used by ``functions.translate_jaql`` (measured values inside a
+JAQL formula) and ``widget_fields`` (pivot member conditions). Every expression this
 module builds is already in ThoughtSpot's final literal form, so callers splice it in AFTER
 ``ts_finalize_formula`` has run on the surrounding text.
 
-Three Sisense behaviours meet here, each verified against a live Sisense cube and a
-ThoughtSpot import:
+**Measured value** ``(count([id]), [Status])`` with a member filter on ``[Status]``: the
+value's own filter REPLACES any dashboard or widget filter on ``[Status]`` (a HIRED
+measured value keeps its count under a ``Status = APPLIED`` widget filter; verified on a
+live Sisense cube). ThoughtSpot: ``group_aggregate ( unique_count_if ( [Status] = 'HIRED' ,
+[id] ) , <groups> , query_filters ( ) - { [Status] } )``. A plain ``*_if`` would be narrowed
+by the filter. This is the only place a widget measure is wrapped in ``group_aggregate``.
 
-* **Measured value** ``(count([id]), [Status])`` with a member filter on ``[Status]``: the
-  value's own filter REPLACES any dashboard or widget filter on ``[Status]`` (a HIRED
-  measured value keeps its count under a ``Status = APPLIED`` widget filter). ThoughtSpot:
-  ``group_aggregate ( unique_count_if ( [Status] = 'HIRED' , [id] ) , <groups> ,
-  query_filters ( ) - { [Status] } )``. A plain ``*_if`` would be narrowed by the filter.
-* **Widget ignores dashboard filters** (``metadata.ignore.ids`` / ``.dimensions``): each
-  aggregate becomes ``group_aggregate ( agg , <groups> , query_filters ( ) - { [col] } )``;
-  ``ignore.all`` becomes ``group_aggregate ( agg , <groups> , { } )``.
-* **Widget filter on a column that also has a dashboard filter**: in Sisense the widget's
-  filter wins and the dashboard filter on that column is dropped for that widget (verified
-  on a production Sisense instance, 2026-12-05: widget ``done = true`` under dashboard
-  ``done = false`` rendered the ``true`` count). In ThoughtSpot a Liveboard filter would
-  replace the tile's, so the condition goes into each aggregate and the column joins
-  ``ignore_cols``: ``group_aggregate ( agg_if ( cond ) , <groups> , query_filters ( ) - { [col] } )``.
+A widget's own filters and the dashboard filters it ignores are not handled here: the
+filter stays in the tile's search and the tile is excluded from the Liveboard filters it
+overrides or ignores (``widget_fields.build_scope``). A condition inside the measure would
+not restrict the rows, so a grouped tile would show extra groups.
 
 ``<groups>`` is ``{ }`` for a single-value widget (indicator) and ``query_groups ( )``
 otherwise, so a grouped chart keeps its rows.
@@ -29,7 +23,7 @@ otherwise, so a grouped chart keeps its rows.
 from __future__ import annotations
 
 import re
-from dataclasses import dataclass, field
+from dataclasses import dataclass
 
 from ts_cli.formula_text import ts_string_literal
 
@@ -50,19 +44,9 @@ GROUPS_QUERY = "query_groups ( )"
 
 @dataclass
 class Scope:
-    """How a widget's measures must be scoped (see module docstring).
-
-    ``conds`` maps a model column ref (``[Col]``) to a condition folded into every
-    aggregate (a widget filter on a column that also carries a Liveboard filter). ``ignore_cols`` are the column
-    refs whose query filters the measures drop; ``ignore_all`` drops every query filter.
-    """
+    """How a widget's measured values are grouped: ``{ }`` for a single-value widget,
+    ``query_groups ( )`` otherwise (see module docstring)."""
     groups: str = GROUPS_QUERY
-    conds: dict = field(default_factory=dict)
-    ignore_cols: list = field(default_factory=list)
-    ignore_all: bool = False
-
-    def trivial(self) -> bool:
-        return not (self.conds or self.ignore_cols or self.ignore_all)
 
 
 # --------------------------------------------------------------------------- #
@@ -244,31 +228,15 @@ def _split_first_arg(arg: str) -> tuple:
     return arg, "", ""
 
 
-def filters_arg(drop_cols, ignore_all: bool) -> str:
-    """The third ``group_aggregate`` argument: ``{ }`` or ``query_filters ( ) - { … }``."""
-    if ignore_all:
-        return "{ }"
-    cols = sorted(set(drop_cols))
-    return "query_filters ( ) - { " + " , ".join(cols) + " }"
-
-
-def scope_expression(expr: str, scope: Scope, extra_cond: str | None = None,
-                     drop_cols=(), skip_cond_cols=()) -> str:
-    """Apply a widget scope to every top-level aggregate in translated ``expr``.
-
-    Each aggregate is restricted by the scope's conditions (minus ``skip_cond_cols``, the
-    columns a measured value owns) and ``extra_cond``; when the scope drops filters, or
-    ``drop_cols`` is given, the aggregate is wrapped in ``group_aggregate``."""
-    cond = and_conds([c for col, c in sorted(scope.conds.items()) if col not in skip_cond_cols]
-                     + [extra_cond])
-    drop = list(scope.ignore_cols) + list(drop_cols)
-    wrap = scope.ignore_all or bool(drop)
+def measured_expression(expr: str, scope: Scope, cond: str | None, drop_cols) -> str:
+    """Restrict every top-level aggregate in translated ``expr`` to ``cond`` and drop the
+    query filters on ``drop_cols``: ``group_aggregate ( agg_if ( cond ) , <groups> ,
+    query_filters ( ) - { … } )``."""
+    drop = " , ".join(sorted(set(drop_cols)))
 
     def one(name, arg):
         call = _conditional_call(name, arg, cond)
-        if not wrap:
-            return call
-        return f"group_aggregate ( {call} , {scope.groups} , {filters_arg(drop, scope.ignore_all)} )"
+        return f"group_aggregate ( {call} , {scope.groups} , query_filters ( ) - {{ {drop} }} )"
 
     return map_agg_calls(expr, one)
 
