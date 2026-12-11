@@ -171,13 +171,14 @@ def _apply_downgrade(coverage: str, notes: list, level: str, note: str = "") -> 
 
 
 def _resolve_placeholder(raw_key: str, frag, source: str, out: str,
-                         coverage: str, notes: list) -> tuple:
+                         coverage: str, notes: list, scope=None) -> tuple:
     """Resolve one `[key]` context placeholder within ``out``.
 
     Returns (out, coverage, terminal) where ``terminal`` is either None (continue) or a
     finished ``(None, status, note)`` result that aborts the whole translation. A `{dim, agg}`
     fragment becomes a bare column ref when the expression already wraps it in an aggregation,
-    or ``agg([Column])`` when it appears bare; a nested ``formula`` fragment recurses.
+    or ``agg([Column])`` when it appears bare; a nested ``formula`` fragment recurses with the
+    widget's ``scope``, so a measured value inside it is grouped like one at the top level.
     """
     key = _normalize_key(raw_key)
     token = "[" + key + "]"
@@ -185,7 +186,7 @@ def _resolve_placeholder(raw_key: str, frag, source: str, out: str,
 
     if frag.get("formula"):  # nested calc -> recurse
         sub_expr, sub_status, sub_note = translate_jaql(str(frag["formula"]),
-                                                        frag.get("context") or {})
+                                                        frag.get("context") or {}, scope)
         if sub_status == "NEEDS REVIEW" or sub_expr is None:
             return out, coverage, (None, "NEEDS REVIEW",
                                    sub_note or f"unsupported nested formula for '{key}'")
@@ -368,9 +369,9 @@ def _measured_value(inner: str, keys: list, context: dict, scope) -> tuple:
     columns they filter are dropped from the query filters (``group_aggregate``), because
     in Sisense a measured value's filter replaces any dashboard or widget filter on the
     same column (verified on a live cube). See ``scope.py``."""
-    from ts_cli.sisense.scope import Scope, filter_condition, scope_expression
+    from ts_cli.sisense.scope import Scope, and_conds, filter_condition, measured_expression
     scope = scope or Scope()
-    sub, status, note = translate_jaql(inner, context)
+    sub, status, note = translate_jaql(inner, context, scope)
     if sub is None:
         return None, status, note
     conds, cols = [], []
@@ -388,9 +389,7 @@ def _measured_value(inner: str, keys: list, context: dict, scope) -> tuple:
             return None, "NEEDS REVIEW", f"measured value: {err}"
         cols.append(col)
         conds.append(cond)
-    from ts_cli.sisense.scope import and_conds
-    text = scope_expression(sub, scope, extra_cond=and_conds(conds), drop_cols=cols,
-                            skip_cond_cols=cols)
+    text = measured_expression(sub, scope, and_conds(conds), cols)
     mv_note = ("measured value: filter on " + ", ".join(cols) + " applied as a condition, "
                "query filters on it dropped (group_aggregate), as Sisense does")
     return text, status, "; ".join(n for n in (note, mv_note) if n)
@@ -429,7 +428,6 @@ def translate_jaql(expr, context: dict | None = None, scope=None) -> tuple:
 
     Returns (expr_out, status, note); expr_out is None when status == "NEEDS REVIEW".
     """
-    from ts_cli.sisense.scope import scope_expression
     source = expr or ""
     context = context or {}
     coverage = _AUTO
@@ -466,7 +464,7 @@ def translate_jaql(expr, context: dict | None = None, scope=None) -> tuple:
     #    when bare; a nested `formula` fragment recurses (returns fully-translated text).
     for raw_key, frag in context.items():
         out, coverage, terminal = _resolve_placeholder(raw_key, frag, source, out,
-                                                        coverage, notes)
+                                                        coverage, notes, scope)
         if terminal is not None:
             return terminal
 
@@ -479,10 +477,7 @@ def translate_jaql(expr, context: dict | None = None, scope=None) -> tuple:
     # backslash is literal); `a * b / c` bracketed (BL-365)
     out = ts_finalize_formula(out)
 
-    # 6. Widget scope (tile conditions, ignored dashboard filters) on the aggregates outside
-    #    any measured value, then the measured values themselves (already scoped).
-    if scope is not None and not scope.trivial():
-        out = scope_expression(out, scope)
+    # 6. The measured values, each already scoped (``scope.py``).
     for key, text in mv_text.items():
         out = out.replace("[" + key + "]", text)
 

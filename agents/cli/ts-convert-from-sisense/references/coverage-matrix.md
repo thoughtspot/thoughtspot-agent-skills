@@ -72,8 +72,8 @@ uncalled `AGG_MAP` was deleted with BL-447). These rows are the reading to apply
 | Per-attribute top N | Mapped | baked into the widget answer as `top N` (default path); a bottom N, or an N that is not a whole number, is NEEDS REVIEW rather than turned into `top N` |
 | Widget measure formula (`count([k])`, `(sum([a]),[b])/…`) | Mapped | an Answer formula named after the widget item (was dropped as an unmapped field) |
 | Measured value `(agg, [Dim])` | Mapped | `group_aggregate ( <agg>_if ( <Dim filter> , x ) , G , query_filters ( ) - { [Dim] } )` — the value's filter replaces filters on that column, as in Sisense (was copied verbatim as a tuple ThoughtSpot cannot parse) |
-| Widget filter (Filters panel or a filtered item) | Mapped | search tokens; when the column also has a dashboard filter, a condition inside each measure, which drops that Liveboard filter through `group_aggregate` (in Sisense the widget's filter wins on its own field); a widget with no measure is NEEDS REVIEW there |
-| Widget `metadata.ignore` (ids / dimensions / all) | Mapped | `group_aggregate ( agg , G , query_filters ( ) - { [col] } )`; `all` → `group_aggregate ( agg , G , { } )` |
+| Widget filter (Filters panel or a filtered item) | Mapped | search tokens; when the column also has a dashboard filter, the tile is in that Liveboard filter's `excluded_visualizations` (in Sisense the widget's filter wins on its own field; open-item #11) |
+| Widget `metadata.ignore` (ids / dimensions / all) | Mapped | the tile is in the ignored Liveboard filters' `excluded_visualizations`; `all` → every Liveboard filter (open-item #11) |
 | Disabled (hidden) panel item | Dropped | not part of the widget's query; converting it added hidden measures and changed a table's grain |
 | Dashboard filter bar → Liveboard chips | Mapped | member→`oper: in`, exclude→`oper: not in`, top-level `values` (the exported-Liveboard shape, verified to filter — open-item #5) |
 | Cascading dashboard filter group (`levels[]`, e.g. Region > Country > City) | Mapped | one chip per level, each keeping its own preset. Until this release the group carried no `jaql` of its own and was dropped without a warning |

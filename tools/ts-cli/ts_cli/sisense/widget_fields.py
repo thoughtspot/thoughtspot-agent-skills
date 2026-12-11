@@ -8,15 +8,13 @@ Pure functions, no I/O. ``answers._widget_answer`` calls ``widget_plan`` once pe
   tile was dropped, so a Sisense indicator (whose value is almost always a formula) never
   reached ThoughtSpot.
 * The widget's own filters (its Filters panel, or a filter on a plotted item) go into the
-  search query, unless the column also carries a Liveboard filter. In Sisense the widget's
-  filter wins on its own column and the dashboard filter on that column is dropped for that
-  widget (verified on a production Sisense instance, 2026-12-05); in ThoughtSpot a Liveboard
-  filter would replace the tile's. So there each measure applies the widget's condition and
-  drops the Liveboard filter on that column through ``group_aggregate`` (``scope.py``). A
-  widget with no measure has nowhere to put that condition and is flagged NEEDS REVIEW.
-* ``metadata.ignore`` (dashboard filters the widget does not take) wraps each aggregate in
-  ``group_aggregate``; a single-value widget groups by ``{ }``, any other by
-  ``query_groups ( )``.
+  search query. In Sisense the widget's filter wins on its own column and the dashboard
+  filter on that column is dropped for that widget (verified on a production Sisense
+  instance, 2026-12-05); ``metadata.ignore`` drops the named dashboard filters, ``all``
+  every one. In ThoughtSpot a Liveboard filter would replace or narrow the tile's, so the
+  tile is excluded from those Liveboard filters (``excluded_visualizations``, attached in
+  ``answers``). A measured value still uses ``group_aggregate`` (``scope.py``); a single-value
+  widget groups it by ``{ }``, any other by ``query_groups ( )``.
 * A pivot is flattened to a GRID_TABLE when it has no Columns panel (it is a flat table
   already) or when its Columns dimension carries a member list (one conditional measure per
   member and value). PIVOT_TABLE refuses a large unfiltered result ("too many results"), so
@@ -27,8 +25,8 @@ from __future__ import annotations
 import re
 
 from ts_cli.sisense.functions import translate_jaql
-from ts_cli.sisense.scope import (GROUPS_QUERY, GROUPS_SINGLE, Scope, and_conds,
-                                  filter_condition, map_agg_calls, _conditional_call)
+from ts_cli.sisense.scope import (GROUPS_QUERY, GROUPS_SINGLE, Scope, filter_condition,
+                                  map_agg_calls, _conditional_call)
 from ts_cli.sisense.target_filters import common_problem, is_all, widget_filter
 
 _REF = re.compile(r"\[([^\[\]]+)\]")
@@ -67,100 +65,82 @@ def resolve_refs(expr: str, norm: dict, keep=frozenset()) -> tuple:
 
 
 # --------------------------------------------------------------------------- #
-# Scope: widget filters + ignored dashboard filters
+# Scope: widget filters + the Liveboard filters a tile is excluded from
 # --------------------------------------------------------------------------- #
 def _ignored_cols(widget: dict, dash_filters: list, norm: dict) -> tuple:
+    """-> (ignore.all, Model columns of the dashboard filters the widget ignores)."""
     ig = widget.get("ignore") or {}
     ids = set(ig.get("ids") or [])
     dims = [df.get("dim") for df in dash_filters
             if ids & set(df.get("instanceids") or [df.get("instanceid")])]
     dims += [d for d in ig.get("dimensions") or [] if isinstance(d, str)]
-    cols = sorted({"[" + c + "]" for c in (_resolve(_leaf(d), norm) for d in dims) if c})
-    return bool(ig.get("all")), cols
+    return bool(ig.get("all")), {c for c in (_resolve(_leaf(d), norm) for d in dims) if c}
 
 
-def _tile_filter(sf: dict, col: str, in_measure: bool, scope: Scope, search: list,
-                 notes: list) -> bool:
-    """Route one widget filter to a search token or, when ``in_measure``, a condition inside
-    every measure. Returns False when it has no faithful form.
+def _tile_filter(sf: dict, col: str, search: list, notes: list) -> bool:
+    """One widget filter -> a search token. Returns False when it has no faithful form.
 
-    Both routes first pass ``target_filters.common_problem``, the allowlist the
-    ``--target-model`` path uses: an aggregate filter, a filter key this converter does not
-    read, a date value or an unverified value form is never carried on a guess."""
+    It first passes ``target_filters.common_problem``, the allowlist the ``--target-model``
+    path uses: an aggregate filter, a filter key this converter does not read, a date value
+    or an unverified value form is never carried on a guess."""
     ref = "[" + col + "]"
     problem = common_problem(sf)
     if problem:
         notes.append(f"widget filter on {ref} not applied: {problem}")
         return False
-    if not in_measure:
-        frag, problem = widget_filter(sf, col)
-        if frag:
-            search.append(frag)
-            return True
-        if is_all(sf):
-            return True
-        notes.append(f"widget filter on {ref} not applied: {problem}")
-        return False
-    cond, err = filter_condition(ref, sf.get("raw") or {}, sf.get("datatype") or "")
-    if err:
-        notes.append(f"widget filter on {ref} not applied: {err}")
-        return False
-    if cond:
-        scope.conds[ref] = and_conds([scope.conds.get(ref), cond])
-    return True
+    frag, problem = widget_filter(sf, col)
+    if frag:
+        search.append(frag)
+        return True
+    if is_all(sf):
+        return True
+    notes.append(f"widget filter on {ref} not applied: {problem}")
+    return False
 
 
-def _in_measure(col: str, lb_cols: set, scope: Scope) -> bool:
-    """A widget filter goes inside the measures, not the search, when the search would lose
-    it: a Liveboard filter on its column would replace it, or the measures drop the query
-    filters on its column (``ignore``) or all of them (``ignore.all``)."""
-    return col in lb_cols or scope.ignore_all or "[" + col + "]" in scope.ignore_cols
-
-
-def _one_filter(sf: dict, norm: dict, lb_cols: set, scope: Scope, search: list,
-                notes: list) -> bool:
-    """Route one widget filter (see ``build_scope``). Returns False when it is not applied."""
-    col = _resolve(_leaf(sf.get("dim")), norm)
-    if not col:
-        notes.append(f"widget filter on {sf.get('dim')} not applied: column not in Model")
-        return False
-    in_measure = _in_measure(col, lb_cols, scope)
-    ok = _tile_filter(sf, col, in_measure, scope, search, notes)
-    ref = "[" + col + "]"
-    if in_measure and ref in scope.conds and col in lb_cols and not scope.ignore_all:
-        if ref not in scope.ignore_cols:
-            scope.ignore_cols.append(ref)
-        notes.append(f"widget filter on {ref} applied inside the measures, which drop the "
-                     "Liveboard filter on that column: in Sisense the widget's own filter wins")
-    return ok
-
-
-def _ignore_note(ignore_all: bool, ignore_cols: list) -> list:
+def _exclusion_notes(own: set, ignored: set, ignore_all: bool) -> list:
+    """Why the tile is excluded from each Liveboard filter it is excluded from."""
     if ignore_all:
-        return ["widget ignores every dashboard filter: measures use group_aggregate "
-                "with no query filters"]
-    if ignore_cols:
-        return ["widget ignores the dashboard filter on " + ", ".join(ignore_cols)
-                + ": measures drop it via group_aggregate"]
-    return []
+        return ["widget ignores every dashboard filter: the tile is excluded from every "
+                "Liveboard filter"]
+    notes = []
+    if own:
+        notes.append("widget filter on " + ", ".join(f"[{c}]" for c in sorted(own))
+                     + " kept on the tile, which is excluded from the Liveboard filter on "
+                     "that column: in Sisense the widget's own filter wins")
+    if ignored - own:
+        notes.append("widget ignores the dashboard filter on "
+                     + ", ".join(f"[{c}]" for c in sorted(ignored - own))
+                     + ": the tile is excluded from that Liveboard filter")
+    return notes
 
 
-def build_scope(widget: dict, dash_filters: list, norm: dict, lb_cols: set,
-                has_measures: bool = True) -> tuple:
-    """-> (Scope, search tokens, notes, ok). ``ok`` False = a filter was not applied."""
+def build_scope(widget: dict, dash_filters: list, norm: dict, lb_cols: set) -> tuple:
+    """-> (Scope, search tokens, notes, ok, excluded). ``ok`` False = a filter was not
+    applied; ``excluded`` = the Liveboard filter columns the tile must be excluded from.
+
+    Every widget filter stays in the tile's search. In Sisense a widget's own filter wins
+    over a dashboard filter on the same column (verified on a production Sisense instance,
+    2026-12-05), and ``metadata.ignore`` drops the named dashboard filters (``all``: every
+    one). In ThoughtSpot a Liveboard filter would replace or add to the tile's, so the tile
+    is excluded from each of those Liveboard filters (``excluded_visualizations``)."""
     single = (widget.get("wtype") or "").lower() in _SINGLE_VALUE
-    ignore_all, ignore_cols = _ignored_cols(widget, dash_filters, norm)
-    scope = Scope(groups=GROUPS_SINGLE if single else GROUPS_QUERY,
-                  ignore_cols=list(ignore_cols), ignore_all=ignore_all)
-    search, notes, ok = [], [], True
+    ignore_all, ignored = _ignored_cols(widget, dash_filters, norm)
+    search, notes, ok, own = [], [], True, set()
     for sf in widget.get("filters") or []:
-        if sf.get("kind") not in ("top_n", "all"):
-            ok = _one_filter(sf, norm, lb_cols, scope, search, notes) and ok
-    if scope.conds and not has_measures:
-        notes.append("widget filter on " + ", ".join(sorted(scope.conds)) + " not applied: "
-                     "it needs a measure to carry it and the widget has none")
-        ok = False
-    return scope, search, notes + _ignore_note(ignore_all, ignore_cols), ok
+        if sf.get("kind") in ("top_n", "all"):
+            continue
+        col = _resolve(_leaf(sf.get("dim")), norm)
+        if not col:
+            notes.append(f"widget filter on {sf.get('dim')} not applied: column not in Model")
+            ok = False
+            continue
+        ok = _tile_filter(sf, col, search, notes) and ok
+        own.add(col)
+    excluded = set(lb_cols) if ignore_all else (own | ignored) & set(lb_cols)
+    notes += _exclusion_notes(own & excluded, ignored & excluded, ignore_all and bool(excluded))
+    return Scope(groups=GROUPS_SINGLE if single else GROUPS_QUERY), search, notes, ok, \
+        sorted(excluded)
 
 
 # --------------------------------------------------------------------------- #
@@ -198,8 +178,8 @@ def _one_measure(f: dict, scope: Scope, norm: dict) -> tuple:
 
 
 def _stays_column(f: dict, scope: Scope, norm: dict, measures: set):
-    """The Model measure a plain ``sum`` stays as when nothing scopes it, else None."""
-    if f.get("formula") or not f.get("dim") or not scope.trivial():
+    """The Model measure a plain ``sum`` stays as, else None."""
+    if f.get("formula") or not f.get("dim"):
         return None
     col = _resolve(_leaf(f.get("dim")), norm)
     return col if col in measures and (f.get("agg") or "sum") == "sum" else None
@@ -208,8 +188,8 @@ def _stays_column(f: dict, scope: Scope, norm: dict, measures: set):
 def measure_formulas(fields: list, scope: Scope, norm: dict, measures: set) -> tuple:
     """Measure fields -> (formulas, plain measure columns, status, notes, missing).
 
-    A plain ``agg`` over a Model MEASURE stays the column when the agg is ``sum`` and the
-    scope is trivial; everything else becomes an Answer formula."""
+    A plain ``agg`` over a Model MEASURE stays the column when the agg is ``sum``;
+    everything else becomes an Answer formula."""
     taken = set(norm)
     formulas, plain, notes, missing, status = [], [], [], [], "Migrated"
     rank = {"Migrated": 0, "Approximated": 1, "NEEDS REVIEW": 2}
