@@ -14704,7 +14704,7 @@ never scanned.
 
 ## BL-394 — `ts columns impact` (`impact_cmd`) is a cyclomatic-complexity-195 god-function `Tier 2`
 
-**Filed:** 2026-10-06. **Source:** PR #506 review (djwaldo, 2026-09-14, "should fix before
+**Filed:** 2026-10-06. **Source:** PR #506 review (2026-09-14, "should fix before
 merge"): the PR added `commands/columns.py::impact_cmd` to
 `tools/validate/module_health_baseline.json` at cc 195 against `CAP = 15` — the next
 largest baselined function is 99 — with no dated exit, in the function that decides
