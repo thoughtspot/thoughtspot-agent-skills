@@ -459,8 +459,16 @@ def test_a_26_9_cluster_has_no_version_note():
 
 def test_an_older_cluster_rates_bigquery_findings_breaks_on_upgrade():
     _, result = _scan(FakeCluster(release="26.9.0.cl-40"))
-    assert {f["rating"] for f in result["findings"]} == {"breaks-on-upgrade"}
+    # a review-by-hand format was already wrong before the change: not "works today"
+    assert {(f["status"], f["rating"]) for f in result["findings"]} == \
+        {("replaceable", "breaks-on-upgrade"), ("review-by-hand", "wrong-values")}
     assert len(result["findings"]) == len(EXPECTED_FINDINGS)
+    by_rating = summarize(result, Path("/nowhere"))["by_rating"]
+    assert (by_rating["breaks-on-upgrade"], by_rating["wrong-values"]) == (10, 1)
+    report = render_report(result)
+    assert "## breaks-on-upgrade (10)" in report and "## wrong-values" not in report
+    review = report[report.index("## Review by hand"):report.index("## Not checkable")]
+    assert "| wrong-values |" in review and "never `breaks-on-upgrade`" in review
 
 
 # ------------------------------------------------------------------- corrected TML

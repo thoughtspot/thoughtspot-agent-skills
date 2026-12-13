@@ -28,11 +28,14 @@ worse case, and `boundary_note` says so (the result's `version_note`).
 
 Ratings, and the evidence for each:
 
-    wrong-values       to_string on BigQuery, 26.10 or later: the incident above.
-    query-fails        to_date on BigQuery, 26.10 or later: the incident above.
-    breaks-on-upgrade  either function on BigQuery, on a cluster older than 26.10: the
-                       old replacements still run there, so the formula keeps its current
-                       behaviour until the cluster is upgraded.
+    wrong-values       to_string on BigQuery, 26.10 or later: the incident above. On any
+                       release, for a format the old rewrite did not map exactly
+                       (`propose`: review-by-hand): it was already wrong before the change.
+    query-fails        to_date on BigQuery, the same way.
+    breaks-on-upgrade  either function on BigQuery, on a cluster older than 26.10, with a
+                       format the old rewrite mapped exactly: the old replacements still
+                       run there, so the formula keeps its current behaviour until the
+                       cluster is upgraded.
     works-by-luck      to_date on an object whose every warehouse is Snowflake, with a
                        format whose letters are only the probed tokens `yyyy`, `MM` and
                        `dd`. One form was probed: `to_date ( '2001-03-31' , 'yyyy-MM-dd' )`
@@ -193,7 +196,8 @@ def rate(func: str, warehouses: list[str], version: Optional[Tuple[int, int]],
     if name not in _FORMATTING and name not in _PARSING:
         raise ValueError(f"no date-format rating for function {func!r}")
     if is_bigquery(warehouses):
-        if version is not None and version < PASS_THROUGH_FROM:
+        works_today = propose(fmt)[1] == "replaceable"   # else wrong before the change too
+        if works_today and version is not None and version < PASS_THROUGH_FROM:
             return "breaks-on-upgrade"
         return "wrong-values" if name in _FORMATTING else "query-fails"
     if (name in _PARSING and _all_snowflake(warehouses)

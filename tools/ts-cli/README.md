@@ -6156,7 +6156,7 @@ that read's failure, and the scan goes on.
 | `complete` | True only with no gap, nothing skipped, and every row's warehouses known (or assumed) |
 | `unknown_warehouse` | Rows whose warehouses are unknown or read only in part |
 | `total` | BigQuery findings; only these count |
-| `by_rating` | BigQuery findings (`total`) per rating: `wrong-values`, `query-fails`, `breaks-on-upgrade` (the cluster is older than 26.10). Its `works-by-luck` and `unverified` keys are always 0, since those ratings go only to rows on other warehouses, under `information_only` |
+| `by_rating` | BigQuery findings (`total`) per rating: `wrong-values`, `query-fails`, `breaks-on-upgrade` (the cluster is older than 26.10 and the format has a replacement; a `review_by_hand` format is wrong before the change too, so it keeps `wrong-values` or `query-fails` on any release). Its `works-by-luck` and `unverified` keys are always 0, since those ratings go only to rows on other warehouses, under `information_only` |
 | `by_kind` | Findings per object type (types with none are left out) |
 | `review_by_hand` | Findings with no replacement proposed, since the old rewrite did not map the format exactly: a letter is left outside a `%` code (`%%` is a literal `%`, so `%%m` leaves the letter `m`), a lone `%` is left, or an `mm` follows an hour (`%H`, `%I`, `%k`, `%l`, `HH`, `hh`), where it means minutes but the rewrite made it the month |
 | `information_only` | Findings on another warehouse, or an unknown one; none counts toward `total` |

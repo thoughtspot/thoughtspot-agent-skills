@@ -103,9 +103,9 @@ def test_rate_unknown_function_refused():
 
 
 def test_rating_order_covers_every_rating():
-    seen = {rate(f, w, v, "yyyy-MM-dd") for f in ("to_date", "to_string")
+    seen = {rate(f, w, v, fmt) for f in ("to_date", "to_string")
             for w in (["BIGQUERY"], ["SNOWFLAKE"], ["DATABRICKS"])
-            for v in ((26, 9), (26, 11))}
+            for v in ((26, 9), (26, 11)) for fmt in ("yyyy-MM-dd", "yyyy-mm-dd")}
     assert seen == set(RATING_ORDER)
     assert RATING_ORDER == ("wrong-values", "query-fails", "breaks-on-upgrade",
                             "works-by-luck", "unverified")
@@ -176,3 +176,18 @@ def test_boundary_note_only_for_a_release_between_the_two_seen():
     assert "between 26.9 and 26.11" in note and "26.10 is assumed affected" in note
     assert all(boundary_note(v) is None for v in [(26, 9), (26, 11), (25, 12), (27, 0),
                                                   None])
+
+
+# A format the old rewrite did not map exactly (review-by-hand) was already wrong before
+# the change, so an older cluster does not make it "works today".
+@pytest.mark.parametrize("fmt", ["yyyy-MM", "%Y-%mm", "%H:mm", "yyyy%", "HH"])
+@pytest.mark.parametrize("version", [(26, 9), (25, 1), (26, 11), None])
+def test_rate_an_already_wrong_format_keeps_its_rating_on_any_release(fmt, version):
+    assert propose(fmt)[1] == "review-by-hand"
+    assert rate("to_string", ["BIGQUERY"], version, fmt) == "wrong-values"
+    assert rate("to_date", ["BIGQUERY"], version, fmt) == "query-fails"
+
+
+def test_rate_an_already_wrong_format_off_bigquery_is_unchanged():
+    assert rate("to_string", ["SNOWFLAKE"], (26, 9), "yyyy-MM") == "unverified"
+    assert rate("to_date", ["DATABRICKS"], (26, 9), "%H:mm") == "unverified"

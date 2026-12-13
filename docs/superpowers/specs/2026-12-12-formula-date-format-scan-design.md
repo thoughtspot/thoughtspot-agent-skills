@@ -165,7 +165,8 @@ ts formula date-formats --profile <name> [--org <id>] [--type MODEL,WORKSHEET,VI
    is chosen by the version the cluster reports. *(Amended 2026-12-13, branch review: the
    only evidence is a 26.9 → 26.11 upgrade, so a 26.10 cluster is rated as 26.11, the
    worse case, with a `version_note` saying so; `breaks-on-upgrade` means older than
-   26.10.)*
+   26.10, and only for a format with a replacement: a `review-by-hand` format was wrong
+   before the change too, so it keeps `wrong-values` or `query-fails` on any release.)*
 
 ### Skill
 

@@ -113,7 +113,7 @@ covers the `wrong-values` rows in "Review by hand" too.
 |---|---|
 | `wrong-values` | `to_string` on BigQuery: returns the format's own text on every row, no error. Fix these first: nothing warns the reader |
 | `query-fails` | `to_date` on BigQuery: the query errors |
-| `breaks-on-upgrade` | Either function on BigQuery, on a cluster older than 26.10: fine today, breaks on upgrade |
+| `breaks-on-upgrade` | Either function on BigQuery, on a cluster older than 26.10, with a format that has a replacement: fine today, breaks on upgrade. A `review-by-hand` format is wrong today too, so it keeps `wrong-values` or `query-fails` on any version |
 | `works-by-luck` | Not BigQuery: works only because the warehouse is forgiving (Snowflake reads `yyyy-MM-dd` case-insensitively). Information only |
 | `unverified` | Not BigQuery, and not observed. Information only, never called safe |
 
