@@ -18289,6 +18289,11 @@ the probe record (`docs/reviews/2026-10-06-formula-semantics-probes.md`): Though
 translates the strftime pattern for the warehouse, but passes `'yyyy-MM-dd'` through
 verbatim, which works on Snowflake only because its format elements are case-insensitive.
 
+
+**Update 2026-12-13.** From ThoughtSpot 26.11, BigQuery receives every format exactly as
+written (the date-format scan, `ts-object-formula-date-formats`). A converter emitting
+`'yyyy-MM-dd'` for a source on a BigQuery connection now produces literal text
+(`to_string`) or a failing query (`to_date`), not just a non-portable formula. Re-tier.
 **What.** The old form is still in doc/translator twins, which must change together:
 - Docs: `agents/shared/mappings/tableau/tableau-formula-translation.md` (line 236, "pass the
   format through unchanged"; line 341), `tableau-tml-rules.md` (lines 486–510),
@@ -21414,3 +21419,32 @@ one, though such a Table can never be on BigQuery.
 **Do.** Type a Table with no connection block as not BigQuery (its formulas go to
 `information_only` with a named warehouse such as `FALCON`), or word the gap so the reader
 knows it can never close. Test with a Table TML that has no `connection`.
+
+## BL-726 — Date-format scan: leftovers from the pre-PR review `Tier 3`
+
+**Filed:** 2026-12-13. **Source:** `pr-ready` review of the date-format scan branch
+(the reviewer's Nits and the conversion-consistency auditor's warnings).
+**Target:** 2027-03-31.
+
+**What.**
+- A rerun into the same `--out` deletes the previous run's corrected TML, including one the
+  user edited (`date_formats/scan.py`, documented and tested). A content hash in
+  `findings.json`, checked before deleting, would keep an edited file.
+- `date_formats/resolve.py` re-implements the batch-then-one-by-one export that
+  `audit/context.py` (`_export_items`, `_export_one_by_one`) already has, with different
+  retry rules. Share one helper.
+- `ts-object-*` is for one object instance (`.claude/rules/skill-naming.md`); this skill
+  sweeps an Org. Decide whether the name stays (a rename is a MAJOR bump).
+- `commands/formula.py`'s module docstring names only `ts-object-formula-translate`.
+- `sets/render.py`'s `_md` and `_md_link`, used by the Sets inventory report, do not escape
+  brackets or backslashes, so a Set or Model name can render as a live link. The date-format
+  report escapes its own values (`_text`); the Sets report does not.
+- `date_formats/detect.py` and `rewrite.py` tokenise formula text alongside
+  `formula_common.py`'s private helpers. Not a converter finding; for the next angle-11 sweep.
+- `thoughtspot-formula-patterns.md`'s two-argument `to_string` row could be read as licence
+  to map Snowflake `TO_CHAR(d, 'YYYY-MM')` to `to_string(d, 'YYYY-MM')`. When
+  `ts-snowflake-formula-translation.md` is next touched, add that a native form exists only
+  for strftime formats.
+
+**Do.** Each line is independent; close them one PR at a time, with a test where one
+applies.
