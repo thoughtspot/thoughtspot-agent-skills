@@ -1,4 +1,5 @@
-"""`ts formula` — translate one formula from another tool into ThoughtSpot syntax.
+"""`ts formula` — translate one formula from another tool into ThoughtSpot syntax, and scan
+a cluster's formulas for date formats.
 
   translate — run the existing converter translator for the source dialect over ONE
               formula, record every column reference, list the traps that applied, and
@@ -7,9 +8,11 @@
               With --to excel (and --from thoughtspot) it runs the other way: a ThoughtSpot
               formula becomes an Excel formula over an Excel Table (--table).
   detect    — score which language a formula is written in; flags ties that must be asked.
+  date-formats — read-only scan of a cluster's formulas for date formats that break on
+              BigQuery from 26.11; writes findings, a report and corrected TML to --out.
 
-The logic is in ts_cli/formula_translate/ (pure, unit-tested); this module is I/O only.
-Skill: agents/cli/ts-object-formula-translate/SKILL.md.
+The logic is in ts_cli/formula_translate/ and ts_cli/date_formats/ (unit-tested); this
+module is I/O only. Skill: agents/cli/ts-object-formula-translate/SKILL.md.
 """
 from __future__ import annotations
 
@@ -17,11 +20,13 @@ import json
 import re
 import sys
 from pathlib import Path
-from typing import Optional
+from typing import List, Optional, Tuple
 
 import typer
 
-app = typer.Typer(help="Translate one formula from another tool into ThoughtSpot syntax.",
+app = typer.Typer(help="Translate one formula from another tool into ThoughtSpot syntax, "
+                       "or scan a cluster's formulas for date formats that break on "
+                       "BigQuery from 26.11 (date-formats).",
                   no_args_is_help=True)
 
 _GUID = re.compile(r"^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$", re.I)
@@ -312,3 +317,133 @@ def detect_cmd(
     from ts_cli.formula_translate.detect import detect
 
     print(json.dumps(detect(_read_expr(expr)), indent=2))
+
+
+def _org_client(profile: Optional[str], org: Optional[str]) -> Tuple[object, Optional[int]]:
+    """A client for `profile`, scoped to `org` (name or numeric id) the way `ts share` and
+    `ts groups` scope one, and the Org's numeric id (None without `org`)."""
+    from ts_cli.commands.share import _client_for_org, _resolve_org_id
+
+    client = _client_for_org(profile, org)
+    return client, (_resolve_org_id(profile, org) if org else None)
+
+
+def _request_failure(exc: Exception, what: str) -> "typer.Exit":
+    """Report a request error that stops the date-format scan before it starts, and the
+    exit to raise: a 502, 503 or 504 says to try again, as `cluster` does."""
+    from ts_cli.date_formats.cluster import UNAVAILABLE, UNAVAILABLE_HINT
+
+    status = getattr(getattr(exc, "response", None), "status_code", None)
+    hint = f"; {UNAVAILABLE_HINT}" if status in UNAVAILABLE else ""
+    _err(f"{what}: {type(exc).__name__}: {exc}{hint}")
+    return typer.Exit(1)
+
+
+def _date_formats_client(profile: Optional[str], org: Optional[str]):
+    """`_org_client`, with a request error while resolving an Org name reported, not
+    raised as a traceback. Resolving a name gets a token, then calls `orgs/search`. The
+    client reports an `orgs/search` failure itself (SystemExit with its message); what
+    escapes is an HTTPError from `auth/token/full` (a 5xx), an authentication failure.
+    Any other request error is reported against the Org."""
+    import requests
+
+    from ts_cli.date_formats.cluster import _raised_getting_a_token
+
+    try:
+        return _org_client(profile, org)
+    except requests.RequestException as exc:
+        what = ("authentication failed" if _raised_getting_a_token(exc)
+                else f"--org {org!r} could not be resolved (orgs/search)")
+        raise _request_failure(exc, what)
+
+
+def _authenticate(client) -> None:
+    """Get the client's token now, so a credential failure exits 1 with the client's own
+    message rather than surfacing inside the scan as an unreadable cluster. The client
+    raises SystemExit with that message itself; a request error is reported here."""
+    import requests
+
+    try:
+        client.get_token()
+    except requests.RequestException as exc:
+        raise _request_failure(exc, "authentication failed")
+
+
+@app.command("date-formats")
+def date_formats_cmd(
+    out: Path = typer.Option(..., "--out", "-o",
+                             help="Directory for findings.json, report.md and tml/; refused "
+                                  "inside a working tree of this repo"),
+    types: Optional[List[str]] = typer.Option(
+        None, "--type", "-t",
+        help="Object types to scan, comma-separated or repeated: MODEL, WORKSHEET, VIEW, "
+             "ANSWER, LIVEBOARD, SET (default: all)"),
+    guids: Optional[List[str]] = typer.Option(
+        None, "--guid", "-g", help="Scan exactly these objects (repeatable) instead of listing"),
+    no_validate: bool = typer.Option(
+        False, "--no-validate",
+        help="Skip the VALIDATE_ONLY check of each corrected TML"),
+    org: Optional[str] = typer.Option(
+        None, "--org",
+        help="Org to scan, by name or numeric id. Without it, the client's Org (TS_ORG or "
+             "the profile's) is scanned, as recorded in `org`"),
+    profile: Optional[str] = typer.Option(None, "--profile", "-p", envvar="TS_PROFILE",
+                                          help="Profile name"),
+    assume_warehouse: Optional[str] = typer.Option(
+        None, "--assume-warehouse", hidden=True,
+        help="Test only: take every object's warehouse to be this type"),
+) -> None:
+    """Find every formula whose date format breaks on BigQuery from ThoughtSpot 26.11.
+
+    Read-only: lists and exports objects, and checks each corrected TML with a
+    VALIDATE_ONLY import, which creates nothing. Writes to --out: findings.json,
+    report.md, and tml/<kind>-<guid>.tml with a .diff for each object it can correct.
+
+    Output: JSON summary to stdout — {cluster_version, version_note, org,
+    assumed_warehouse, scope, notes[], gaps[], complete, unknown_warehouse, total, by_rating,
+    by_kind, review_by_hand, information_only, not_checkable, skipped, system_unreadable,
+    scanned, corrected_tml, rewrite_errors, validation_failures, out}. A total of 0 is proof
+    only from a full run (no --guid, and every type: no --type, or all six) in every Org
+    with BigQuery connections, with complete true and every not_checkable row checked by
+    hand.
+
+    Exit codes: 0 = the scan ran (the summary's `complete` says whether it read
+    everything), 1 = authentication failed before or during the scan (no credential,
+    auth/token/full refusing it or answering an HTTP error, or auth/session/user
+    answering 401/403), or an --org name could not be resolved (orgs/search answering an
+    HTTP error); nothing is written, 2 = refused
+    (--out inside this repo or not a directory, an unknown --type, an unknown Org, or a
+    session not shown to be in the --org asked for).
+
+    \b
+      ts formula date-formats -p prod --out ~/scans/date-formats
+      ts formula date-formats -p prod --org ORG1 --type MODEL,ANSWER --out ~/scans/org1
+      ts formula date-formats -p prod --guid <guid> --no-validate --out ~/scans/one
+    """
+    from ts_cli.date_formats import scan
+
+    try:
+        kinds = scan.check_kinds([t for v in (types or scan.KINDS) for t in v.split(",")
+                                  if t.strip()])
+    except ValueError as exc:
+        _err(f"--type: {exc}")
+        raise typer.Exit(2)
+    refusal = scan.check_out_dir(out)
+    if refusal:
+        _err(f"--out refused: {refusal}")
+        raise typer.Exit(2)
+    client, org_id = _date_formats_client(profile, org)
+    _authenticate(client)
+    try:
+        result = scan.run_scan(client, client.base_url, kinds=kinds, guids=guids or None,
+                               validate=not no_validate, log=_err,
+                               assume_warehouse=assume_warehouse, org_id=org_id)
+    except scan.OrgMismatch as exc:
+        _err(f"--org refused: {exc}")
+        raise typer.Exit(2)
+    try:
+        summary = scan.write_outputs(result, out)
+    except scan.OutDirRefused as exc:   # --out became unusable while the scan ran
+        _err(f"--out refused: {exc}")
+        raise typer.Exit(2)
+    print(json.dumps(summary, indent=2, ensure_ascii=False))

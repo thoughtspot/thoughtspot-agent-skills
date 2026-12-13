@@ -116,6 +116,9 @@ ln -s ~/thoughtspot-agent-skills/agents/cli/ts-object-set-manager \
 ln -s ~/thoughtspot-agent-skills/agents/cli/ts-object-formula-translate \
       ~/.snowflake/cortex/skills/ts-object-formula-translate
 
+ln -s ~/thoughtspot-agent-skills/agents/cli/ts-object-formula-date-formats \
+      ~/.snowflake/cortex/skills/ts-object-formula-date-formats
+
 ln -s ~/thoughtspot-agent-skills/agents/cli/ts-object-model-erd \
       ~/.snowflake/cortex/skills/ts-object-model-erd
 
@@ -227,6 +230,9 @@ ln -s ~/thoughtspot-agent-skills/agents/cli/ts-object-set-manager \
 
 ln -s ~/thoughtspot-agent-skills/agents/cli/ts-object-formula-translate \
       ~/.claude/skills/ts-object-formula-translate
+
+ln -s ~/thoughtspot-agent-skills/agents/cli/ts-object-formula-date-formats \
+      ~/.claude/skills/ts-object-formula-date-formats
 
 ln -s ~/thoughtspot-agent-skills/agents/cli/ts-object-model-erd \
       ~/.claude/skills/ts-object-model-erd

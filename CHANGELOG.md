@@ -5,7 +5,7 @@ Skill-level changes are tracked in each skill's own `## Changelog` section.
 
 ---
 
-## 2026-12-10
+## 2026-12-13
 - feat: `ts semantic merge` merges a re-converted Model into the one in ThoughtSpot instead of replacing it. Beside the merged Model it writes `import-steps.md`, so a files-only sync imported later gets the same re-check, backup, all-or-nothing import and record as the skill's own import
 - feat: the merge compares three versions: the source's new build, ThoughtSpot's current Model and the last sync's build
 - feat: master mode b, the default, keeps ThoughtSpot's edits to what the source does not supply. In mode c, ThoughtSpot's value wins where it changed one since the last sync (every difference, without a base); the source fills the rest, a value deleted in ThoughtSpot included. Synonyms take the union in modes b and c
@@ -21,6 +21,9 @@ Skill-level changes are tracked in each skill's own `## Changelog` section.
 - fix: Databricks `DATE_ADD(d, n)` and `ADD_MONTHS(d, n)` over a TIMESTAMP cut the time of day with `date ( d )`, as Databricks does
 - fix: Databricks `DATE_ADD(unit, n, d)` reads its unit as a unit
 - feat: a translated string comparison gets a note that ThoughtSpot compares strings ignoring case
+- chore: bump ts-cli to v0.232.0
+- feat: add ts-object-formula-date-formats skill (find formulas whose date format breaks on BigQuery from 26.11, with corrected TML to fix by hand; read-only)
+- feat: ts formula date-formats (BigQuery 26.11 date-format scan)
 - chore: bump ts-cli to v0.231.0
 
 ## 2026-12-09

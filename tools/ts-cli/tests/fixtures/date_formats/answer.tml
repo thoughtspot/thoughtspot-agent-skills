@@ -1,0 +1,65 @@
+guid: 00000000-0000-4000-8000-0000000000a4
+answer:
+  name: Orders by Month
+  description: ""
+  display_mode: TABLE_MODE
+  tables:
+  - id: Sales
+    name: Sales
+    fqn: 00000000-0000-4000-8000-0000000000a1
+  search_query: "[Month Text] [formula_Parsed Month] [formula_Order Count]"
+  answer_columns:
+  - name: Month Text
+  - name: Parsed Month
+  - name: Order Count
+  formulas:
+  - id: formula_Parsed Month
+    name: Parsed Month
+    expr: 'to_date ( [Month Text] , ''yyyy-mm'' )'
+    was_auto_generated: false
+  - id: formula_Order Count
+    name: Order Count
+    expr: "count ( [Order Date] )"
+    was_auto_generated: false
+  cohorts:
+  - name: Busy Months
+    config:
+      anchor_column_id: Month Text
+      cohort_type: ADVANCED
+      cohort_grouping_type: COLUMN_BASED
+      return_column_id: Month Text
+      hide_excluded_query_values: false
+      group_excluded_query_values: Others
+      pass_thru_filter:
+        accept_all: false
+    worksheet:
+      id: Sales
+      name: Sales
+      fqn: 00000000-0000-4000-8000-0000000000a1
+    answer:
+      tables:
+      - id: Sales
+        name: Sales
+        fqn: 00000000-0000-4000-8000-0000000000a1
+      formulas:
+      - id: formula_Parsed Month
+        name: Parsed Month
+        expr: "to_date ( [Month Text] , 'mm-yyyy' )"
+        was_auto_generated: false
+      search_query: "top 3 [Month Text] [Amount]"
+      answer_columns:
+      - name: Month Text
+      - name: Total Amount
+  - name: Amount Bands
+    config:
+      anchor_column_id: Amount
+      cohort_type: SIMPLE
+      cohort_grouping_type: BIN_BASED
+      bins:
+        minimum_value: 0.0
+        maximum_value: 100.0
+        bin_size: 10.0
+    worksheet:
+      id: Sales
+      name: Sales
+      fqn: 00000000-0000-4000-8000-0000000000a1

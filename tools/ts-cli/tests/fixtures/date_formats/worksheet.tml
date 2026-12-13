@@ -1,0 +1,23 @@
+guid: 00000000-0000-4000-8000-0000000000a2
+worksheet:
+  name: Sales Legacy
+  tables:
+  - name: ORDERS
+    fqn: 00000000-0000-4000-8000-0000000000b1
+  table_paths:
+  - id: ORDERS_1
+    table: ORDERS
+    join_path: []
+  formulas:
+  - id: formula_Ship Day
+    name: Ship Day
+    expr: "to_string ( [ORDERS_1::SHIP_DATE] , 'mm/dd/yyyy' )"
+  worksheet_columns:
+  - name: Order Date
+    column_id: ORDERS_1::ORDER_DATE
+    properties:
+      column_type: ATTRIBUTE
+  - name: Ship Day
+    formula_id: formula_Ship Day
+    properties:
+      column_type: ATTRIBUTE
