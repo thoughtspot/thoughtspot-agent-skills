@@ -159,3 +159,30 @@ This predates semantic sync. BL-714.
 
 A Model filter with `oper: not_in` is refused at import.
 "Invalid Filter operator", error 14519; `not in` is accepted. BL-716.
+
+---
+
+## #3 — Update mode: the pre-import backup and its restore — OPEN 2026-12-13
+
+PR #804's review (blocker 2) found the update import had no backup, no rollback and no
+re-check that the Model was unchanged since the merge read it. Step 11's update path now
+re-exports the Model, runs `ts semantic backup` (offline: it compares the two exports'
+Model TML and keeps the one the merge read under `{work}/backups/`), and imports the merged
+Model alone with `--policy ALL_OR_NONE`. `references/update-mode.md` "Undo an update
+import" gives the restore: `ts tml import` of the backup's `.model.tml` with
+`--no-create-new`.
+
+What is tested: the command's compare, file names and refusals, offline
+(`tools/ts-cli/tests/semantic_sync/test_backup.py`).
+
+What is not, and needs a live dry-run on a scratch Model before this item closes:
+
+1. **The restore.** Import the `.model.tml` backup over an updated Model and check that
+   the export afterwards matches the backup's Model: columns, formulas, joins,
+   `properties.spotter_config` and the Spotter instructions.
+2. **The re-check on an unchanged Model.** Two exports of a Model nobody touched must
+   compare equal, or Step 11 stops every update. The open question is whether any field
+   in a Model's exported TML changes between two exports.
+3. **`--policy ALL_OR_NONE` on the in-place update.** Open item #2 verified the update
+   import with the default `PARTIAL`; check that `ALL_OR_NONE` updates the Model the same
+   way and leaves it unchanged when the import is refused.

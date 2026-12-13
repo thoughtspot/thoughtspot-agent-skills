@@ -125,6 +125,29 @@ Files only:      file      — keep ./merged/merged.model.tml, import nothing
 
 ---
 
+## Step 11 — Update import backup
+
+Update path only, after `ts semantic backup` (Step 11, update path, step 4). On exit 0:
+
+```
+Backup before import: {model_name} ({guid})
+  Checked:  unchanged in ThoughtSpot since the merge read it
+  Model:    {backup.model_tml}
+  Export:   {backup.export}
+  To undo the import:
+    ts tml import --file "{backup.model_tml}" --no-create-new --policy ALL_OR_NONE --profile {profile}
+```
+
+On exit 3:
+
+```
+⚠ {model_name} changed in ThoughtSpot after the merge read it:
+    {each entry of differences}{", and {more} more" if more}
+  Nothing imported. Exporting it again and merging again (10U.1).
+```
+
+---
+
 ## Step 10-FILE — File-only mode report template
 
 ```
@@ -159,6 +182,7 @@ To import to ThoughtSpot when you have access:
 **ThoughtSpot URL:** {base_url}/#/model/{created_guid}
 **Source:** {catalog}.{schema}.{view_name} (Databricks Metric View v{version})
 **Filter:** {filter_expr or "none"}
+**Backup:** {backup.model_tml from Step 11, update path only; "none" on the create path}
 
 ### Columns Imported ({n})
 | Display Name | Type | Source |

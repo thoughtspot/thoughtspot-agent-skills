@@ -3980,10 +3980,12 @@ zero measures.
 ## `ts semantic` — merge a re-conversion with ThoughtSpot's edits
 
 A re-conversion rebuilds a Model from its source. `ts semantic merge` keeps the edits
-made in ThoughtSpot, under a master mode you choose. `ts semantic record` saves what the
-source said at this sync. The next merge compares against it to tell who changed what.
+made in ThoughtSpot, under a master mode you choose. `ts semantic backup` checks, just
+before the import, that the Model is unchanged since the merge read it, and keeps a copy
+of what the import overwrites. `ts semantic record` saves what the source said at this
+sync. The next merge compares against it to tell who changed what.
 
-Both commands run offline. Neither calls ThoughtSpot, and neither imports anything: the
+The three commands run offline. None calls ThoughtSpot, and none imports anything: the
 skill imports the merged Model after review. This release accepts one source,
 `databricks`. The rules are in `docs/superpowers/specs/2026-12-04-semantic-sync-design.md`
 ("Master modes", "Last-sync store").
@@ -4075,6 +4077,46 @@ build that names no `fqn` for a table leaves ThoughtSpot's, with no row.
   - a merged Model that is not valid.
 - `2`: a usage error, such as a missing option. Nothing is printed on stdout.
 - `3`: every file written and the report printed, but `errors` is not empty. I.e. a formula references a formula id the merged Model lacks. Override or fix it before importing.
+
+### `ts semantic backup`
+
+Run it just before the import. It reads exports the skill took; it calls nothing.
+
+```bash
+ts tml export {guid} --fqn --associated --parse > pre-import.json
+ts semantic backup --export current.json --fresh pre-import.json \
+  --model-guid {guid} --backup-dir ./backups
+```
+
+| Option | Required | Meaning |
+|---|---|---|
+| `--export` | yes | The export the merge read (`--current`). It is the backup |
+| `--fresh` | no | An export taken just before the import. Without it nothing is compared |
+| `--model-guid` | yes | The Model's guid. Each export's one Model must carry it |
+| `--backup-dir` | yes | Where the backup goes; created if missing |
+
+It compares the Model's TML in the two exports, ignoring key order. It does not compare
+the export's `info` envelope or the Tables `--associated` adds, since the import replaces
+the Model alone. When they match, or with no `--fresh`, it writes two files and prints
+`{"model_guid", "checked", "changed": false, "backup": {"export", "model_tml"}}`:
+
+- `{guid}-{stamp}.export.json`: the `--export` file, byte for byte;
+- `{guid}-{stamp}.model.tml`: its Model, guid at the root, ready for
+  `ts tml import --file ... --no-create-new` to put the Model back.
+
+`{stamp}` is the time in UTC, `YYYYMMDDTHHMMSSZ`; a second backup in the same second
+takes `-1`, then `-2`. It never overwrites a file.
+
+Exit codes:
+
+- `0`: the backup is written.
+- `1`: nothing written. An unreadable export; one that does not hold exactly one Model, or
+  holds another Model than `--model-guid`; or a backup that cannot be written.
+- `2`: a usage error.
+- `3`: nothing written. The `--fresh` Model differs from the `--export` one. stdout names
+  where: `"changed": true`, `differences` (the first 20 dotted paths, i.e.
+  `model.columns[1].description`) and `more` (how many it left out). Export again and
+  merge again before importing.
 
 ### `ts semantic record`
 

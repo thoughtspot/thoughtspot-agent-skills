@@ -109,6 +109,33 @@ Override the row like any other: `take: current` keeps the old Table, `take: pro
 A table's `item` row, a Table mode a dropped, cannot be overridden.
 A build that names no Table object for a table (no `fqn`) leaves ThoughtSpot's in place, with no row.
 
+## Undo an update import
+
+Before the import, Step 11 checks that the Model is unchanged since 10U.1's export, and keeps that export in `{work}/backups/`.
+`ts semantic backup` writes two files there, named by the Model's guid and the time in UTC:
+
+- `{guid}-{stamp}.export.json`: the whole `--associated` export, as the merge read it.
+- `{guid}-{stamp}.model.tml`: its Model alone, with the guid at the root.
+
+To put the Model back as it was, import the `.model.tml` in place:
+
+```bash
+ts tml import --file "{work}/backups/{guid}-{stamp}.model.tml" --no-create-new \
+  --policy ALL_OR_NONE --profile {profile}
+```
+
+An export with no `.model.tml` beside it, i.e. one taken by hand with `ts tml export {guid} --fqn --associated --parse`, holds the Model inside a JSON array.
+Write it out first: `--fresh` left out, the command checks nothing and writes both files.
+
+```bash
+ts semantic backup --export "{that export}" --model-guid {guid} --backup-dir "{work}/backups"
+```
+
+A restore puts back the Model only.
+A Table Step 8 created stays, and so does a change `/ts-dependency-manager` made in 10U.4; that skill keeps its own backup.
+If `ts semantic record` ran after the import being undone, its record describes the Model the restore replaced.
+Delete that record (the path `ts semantic record` printed); the next merge is then two-way.
+
 ## The base, and a first resync without one
 
 After each import, `ts semantic record` saves what Databricks proposed as the base.

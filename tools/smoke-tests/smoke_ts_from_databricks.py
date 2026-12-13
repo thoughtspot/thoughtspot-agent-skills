@@ -127,6 +127,25 @@ def _check_update_import():
         "SKILL.md still rebuilds with --existing-guid; an update merges instead"
 
 
+def _check_update_backup():
+    """PR #804 review, blocker 2: the update import overwrote the Model with no backup,
+    no restore and no check that it was unchanged since the merge read it."""
+    sec = _section(_procedure(), "Step 11")
+    for needle in ('> "{work}/pre-import.json"', "ts semantic backup",
+                   '--export "{work}/current.json" --fresh "{work}/pre-import.json"',
+                   '--backup-dir "{work}/backups"', "Exit 3", "--policy ALL_OR_NONE",
+                   "update-mode.md#undo-an-update-import"):
+        assert needle in sec, f"Step 11's update path does not say {needle!r}"
+    assert sec.index("ts semantic backup") < sec.index("ts tml import --file ./merged"), \
+        "Step 11 imports before it re-checks and backs up the Model"
+    undo = _reference("update-mode.md")
+    assert "## Undo an update import" in undo, "update-mode.md says nothing on undoing an import"
+    assert ".model.tml\" --no-create-new" in undo and "ts semantic backup --export" in undo, \
+        "update-mode.md does not give the restore commands"
+    assert "Step 11 — Update import backup" in _reference("console-templates.md"), \
+        "console-templates.md has no template naming the backup"
+
+
 def _subsection(text: str, heading: str) -> str:
     """The text from a `#### {heading}` line to the next `#### `, `### ` or `## ` heading."""
     start = text.find(f"\n#### {heading}")
@@ -279,6 +298,8 @@ def run_offline_checks(r: SmokeTestResult) -> None:
            _check_merge_and_record)
     r.step("SKILL.md: update import uses --no-create-new, not --existing-guid",
            _check_update_import)
+    r.step("SKILL.md: the update import is re-checked and backed up first",
+           _check_update_backup)
     r.step("SKILL.md: a removal counts as checked only on a cascade-preview PREVIEW",
            _check_dependency_check_fails_closed)
     r.step("SKILL.md: every removal is checked, overrides included, before import",
