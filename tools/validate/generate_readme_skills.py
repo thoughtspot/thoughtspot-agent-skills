@@ -159,8 +159,8 @@ CURATED_ORDER: Dict[str, Tuple[str, ...]] = {
         "ts-object-formula-translate", "ts-object-calendar-builder",
     ),
     "Platform & Governance": (
-        "ts-publish-orgs", "ts-security-columns", "ts-audit", "ts-dependency-manager",
-        "ts-variable-timezone",
+        "ts-publish-orgs", "ts-security-columns", "ts-audit",
+        "ts-object-formula-date-formats", "ts-dependency-manager", "ts-variable-timezone",
     ),
 }
 

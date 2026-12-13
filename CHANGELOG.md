@@ -5,6 +5,11 @@ Skill-level changes are tracked in each skill's own `## Changelog` section.
 
 ---
 
+## 2026-12-13
+- feat: add ts-object-formula-date-formats skill (find formulas whose date format breaks on BigQuery from 26.11, with corrected TML to fix by hand; read-only)
+- feat: ts formula date-formats (BigQuery 26.11 date-format scan)
+- chore: bump ts-cli to v0.231.0
+
 ## 2026-12-09
 - fix: `ts sisense parse` and `ts sisense build-liveboard --target-model` read a widget or dashboard script's comments in one left-to-right pass. Block comments were stripped before line comments, so a `/*` inside a `//` comment (`// calls /api/v1/*`) swallowed every line up to the next `*/`, or to the end of the script, and a script whose only code sat there passed the refusal as comment-only. Such a script is now NEEDS REVIEW (`parse` lists it under `unsupported`).
 - chore: bump ts-cli to v0.230.4

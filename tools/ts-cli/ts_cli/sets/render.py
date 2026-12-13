@@ -35,13 +35,16 @@ def e(v) -> str:
 # ---------------------------------------------------------------- links
 
 # Only objects ThoughtSpot has a page for. A Set is a hidden column on its Model — no page.
-_ROUTES = {"MODEL": "/#/data/tables/", "ANSWER": "/#/saved-answer/", "LIVEBOARD": "/#/pinboard/"}
+# A Worksheet and a View open on the same data page as a Model.
+_ROUTES = {"MODEL": "/#/data/tables/", "WORKSHEET": "/#/data/tables/",
+           "VIEW": "/#/data/tables/", "ANSWER": "/#/saved-answer/", "LIVEBOARD": "/#/pinboard/"}
 _GUID = re.compile(r"^[0-9a-fA-F-]{8,64}$")
 
 
 def object_url(base_url, kind: str, guid) -> Optional[str]:
-    """Deep link to a Model, Answer or Liveboard, or None when one cannot be built safely:
-    no or non-http(s) base, a kind with no page, or a value that is not a GUID."""
+    """Deep link to a Model, Worksheet, View, Answer or Liveboard, or None when one cannot
+    be built safely: no or non-http(s) base, a kind with no page, or a value that is not a
+    GUID."""
     base = _s(base_url).rstrip("/")
     if not base.startswith(("https://", "http://")) or kind not in _ROUTES:
         return None

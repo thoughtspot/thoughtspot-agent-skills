@@ -179,6 +179,30 @@ class Validator:
         _, err = self._import(doc, "VALIDATE_ONLY", True)
         return err
 
+    def validate_only_text(self, tml: str) -> Optional[str]:
+        """VALIDATE_ONLY on TML text sent as written (the import takes YAML), not
+        re-serialised from a parsed document: a scalar PyYAML reads as another type
+        (`2024-01-31` a date, `Yes` a bool) reaches the check as the text it is.
+
+        `create_new` is false: the text keeps its object's `guid`, and the check is of
+        the update in place that importing it does. With `create_new` true the check is
+        of a new copy, which a Set refuses for its own name (error 14500, live
+        2026-12-13), so a correct file would read as rejected."""
+        from ts_cli.tml_common import tml_import_failures
+
+        resp = self.client.post(_IMPORT, json={
+            "metadata_tmls": [tml], "import_policy": "VALIDATE_ONLY",
+            "create_new": False}, raise_for_status=False)
+        data = _json(resp)
+        if not getattr(resp, "ok", True):
+            return f"HTTP {getattr(resp, 'status_code', '?')}: {str(data)[:500]}"
+        failures = tml_import_failures(data)
+        if not failures:
+            return None
+        f = failures[0]
+        return f"{f.get('error_message') or f.get('status_code')} " \
+               f"(error_code {f.get('error_code')})"
+
     def delete(self, guid: str) -> str:
         from ts_cli.commands.metadata import classify_delete_response
 
