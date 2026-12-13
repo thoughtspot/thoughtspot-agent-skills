@@ -1504,7 +1504,7 @@ Skill-level changes are tracked in each skill's own `## Changelog` section.
 - chore: add branching protocol rule (session-start check)
 
 ## 2026-04-22
-- feat(ts-object-answer-promote): add parameter promotion — promote Answer parameters to Model alongside formulas (Abhijit Das)
+- feat(ts-object-answer-promote): add parameter promotion — promote Answer parameters to Model alongside formulas
 
 ## 2026-04-21
 - refactor: add `ts-` brand prefix to all skill names
