@@ -12,14 +12,15 @@ directory the store creates for it is mode 0700:
 
     {"schema": 1, "saved_at": "...Z", "proposed_tml": {...}, "instructions": [...] | null,
      "identity": {source_name: formula_id}, "source": {...},
-     "pending": {"since": "...Z", "model_sha256": "...", "stale": false}}
+     "pending": {"since": "...Z", "import": "attempted"}}
 
-`pending` is optional. `ts semantic merge` adds it (`mark_pending`) to the record it read,
-with a fingerprint of the Model export it merged into; `ts semantic record` writes a new
-record without it. While it is there the record is the base only for a merge of the same,
-unchanged export (a rerun within one sync): once the Model has changed, the merge it marked
-may have been imported, so the record may predate the Model, and `load_store` ignores it
-until a record replaces it (PR #804 review, blocker 3).
+`pending` is optional. `ts semantic backup`, which runs just before every update import,
+adds it (`mark_import_attempted`); `ts semantic record`, run after a successful import,
+writes a new record without it. A marked record is never the base: an import may have
+changed the Model since the record was saved, and the next merge would read that import
+as ThoughtSpot's own edits. `load_store` ignores it, with a warning naming the fix, until
+a record replaces it (PR #804 review, blocker 3, and its re-review). A merge, a rerun of
+one, an override or a stopped sync marks nothing, so the record stays the base.
 
 A lost or unusable file degrades the sync to two-way and never blocks it: for a record it
 cannot use (absent, unreadable, not JSON, the wrong shape, or a Model `build_bundle`
@@ -34,7 +35,6 @@ disk, so a bad root (a symlink loop) degrades `load_store` rather than raising.
 """
 from __future__ import annotations
 
-import hashlib
 import json
 import os
 import re
@@ -179,17 +179,15 @@ def _write_atomic(path: Path, text: str) -> None:
         raise
 
 
-def load_store(path, fingerprint: str | None = None,
-               warnings: list[str] | None = None) -> tuple[Bundle, dict] | None:
+def load_store(path, warnings: list[str] | None = None) -> tuple[Bundle, dict] | None:
     """The base Bundle (built from the stored `proposed_tml`, with the stored instructions
     and no Tables) and the stored identity `{source_name: formula_id}`; or None, with one
     line on stderr naming the file, when the record is absent, unreadable, not valid JSON,
     missing a required key, of another `schema`, holding a value of the wrong type, or a
     Model `build_bundle` rejects. It returns None rather than raising in all those cases.
 
-    A record marked `pending` is the base only when `fingerprint` (`model_fingerprint` of
-    the export being merged) equals the mark's and the mark is not stale; otherwise None,
-    and the reason is also appended to `warnings` when one is given."""
+    A record marked `pending` (an update import attempted, and no record since) is never
+    the base: None, and the reason is also appended to `warnings` when one is given."""
     path = Path(path)
     try:
         text = path.read_text(encoding="utf-8")
@@ -210,9 +208,7 @@ def load_store(path, fingerprint: str | None = None,
     if problem:
         return _unusable(path, problem)
     if PENDING in data:
-        reason = _pending_problem(data[PENDING], fingerprint)
-        if reason:
-            return _stale(path, reason, warnings)
+        return _stale(path, _pending_reason(data[PENDING]), warnings)
     base, problem = _build_base(data["proposed_tml"], data["instructions"])
     if problem:
         return _unusable(path, problem)
@@ -266,7 +262,8 @@ def _unusable(path: Path, reason: str) -> None:
 
 def _stale(path: Path, reason: str, warnings: list[str] | None) -> None:
     message = (f"ignoring the last-sync record at {path}: {reason}. The merge is two-way; "
-               "run `ts semantic record` after the import so the next merge has a base")
+               "run `ts semantic record` after each successful import so the next merge "
+               "has a base")
     _note(f"semantic-sync: warning: {message}.")
     if warnings is not None:
         warnings.append(message)
@@ -277,63 +274,34 @@ def _note(message: str) -> None:
     print(" ".join(message.splitlines()), file=sys.stderr)
 
 
-# --- a merge not followed by a record (PR #804 review, blocker 3) -------------------------
+# --- an import not followed by a record (PR #804 review, blocker 3, and its re-review) ------
 
-def model_fingerprint(doc) -> str:
-    """sha256 of Model TML document `doc` as canonical JSON (keys sorted), so two exports
-    of an unchanged Model match whatever their key order."""
-    text = json.dumps(doc, sort_keys=True, ensure_ascii=False, separators=(",", ":"),
-                      default=str)
-    return hashlib.sha256(text.encode("utf-8")).hexdigest()
-
-
-def _pending_problem(pending, fingerprint: str | None) -> str | None:
-    """Why a record marked `pending` can no longer serve as the base, or None.
-
-    The mark says a merge was made from the record and `ts semantic record` has not run
-    since; it holds `model_fingerprint` of the export that merge read. The record is still
-    the base only while the Model is unchanged since then: an unchanged Model means that
-    merge's output was not imported, i.e. this is a rerun of the merge within one sync. A
-    changed one may mean it was imported, and the record then predates what ThoughtSpot
-    holds. Once found so, the record stays unusable until a record replaces it."""
-    if not isinstance(pending, dict) or pending.get("stale") is not False:
-        return ("an earlier merge from it found the Model changed in ThoughtSpot since the "
-                "merge before it, and `ts semantic record` has not run since")
-    if fingerprint is None or pending.get("model_sha256") != fingerprint:
-        since = pending.get("since")
-        when = f" at {since}" if isinstance(since, str) else ""
-        return (f"a merge from it{when} was not followed by `ts semantic record`, and the "
-                "Model has changed in ThoughtSpot since that merge read it: if that merge "
-                "was imported, the record predates the Model")
-    return None
+def _pending_reason(pending) -> str:
+    """Why a record marked `pending` is not the base. Any mark counts, whatever it holds."""
+    since = pending.get("since") if isinstance(pending, dict) else None
+    when = f" at {since}" if isinstance(since, str) else ""
+    return (f"`ts semantic backup` marked it{when}: an update import was attempted, and "
+            "`ts semantic record` has not run since, so the record may predate the Model")
 
 
-def mark_pending(path, fingerprint: str) -> bool:
-    """Mark the record at `path` as merged from and not yet recorded, holding
-    `fingerprint` (`model_fingerprint` of the export the merge read), so the next merge
-    can tell whether this merge's output may have been imported (`load_store`).
-    `ts semantic record` clears the mark: `save_store` writes a record without one.
+def mark_import_attempted(path) -> bool:
+    """Mark the record at `path` as `pending`: an update import of its Model is about to
+    run, and no record has followed it yet. `ts semantic backup` calls this just before
+    the import; `ts semantic record` clears the mark (`save_store` writes a record without
+    one). Until then `load_store` reads no base from the record.
 
     Rewrites the record atomically, mode 0600, as `save_store` does, and returns True when
     it wrote. Writes nothing, and returns False, for an absent, unreadable or misshapen
-    record (the merge was two-way, and the next one is too), for one already marked for
-    this export, and for one already found stale. Raises OSError when the rewrite fails;
-    the record is then as it was."""
+    record (`load_store` ignores it anyway) and for one already marked. Raises OSError
+    when the rewrite fails; the record is then as it was."""
     path = Path(path)
     try:
         data = json.loads(path.read_text(encoding="utf-8"))
     # Absent, unreadable, not UTF-8, not JSON: load_store ignores such a record too.
     except Exception:  # noqa: BLE001
         return False
-    if _shape_problem(data):
+    if _shape_problem(data) or PENDING in data:
         return False
-    stale = PENDING in data  # marked, and (below) the Model changed since: stale for good
-    if stale:
-        old = data[PENDING]
-        if isinstance(old, dict) and old.get("stale") is True:
-            return False
-        if _pending_problem(old, fingerprint) is None:
-            return False
-    data[PENDING] = {"since": _now(), "model_sha256": fingerprint, "stale": stale}
+    data[PENDING] = {"since": _now(), "import": "attempted"}
     _write_atomic(path, json.dumps(data, indent=2, ensure_ascii=False) + "\n")
     return True

@@ -147,8 +147,9 @@ def _check_update_backup():
 
 
 def _check_stale_record_handled():
-    """PR #804 review, blocker 3: a merge imported without `ts semantic record` left the
-    record behind the Model, and 11b said the next update merged two-way. It did not."""
+    """PR #804 review, blocker 3: an import without `ts semantic record` left the record
+    behind the Model, and 11b said the next update merged two-way. It did not. The re-review
+    moved the mark from the merge to the backup that runs just before every import."""
     text = _procedure()
     record = _section(text, "Step 11b")
     assert "two-way with a warning" in record, \
@@ -156,8 +157,11 @@ def _check_stale_record_handled():
     assert "this machine only" in record, "Step 11b does not say the record is per machine"
     assert "**Warnings**" in _subsection(text, "10U.3 Show the report"), \
         "10U.3 does not say how to show the merge report's warnings"
+    assert "--profile {profile} --org {org} --backup-dir" in _section(text, "Step 11"), \
+        "Step 11's backup does not name the record it marks"
     base = _reference("update-mode.md")
-    for needle in ("marks the record it read", "cannot see another machine"):
+    for needle in ('marks the record "import attempted"', "A marked record is never the base",
+                   "The merge marks nothing", "Another machine is not detected"):
         assert needle in base, f"update-mode.md does not say {needle!r}"
 
 
@@ -334,7 +338,7 @@ def run_offline_checks(r: SmokeTestResult) -> None:
            _check_update_import)
     r.step("SKILL.md: the update import is re-checked and backed up first",
            _check_update_backup)
-    r.step("SKILL.md + update-mode.md: a merge without a record makes the next one two-way",
+    r.step("SKILL.md + update-mode.md: an import without a record makes the next merge two-way",
            _check_stale_record_handled)
     r.step("update-mode.md: every mode keeps ThoughtSpot's Spotter instructions",
            _check_instructions_carried)

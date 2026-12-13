@@ -243,6 +243,12 @@ The merge rules compare the source's value now with its value last time; a base 
 For the proof of concept it is a local file: `~/.claude/semantic-sync/{profile}/{org}/{model_guid}.json`, holding the proposed bundle, the formula identity map, the source identity and a timestamp.
 A lost file degrades the next sync to two-way; it never blocks it.
 
+A record older than the Model is worse than none: the next merge would read the last import as ThoughtSpot's own edits.
+So `ts semantic backup`, run just before every update import, marks the record "import attempted" (`pending`), and the record written after a successful import carries no mark.
+A marked record is never the base: the merge is two-way and warns, naming the fix (record after a successful import).
+The merge itself marks nothing, so a rerun, an override or a sync stopped before its import keeps the base.
+The mark is local too: a sync run from another machine is not detected (PR #804 review, blocker 3, and its re-review).
+
 For the product, we recommend ThoughtSpot stores the last-synced version with the object, server-side.
 That makes the three-way merge work for every user and every job, not only on one machine.
 

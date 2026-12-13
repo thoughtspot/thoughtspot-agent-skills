@@ -18,17 +18,18 @@ from ts_cli.semantic_sync.backup import (
     export_model,
     model_differences,
 )
-from ts_cli.semantic_sync.store import ENV_HOME
+from ts_cli.semantic_sync.store import ENV_HOME, save_store, store_path
 
 from runners import msg_runner, runner  # noqa: E402  (BL-139: one definition, see runners.py)
 from tests.semantic_sync.fixtures import MODEL_GUID, export_items, model_doc, table_doc
 
 OTHER_GUID = "00000000-0000-4000-8000-00000000a999"
+SCOPE = ("--profile", "dev", "--org", "Primary")
 
 
 @pytest.fixture(autouse=True)
 def store_root(tmp_path, monkeypatch):
-    # backup never touches the store; pinned here so no test can reach ~/.claude
+    # backup marks the Model's store record; pinned here so no test can reach ~/.claude
     monkeypatch.setenv(ENV_HOME, str(tmp_path / "store"))
     return tmp_path / "store"
 
@@ -48,7 +49,7 @@ def _file(path: Path, items) -> Path:
 
 def _backup(tmp: Path, export, *extra, fresh=None, guid=MODEL_GUID, run=runner):
     args = ["semantic", "backup", "--export", str(_file(tmp / "in" / "current.json", export)),
-            "--model-guid", guid, "--backup-dir", str(tmp / "backups"), *extra]
+            "--model-guid", guid, *SCOPE, "--backup-dir", str(tmp / "backups"), *extra]
     if fresh is not None:
         args += ["--fresh", str(_file(tmp / "in" / "pre-import.json", fresh))]
     return run.invoke(app, args)
@@ -169,7 +170,7 @@ def test_the_export_is_copied_byte_for_byte(tmp_path):
     source.parent.mkdir(parents=True)
     source.write_bytes(json.dumps(_export(), indent=1).replace("\n", "\r\n").encode("utf-8"))
     result = runner.invoke(app, ["semantic", "backup", "--export", str(source), "--model-guid",
-                                 MODEL_GUID, "--backup-dir", str(tmp_path / "backups")])
+                                 MODEL_GUID, *SCOPE, "--backup-dir", str(tmp_path / "backups")])
     assert result.exit_code == 0, result.output
     assert Path(json.loads(result.stdout)["backup"]["export"]).read_bytes() == source.read_bytes()
 
@@ -211,7 +212,7 @@ def test_another_models_export_exits_1(tmp_path, which):
 
 def test_an_unreadable_export_exits_1(tmp_path):
     args = ["semantic", "backup", "--export", str(tmp_path / "missing.json"),
-            "--model-guid", MODEL_GUID, "--backup-dir", str(tmp_path / "backups")]
+            "--model-guid", MODEL_GUID, *SCOPE, "--backup-dir", str(tmp_path / "backups")]
     result = msg_runner.invoke(app, args)
     assert result.exit_code == 1 and "--export" in result.output
     assert "Traceback" not in result.output
@@ -233,3 +234,84 @@ def test_an_unwritable_backup_dir_exits_1_leaving_no_file(tmp_path):
         backups.chmod(0o700)
     assert result.exit_code == 1 and "--backup-dir" in result.output
     assert list(backups.iterdir()) == []
+
+
+# --- the last-sync record is marked "import attempted" (PR #804 re-review, blocker 1) -------
+# The mark moved from the merge to the import: backup runs just before every update import,
+# so it marks the record; `ts semantic record` clears it after a successful import.
+
+def _record() -> Path:
+    path = store_path("dev", "Primary", MODEL_GUID)
+    save_store(path, proposed_tml=model_doc(), instructions=None,
+               identity={"order_count": "formula_Order Count"},
+               source={"source": "databricks", "name": "acme.sales.orders_mv"})
+    return path
+
+
+def _mark(path: Path):
+    return json.loads(path.read_text(encoding="utf-8")).get("pending")
+
+
+def test_a_backup_marks_the_record_import_attempted(tmp_path):
+    path = _record()
+    result = _backup(tmp_path, _export(), fresh=_export())
+    assert result.exit_code == 0, result.output
+    out = json.loads(result.stdout)
+    assert out["record"] == {"path": str(path), "marked": True}
+    assert _mark(path)["import"] == "attempted"
+
+
+def test_a_backup_without_fresh_marks_too(tmp_path):
+    # the restore and a hand export run the same command before their import
+    path = _record()
+    assert json.loads(_backup(tmp_path, _export()).stdout)["record"]["marked"] is True
+    assert _mark(path) is not None
+
+
+def test_a_backup_with_no_record_marks_nothing(tmp_path, store_root):
+    out = json.loads(_backup(tmp_path, _export()).stdout)
+    assert out["record"]["marked"] is False and out["backup"] is not None
+    assert not store_root.exists()
+
+
+def test_a_changed_model_marks_nothing(tmp_path):
+    # Step 11's exit 3: nothing is imported, so the record stays the base
+    path = _record()
+    text = path.read_text(encoding="utf-8")
+    fresh_doc = model_doc(description="Edited during the review")
+    assert _backup(tmp_path, _export(), fresh=_export(fresh_doc)).exit_code == 3
+    assert path.read_text(encoding="utf-8") == text
+
+
+def test_a_failed_backup_marks_nothing(tmp_path):
+    path = _record()
+    text = path.read_text(encoding="utf-8")
+    other = _export(model_doc(guid=OTHER_GUID))
+    assert _backup(tmp_path, other, run=msg_runner).exit_code == 1
+    assert path.read_text(encoding="utf-8") == text
+
+
+def test_a_mark_that_cannot_be_written_exits_1_and_leaves_no_backup(tmp_path, monkeypatch):
+    import ts_cli.commands.semantic_backup as mod
+
+    def _refuse(path):
+        raise PermissionError(13, "Permission denied", str(path))
+
+    path = _record()
+    monkeypatch.setattr(mod, "mark_import_attempted", _refuse)
+    result = _backup(tmp_path, _export(), fresh=_export(), run=msg_runner)
+    assert result.exit_code == 1
+    assert "cannot mark the last-sync record" in result.output
+    assert "do not import" in result.output and "Traceback" not in result.output
+    assert list((tmp_path / "backups").iterdir()) == []
+    assert _mark(path) is None
+
+
+@pytest.mark.parametrize("missing", ("--profile", "--org"))
+def test_profile_and_org_are_required(tmp_path, missing):
+    args = ["semantic", "backup", "--export", str(_file(tmp_path / "in" / "c.json", _export())),
+            "--model-guid", MODEL_GUID, "--backup-dir", str(tmp_path / "backups")]
+    args += [a for pair in zip(SCOPE[::2], SCOPE[1::2]) if pair[0] != missing for a in pair]
+    result = msg_runner.invoke(app, args)
+    assert result.exit_code == 2 and missing in result.output
+    assert not (tmp_path / "backups").exists()

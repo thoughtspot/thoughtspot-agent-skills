@@ -135,6 +135,7 @@ Backup before import: {model_name} ({guid})
   Checked:  unchanged in ThoughtSpot since the merge read it
   Model:    {backup.model_tml}
   Export:   {backup.export}
+  Record:   {"marked import attempted, until Step 11b records the sync" if record.marked else "none to mark"}
   To undo the import:
     ts tml import --file "{backup.model_tml}" --no-create-new --policy ALL_OR_NONE --profile {profile}
 ```

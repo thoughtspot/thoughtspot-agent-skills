@@ -30,13 +30,7 @@ from ts_cli.commands.tml import parse_edoc
 from ts_cli.semantic_sync.bundle import Bundle, build_bundle, bundle_from_export, bundle_from_tml
 from ts_cli.semantic_sync.merge import TAKES, merge_bundles, rewrite_formula_ids
 from ts_cli.semantic_sync.resolve import MODES
-from ts_cli.semantic_sync.store import (
-    load_store,
-    mark_pending,
-    model_fingerprint,
-    save_store,
-    store_path,
-)
+from ts_cli.semantic_sync.store import load_store, save_store, store_path
 from ts_cli.semantic_sync.supplies import SUPPLIES
 from ts_cli.tml_common import dump_tml_yaml
 
@@ -63,7 +57,6 @@ class _MergeInputs:
     identity: dict
     proposed_instructions: list[str] | None
     overrides: list | None
-    current_fingerprint: str  # store.model_fingerprint of the --current Model
 
 
 # --- messages ------------------------------------------------------------------------------
@@ -198,29 +191,26 @@ def _proposed_bundle(path: str, identity: dict, instructions) -> Bundle:
         _fail(f"--proposed {path}: {exc}")
 
 
-def _current_bundle(path: str, instructions) -> tuple[Bundle, str]:
-    """The current bundle, and the fingerprint of the export's Model TML."""
+def _current_bundle(path: str, instructions) -> Bundle:
     items = _read_json(path, "--current")
     if not isinstance(items, list):
         _fail(f"--current {path} is not the JSON array `ts tml export --parse` prints")
     try:
-        bundle = bundle_from_export(items, instructions)
+        return bundle_from_export(items, instructions)
     except _BAD_INPUT as exc:
         _fail(f"--current {path}: {exc}")
-    model = next(it for it in items if isinstance(it, dict) and it.get("type") == "model")
-    return bundle, model_fingerprint(model["tml"])
 
 
 def _merge_inputs(proposed: str, identity: str, current: str, instructions_current,
                   instructions_proposed, overrides, source: str) -> _MergeInputs:
     ids = _read_identity(identity, source)
     proposed_lines = _read_instructions(instructions_proposed, "--instructions-proposed")
-    current_bundle, fingerprint = _current_bundle(
+    current_bundle = _current_bundle(
         current, _read_instructions(instructions_current, "--instructions-current"))
     return _MergeInputs(
         proposed=_proposed_bundle(proposed, ids, proposed_lines), current=current_bundle,
         identity=ids, proposed_instructions=proposed_lines,
-        overrides=_read_overrides(overrides), current_fingerprint=fingerprint)
+        overrides=_read_overrides(overrides))
 
 
 # --- the base ------------------------------------------------------------------------------
@@ -253,12 +243,11 @@ def _base_path(profile, org, base_file, current_guid) -> Path | None:
 def _load_base(profile, org, base_file, inputs: _MergeInputs,
                warnings: list[str]) -> tuple[Bundle | None, dict | None]:
     """The base and its identity `{source name: formula id}`, or (None, None): no store
-    asked for, none found or usable (load_store says which, and adds why a stale record
-    is ignored to `warnings`), or one for another Model."""
+    asked for, none found or usable (load_store says which, and adds to `warnings` why a
+    record `ts semantic backup` marked is ignored), or one for another Model."""
     current_guid = inputs.current.guid
     path = _base_path(profile, org, base_file, current_guid)
-    loaded = (load_store(path, inputs.current_fingerprint, warnings)
-              if path is not None else None)
+    loaded = load_store(path, warnings) if path is not None else None
     if loaded is None:
         return None, None
     base, base_identity = loaded
@@ -268,21 +257,6 @@ def _load_base(profile, org, base_file, inputs: _MergeInputs,
                    err=True)
         return None, None
     return base, base_identity
-
-
-def _mark_pending(profile, org, inputs: _MergeInputs) -> None:
-    """Mark the store record this merge looked up as merged from and not yet recorded
-    (store.mark_pending), before any output is written: an import of this merge without a
-    record would otherwise leave the record behind the Model, unnoticed. Never a --base
-    file. Exit 1 when the mark cannot be written."""
-    if profile is None or not inputs.current.guid:
-        return
-    path = store_path(profile, org, inputs.current.guid)
-    try:
-        mark_pending(path, inputs.current_fingerprint)
-    except OSError as exc:
-        _fail(f"cannot mark the last-sync record at {path} as merged and not yet recorded: "
-              f"{exc}. Fix that, or delete the record (the merge is then two-way)")
 
 
 # --- outputs -------------------------------------------------------------------------------
@@ -387,15 +361,14 @@ def merge(
     Prints the report JSON to stdout and the console report to stderr. With neither
     --profile/--org nor --base, or no usable record, the merge is two-way.
 
-    With --profile/--org, marks the store record it looked up as merged from and not yet
-    recorded, with a fingerprint of the --current Model; `ts semantic record` clears the
-    mark. A later merge reads a marked record as its base only for that same Model; once
-    the Model has changed, it merges two-way and the report's `warnings` says why.
+    The merge marks nothing. A store record `ts semantic backup` marked (an update import
+    attempted, and no `ts semantic record` since) is never the base: the merge is two-way
+    and the report's `warnings` says why.
 
     Exit codes: 0, merged. 1, none of the five files written: an unreadable input, an
     unknown --source or --mode, an identity that does not name every formula, a merge
     error (two columns sharing a display name, a filter naming no column, an override
-    naming no row), or a store record that cannot be marked, told in one line on stderr. 2, a usage error (a missing or unknown
+    naming no row), told in one line on stderr. 2, a usage error (a missing or unknown
     option), nothing on stdout. 3, every file written and the report printed, but the
     report lists errors the import would reject (a formula referencing a formula id the
     merged Model lacks): override or fix them before importing.
@@ -416,7 +389,6 @@ def merge(
     except ValueError as exc:  # MergeError, or a value the merge could not place
         _fail(f"merge failed: {exc}")
     report.warnings = warnings
-    _mark_pending(profile, org, inputs)
     report_text = _json_text({**report.to_json(), "pending_clears": report.pending_clears()})
     _write_outputs(Path(output_dir), {
         "merged.model.tml": dump_tml_yaml(merged.model),
@@ -513,7 +485,8 @@ def record(
     the update path; --proposed with --identity is the create path, where the imported
     formula ids are the proposed ones. Writes
     ~/.claude/semantic-sync/{profile}/{org}/{model guid}.json ($TS_SEMANTIC_SYNC_HOME
-    replaces the root) and prints {"store": path}. Exits 1, saving nothing, on an
+    replaces the root) and prints {"store": path}. The new record carries no mark, so it
+    clears the one `ts semantic backup` set before the import. Exits 1, saving nothing, on an
     unreadable input, a blank --model-guid, an identity that misses a formula, a
     next-base for another Model, or a record the store would discard.
     """

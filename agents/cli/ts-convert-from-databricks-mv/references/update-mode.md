@@ -138,7 +138,8 @@ An export with no `.model.tml` beside it, i.e. one taken by hand with `ts tml ex
 Write it out first: `--fresh` left out, the command checks nothing and writes both files.
 
 ```bash
-ts semantic backup --export "{that export}" --model-guid {guid} --backup-dir "{work}/backups"
+ts semantic backup --export "{that export}" --model-guid {guid} --profile {profile} --org {org} \
+  --backup-dir "{work}/backups"
 ```
 
 A restore puts back the Model only.
@@ -157,16 +158,17 @@ This happens on the first resync of a Model built before update mode, or on anot
 A lost base does not block a sync.
 
 A record older than the Model would be worse than none: the next merge would read the last import as ThoughtSpot's own edits.
-So `ts semantic merge` marks the record it read as merged from, with a fingerprint of the 10U.1 export, and `ts semantic record` clears the mark.
-A rerun of the merge on the same Model, i.e. after an override, still has the base.
-Once the Model differs from that export, the merged Model may have been imported, so the merge ignores the record, merges two-way and lists why under `warnings`.
-The record stays ignored until `ts semantic record` replaces it.
-A Model changed in ThoughtSpot between two merges of one sync, i.e. a column `/ts-dependency-manager` removed in 10U.4, also makes the rest of that sync two-way: the merge cannot tell that change from an import.
-A merge that cannot write the mark exits 1 and writes nothing; fix the cause, or delete the record.
+So `ts semantic backup`, which Step 11 runs just before every update import, marks the record "import attempted", and `ts semantic record`, after a successful import, writes a new record without the mark.
+A marked record is never the base, whatever the Model looks like now: an import that changed nothing, or a Model put back to its old TML afterwards, cannot be told from no import.
+The merge then ignores the record, merges two-way, and lists why under `warnings`, naming the fix: run `ts semantic record` after each successful import.
+The merge marks nothing, so every path without an update import keeps the base: a rerun of 10U.1 after an override, the 10U.4 detour, Step 11's exit 3, a sync stopped after the report, and the files-only exit until its import.
+An import ThoughtSpot refused leaves the mark, so the next merge is two-way.
+A backup that cannot write the mark exits 1 and removes its files: do not import; fix the cause, or delete the record.
 
-The mark cannot see another machine.
-Machine B has no record, so its merge is two-way, but machine A's record then predates B's import, and A's next merge would read that import as ThoughtSpot's edits.
-Sync each Model from one machine; after a sync from another, delete this machine's record before syncing from here (the path `ts semantic record` printed).
+Another machine is not detected.
+The record and its mark live in this machine's store, and nothing tells it that another machine synced the Model.
+Machine B has no record, so its merge is two-way, but machine A's record then predates B's import, and A's next merge reads that import as ThoughtSpot's edits, with no warning.
+Sync each Model from one machine. After a sync from another, delete this machine's record before syncing from here: `~/.claude/semantic-sync/{profile}/{org}/{model_guid}.json`, the path `ts semantic record` printed.
 In mode b, "Needs a decision" then lists every ThoughtSpot value Databricks overwrites.
 Tell the user they can rerun with mode c to keep those values.
 

@@ -3981,9 +3981,10 @@ zero measures.
 
 A re-conversion rebuilds a Model from its source. `ts semantic merge` keeps the edits
 made in ThoughtSpot, under a master mode you choose. `ts semantic backup` checks, just
-before the import, that the Model is unchanged since the merge read it, and keeps a copy
-of what the import overwrites. `ts semantic record` saves what the source said at this
-sync. The next merge compares against it to tell who changed what.
+before the import, that the Model is unchanged since the merge read it, keeps a copy
+of what the import overwrites, and marks the last-sync record as "import attempted".
+`ts semantic record`, after a successful import, saves what the source said at this sync.
+The next merge compares against it to tell who changed what.
 
 The three commands run offline. None calls ThoughtSpot, and none imports anything: the
 skill imports the merged Model after review. This release accepts one source,
@@ -4030,16 +4031,19 @@ The base is the record `ts semantic record` saved at the last sync. With no base
 merge is two-way, so who changed what cannot be told. A record whose Model guid differs
 from the current Model's is ignored, with a warning.
 
-With `--profile`/`--org`, the merge marks the record it looked up (`pending`, with a
-fingerprint of the `--current` Model, sorted-key JSON), and `ts semantic record` clears
-the mark. A later merge reads a marked record as its base only when its `--current` Model
-is the same, i.e. a rerun with no import between. Otherwise the merged Model may have
-been imported, and the record would read that import as ThoughtSpot's edits, so the merge
-is two-way and the report's `warnings` says why; the record stays ignored until the next
-record. A `--base` file is never marked. The mark cannot see a sync run on another
-machine: sync a Model from one machine, or delete the record after a sync from another. When the current export has no Model
-guid, there is nothing to check a record against: `--profile`/`--org` look nothing up,
-and `--base` is ignored with a warning.
+`ts semantic backup`, run just before every update import, marks the Model's record
+(`pending`). A marked record is never the base, whatever the Model looks like now: the
+import may have changed the Model, and the record would read that import as
+ThoughtSpot's edits. So the merge is two-way, and the report's `warnings` says why and
+names the fix: run `ts semantic record` after each successful import. Its new record
+carries no mark. The merge itself marks nothing, so a rerun, an override, or a sync
+stopped before the import keeps the base. An import ThoughtSpot refused leaves the mark,
+and the next merge is two-way. A `--base` file is never marked.
+
+The mark is in this machine's store, so it cannot see a sync run on another machine:
+sync a Model from one machine, or delete the record after a sync from another. When the
+current export has no Model guid, there is nothing to check a record against:
+`--profile`/`--org` look nothing up, and `--base` is ignored with a warning.
 
 #### Output files
 
@@ -4063,8 +4067,8 @@ Never import from `--output-dir` after exit 1.
 
 On stdout: `mode`, `has_base`, `needs_decision` and `changes` (rows with
 `base`, `current`, `proposed`, `result`, `origin` and `why`), `removals`, `errors`,
-`warnings` (why a record asked for was ignored as stale; the console report lists them
-first), `summary` and `pending_clears`. A removal is an item key, or `table:{key}` for a Table
+`warnings` (why a record asked for was ignored, such as one `ts semantic backup` marked;
+the console report lists them first), `summary` and `pending_clears`. A removal is an item key, or `table:{key}` for a Table
 mode a dropped. `pending_clears` lists the `{"item_key", "property"}` mode a keeps until
 `--confirm-clear`. The console report goes to stderr.
 
@@ -4084,19 +4088,19 @@ build that names no `fqn` for a table leaves ThoughtSpot's, with no row.
   - two columns sharing a display name;
   - a filter naming no column;
   - a join from a table the merged Model does not have;
-  - a merged Model that is not valid;
-  - a store record that cannot be marked (fix it, or delete the record).
+  - a merged Model that is not valid.
 - `2`: a usage error, such as a missing option. Nothing is printed on stdout.
 - `3`: every file written and the report printed, but `errors` is not empty. I.e. a formula references a formula id the merged Model lacks. Override or fix it before importing.
 
 ### `ts semantic backup`
 
-Run it just before the import. It reads exports the skill took; it calls nothing.
+Run it just before every update import, the restore included. It reads exports the skill
+took and writes local files; it calls nothing.
 
 ```bash
 ts tml export {guid} --fqn --associated --parse > pre-import.json
 ts semantic backup --export current.json --fresh pre-import.json \
-  --model-guid {guid} --backup-dir ./backups
+  --model-guid {guid} --profile {profile} --org {org} --backup-dir ./backups
 ```
 
 | Option | Required | Meaning |
@@ -4104,12 +4108,15 @@ ts semantic backup --export current.json --fresh pre-import.json \
 | `--export` | yes | The export the merge read (`--current`). It is the backup |
 | `--fresh` | no | An export taken just before the import. Without it nothing is compared |
 | `--model-guid` | yes | The Model's guid. Each export's one Model must carry it |
+| `--profile`, `--org` | yes | With `--model-guid`, the last-sync record to mark, as `ts semantic merge` and `record` name it |
 | `--backup-dir` | yes | Where the backup goes; created if missing |
 
 It compares the Model's TML in the two exports, ignoring key order. It does not compare
 the export's `info` envelope or the Tables `--associated` adds, since the import replaces
-the Model alone. When they match, or with no `--fresh`, it writes two files and prints
-`{"model_guid", "checked", "changed": false, "backup": {"export", "model_tml"}}`:
+the Model alone. When they match, or with no `--fresh`, it writes two files, marks the
+record, and prints `{"model_guid", "checked", "changed": false, "backup": {"export",
+"model_tml"}, "record": {"path", "marked"}}`. `marked` is false when there is no usable
+record, or it was already marked. The two files:
 
 - `{guid}-{stamp}.export.json`: the `--export` file, byte for byte;
 - `{guid}-{stamp}.model.tml`: its Model, guid at the root, ready for
@@ -4120,11 +4127,13 @@ takes `-1`, then `-2`. It never overwrites a file.
 
 Exit codes:
 
-- `0`: the backup is written.
-- `1`: nothing written. An unreadable export; one that does not hold exactly one Model, or
-  holds another Model than `--model-guid`; or a backup that cannot be written.
+- `0`: the backup is written and the record marked.
+- `1`: nothing written, nothing marked. An unreadable export; one that does not hold
+  exactly one Model, or holds another Model than `--model-guid`; a backup that cannot be
+  written; or a record that cannot be marked (the backup is removed: do not import; fix
+  the store, or delete the record, and the next merge is two-way).
 - `2`: a usage error.
-- `3`: nothing written. The `--fresh` Model differs from the `--export` one. stdout names
+- `3`: nothing written, nothing marked. The `--fresh` Model differs from the `--export` one. stdout names
   where: `"changed": true`, `differences` (the first 20 dotted paths, i.e.
   `model.columns[1].description`) and `more` (how many it left out). Export again and
   merge again before importing.
@@ -4161,7 +4170,7 @@ ts semantic record --proposed ./tml_out/ACME_SALES.model.tml --identity summary.
 
 It writes `~/.claude/semantic-sync/{profile}/{org}/{model guid}.json`, mode 0600, and
 prints `{"store": "<path>"}`. The new record carries no `pending` mark, so it clears the
-one the merge set. Each directory it creates on that path is mode 0700; one
+one `ts semantic backup` set before the import. Each directory it creates on that path is mode 0700; one
 that already exists keeps its mode. An absolute `$TS_SEMANTIC_SYNC_HOME` replaces the root. It
 exits 1 and saves nothing in these cases:
 

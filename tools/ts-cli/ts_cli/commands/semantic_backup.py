@@ -1,7 +1,10 @@
 """`ts semantic backup`: before the update import, keep a dated copy of the Model the
 import overwrites and, with `--fresh`, check it has not changed in ThoughtSpot since the
-merge read it. Registered on `semantic.app` at import, as `load_databricks` registers on
-`load.app`, so `commands/semantic.py` does not grow.
+merge read it. Then mark the Model's last-sync record as "import attempted"
+(`store.mark_import_attempted`), so that record is never the next merge's base until
+`ts semantic record` runs after a successful import. Registered on `semantic.app` at
+import, as `load_databricks` registers on `load.app`, so `commands/semantic.py` does not
+grow.
 
 Offline: it reads exports the skill took with `ts tml export {guid} --fqn --associated
 --parse` and writes files; it calls nothing. Logic in `semantic_sync/backup.py`.
@@ -23,7 +26,7 @@ from ts_cli.semantic_sync.backup import (
     export_model,
     model_differences,
 )
-from ts_cli.semantic_sync.store import _segment
+from ts_cli.semantic_sync.store import _segment, mark_import_attempted, store_path
 from ts_cli.tml_common import dump_tml_yaml
 
 # Exit 3: the Model changed since the merge read it; nothing written. 2 is Click's.
@@ -56,7 +59,7 @@ def _write_new(path: Path, data: bytes) -> None:
         handle.write(data)
 
 
-def _write_backup(out_dir: Path, guid: str, export_raw: bytes, doc: dict) -> dict:
+def _write_backup(out_dir: Path, guid: str, export_raw: bytes, doc: dict) -> list[Path]:
     """Both files under names no earlier backup holds; neither left on a failure."""
     out_dir.mkdir(parents=True, exist_ok=True)
     now = datetime.now(timezone.utc)
@@ -77,7 +80,24 @@ def _write_backup(out_dir: Path, guid: str, export_raw: bytes, doc: dict) -> dic
         for path in written:
             path.unlink(missing_ok=True)
         _fail(f"cannot write the backup to --backup-dir {out_dir}: {exc}")
-    return {"export": str(paths[0].resolve()), "model_tml": str(paths[1].resolve())}
+    return paths
+
+
+def _mark_record(profile: str, org: str, guid: str, written: list[Path]) -> dict:
+    """Mark the Model's last-sync record "import attempted", after the backup is written
+    and before the import runs. When the mark cannot be written, remove the backup and
+    exit 1: the import must not run, or a record that fails afterwards would leave the
+    record behind the Model, unnoticed."""
+    path = store_path(profile, org, guid)
+    try:
+        marked = mark_import_attempted(path)
+    except OSError as exc:
+        for file in written:
+            file.unlink(missing_ok=True)
+        _fail(f"cannot mark the last-sync record at {path} as import attempted: {exc}. "
+              "Nothing written; do not import. Fix that, or delete the record (the next "
+              "merge is then two-way)")
+    return {"path": str(path), "marked": marked}
 
 
 @app.command("backup")
@@ -92,6 +112,11 @@ def backup(
              "Model equals --export's; otherwise exit 3 and nothing is written."),
     model_guid: str = typer.Option(
         ..., "--model-guid", help="The Model's guid; each export's Model must carry it."),
+    profile: str = typer.Option(
+        ..., "--profile",
+        help="With --org and --model-guid: the last-sync record to mark as import "
+             "attempted, as `ts semantic merge` and `record` name it."),
+    org: str = typer.Option(..., "--org", help="With --profile: the Model's Org."),
     backup_dir: str = typer.Option(..., "--backup-dir", help="Where the backup goes."),
 ) -> None:
     """Back up the Model an update import will overwrite, after checking it is unchanged.
@@ -99,12 +124,17 @@ def backup(
     Compares the Model's TML only: the export's `info` envelope and the Tables
     `--associated` adds are not compared. Writes `{guid}-{UTC stamp}.export.json` (the
     --export file, byte for byte) and `{guid}-{UTC stamp}.model.tml` (its Model, guid at the
-    root, ready for `ts tml import --no-create-new`), and prints
-    {"model_guid", "checked", "changed": false, "backup": {"export", "model_tml"}}.
+    root, ready for `ts tml import --no-create-new`). Then it marks the last-sync record
+    for --profile, --org and --model-guid "import attempted": the next merge reads no base
+    from it until `ts semantic record` runs after a successful import. It prints
+    {"model_guid", "checked", "changed": false, "backup": {"export", "model_tml"},
+    "record": {"path", "marked"}}; `marked` is false when there is no usable record, or it
+    is already marked.
 
-    Exit codes: 0, written. 1, nothing written: an unreadable export, one holding no Model
-    or another Model's, or a backup that cannot be written. 2, a usage error. 3, nothing
-    written: the --fresh Model differs from --export's, and {"changed": true,
+    Exit codes: 0, written and marked. 1, nothing written and nothing marked: an
+    unreadable export, one holding no Model or another Model's, a backup that cannot be
+    written, or a record that cannot be marked. 2, a usage error. 3, nothing written and
+    nothing marked: the --fresh Model differs from --export's, and {"changed": true,
     "differences": [...]} names where (the first 20 paths, and how many more).
     """
     guid = model_guid.strip()
@@ -124,6 +154,8 @@ def backup(
                        "written. Export it again and merge again before importing.",
                        err=True)
             raise typer.Exit(EXIT_CHANGED)
-    files = _write_backup(Path(backup_dir), guid, export_raw, doc)
+    written = _write_backup(Path(backup_dir), guid, export_raw, doc)
+    record = _mark_record(profile, org, guid, written)
+    files = {"export": str(written[0].resolve()), "model_tml": str(written[1].resolve())}
     typer.echo(json.dumps({"model_guid": guid, "checked": fresh is not None,
-                           "changed": False, "backup": files}))
+                           "changed": False, "backup": files, "record": record}))
