@@ -5875,7 +5875,7 @@ is reported with `table_guid` on stdout — never an exit that loses it.
 
 ---
 
-## `ts formula` — translate one formula from another tool
+## `ts formula` — translate one formula from another tool, or scan for date formats
 
 Used by the `ts-object-formula-translate` skill. Runs the **existing converter
 translators** (wrapped, never forked — BL-217) over a single formula and returns the
@@ -6088,3 +6088,111 @@ or whole-column reference). `backing` is `translator` (this command), `map`
 `translator` since v0.158.0 and still name their `map` — the fallback for a `NEEDS_REVIEW`
 construct; `google_sheets` names the Sheets map as `map` and the Excel map as `fallback_map`:
 the Sheets map is a delta, so a name it does not row takes its Excel row.
+
+### `ts formula date-formats`
+
+Read-only scan for formulas whose date format breaks on BigQuery from ThoughtSpot 26.11,
+when BigQuery started receiving a format exactly as written (`to_string` then returns the
+format's own text on every row, and `to_date` fails). It reads the formulas of Models,
+Worksheets, Views, saved Answers, Liveboard visualizations and reusable Sets, rates each
+format call by the warehouses behind its object, and writes corrected TML for the objects
+it can fix. The one write-shaped call is a `VALIDATE_ONLY` TML import of each corrected
+file as an update in place (`create_new` false, the import the user would run), which
+creates and changes nothing (live 2026-12-13). Logic in `ts_cli/date_formats/`.
+
+```bash
+ts formula date-formats -p prod --out ~/scans/date-formats
+ts formula date-formats -p prod --org ORG1 --type MODEL,ANSWER --out ~/scans/org1
+ts formula date-formats -p prod --guid <guid> --guid <guid> --no-validate --out ~/scans/two
+```
+
+| Flag | Meaning |
+|---|---|
+| `--out`, `-o` (required) | Directory for the output files. Refused (exit 2) inside a git working tree of this repo, since the output holds names, links and TML from the cluster and this repo is public, and when the path exists and is not a directory. Created mode 0700 |
+| `--type`, `-t` | Object types to scan, comma-separated or repeated: `MODEL`, `WORKSHEET`, `VIEW`, `ANSWER`, `LIVEBOARD`, `SET` (case-insensitive; default: all six). An unknown type exits 2 |
+| `--guid`, `-g` | Scan exactly these objects (repeatable) instead of listing every object of the chosen types. An object of a type not asked for is listed under `skipped` |
+| `--no-validate` | Skip the `VALIDATE_ONLY` check of each corrected TML |
+| `--org` | Org to scan, by name or numeric id, resolved the way `ts share` and `ts groups` resolve one. Without it, the client's Org (`TS_ORG` or the profile's) is scanned, as recorded in `org`. The scan stops with exit 2, before listing anything, unless `auth/session/user` shows the session in that Org. A profile that authenticates with a token (`token_env`) cannot switch Org |
+| `--profile`, `-p` | Profile name (or `TS_PROFILE`) |
+| `--assume-warehouse <TYPE>` | **Hidden, test only.** Takes every object's warehouse to be `TYPE` instead of reading connections, for a live check against a cluster with no BigQuery connection. Recorded in `assumed_warehouse` and in the report. Never use it for a real clean-up |
+
+Progress goes to stderr; stdout carries only the JSON summary. Exit 0 when the scan ran,
+whatever `complete` says; exit 2 for a refused `--out`, an unknown `--type`, an unknown
+Org name, or a session not shown to be in the `--org` asked for.
+
+Exit 1 when authentication fails, with a message on stderr, in these cases:
+
+- the client cannot get a token before the scan starts (no credential, or
+  `auth/token/full` refuses it or answers an HTTP error; a 502, 503 or 504 says the token
+  endpoint was unavailable and to try again). Resolving an `--org` name gets a token
+  first, so this case applies there too;
+- the scan's first read, `auth/session/user`, answers HTTP 401 after the client's one
+  re-authentication, or 403. This is how a `token_env` token the server no longer accepts
+  (expired, revoked, a truncated paste) is found, since the client uses such a token
+  without asking the server first. It is checked before the `--org` comparison;
+- a later read or `VALIDATE_ONLY` check needs a new token and `auth/token/full` refuses
+  the credential or answers an HTTP error (an OIDC account's wrong password gives 500).
+  A 502, 503 or 504 there says the token endpoint was unavailable and to try again.
+
+An `--org` given by name that cannot be resolved because `orgs/search` answers an HTTP
+error also exits 1, before the scan starts.
+
+An authentication failure in one of the cases above stops the scan and writes nothing
+to `--out`, except one while listing a Model's Sets: the Set listing reports every
+failure as its own, so that listing is marked failed, under `skipped`, and the scan goes
+on (BL-723). A later read that answers 401 without the client failing to get a token (a
+`token_env` token revoked mid-scan) is not one of these cases either: it is recorded as
+that read's failure, and the scan goes on.
+
+**Summary keys (stdout):**
+
+| Key | Meaning |
+|---|---|
+| `cluster_version`, `version_note` | `release_version` from `GET /api/rest/2.0/system` (null when unreadable; ratings then assume 26.11 or later), and why it is missing or not comparable |
+| `org` | The Org scanned, `{id, name}` from the session user's `current_org`; null when the session does not name one |
+| `assumed_warehouse` | The `--assume-warehouse` type, else null |
+| `scope` | What the run was asked for: `{types, guids, full_run}`. `types` lists the object types asked for, `guids` the GUIDs given (empty for a listed run), and `full_run` is true only for every type (no `--type`, or all six) with no `--guid`. Also in `findings.json` and the report's header; a run that is not a full one says so there, since it is never proof |
+| `notes`, `gaps` | Notes on the run, and each reason a total of 0 would not be proof: a connection search that failed or returned no connection, a connection, Table or source object the scan could not read, a user not shown to be an administrator |
+| `complete` | True only with no gap, nothing skipped, and every row's warehouses known (or assumed) |
+| `unknown_warehouse` | Rows whose warehouses are unknown or read only in part |
+| `total` | BigQuery findings; only these count |
+| `by_rating` | BigQuery findings (`total`) per rating: `wrong-values`, `query-fails`, `breaks-on-upgrade` (the cluster is older than 26.11). Its `works-by-luck` and `unverified` keys are always 0, since those ratings go only to rows on other warehouses, under `information_only` |
+| `by_kind` | Findings per object type (types with none are left out) |
+| `review_by_hand` | Findings with no replacement proposed: a letter outside a `%` code after the old rewrite |
+| `information_only` | Findings on another warehouse, or an unknown one; none counts toward `total` |
+| `not_checkable` | Format arguments that are not one string literal (a parameter, a column, an expression) |
+| `skipped` | Objects the scan could not list or export, an object whose TML is not a type the scan reads, an object given by `--guid` whose type was not asked for, and Models whose Sets could not be listed (kind `SET`, marked `set_listing`: the row names the object, and none of the Sets on it was scanned); each with its reason. A system object whose export failed, and a failed Set listing on such an object, are not here: see `system_unreadable` |
+| `system_unreadable` | ThoughtSpot's own system objects (header `authorName` `system`, such as the `TS: …` Models) whose export failed, for any reason (most answer FORBIDDEN even to an administrator), and a refused Set listing on such an object (kind `SET`, marked `set_listing`: none of the Sets on it was scanned). Each is listed with its reason and none makes `complete` false; another object's export failure or refused Set listing is under `skipped` |
+| `scanned` | Objects read, per type |
+| `corrected_tml`, `rewrite_errors`, `validation_failures` | Objects with a corrected TML written; objects whose rewrite was refused; corrected TMLs `VALIDATE_ONLY` rejected (or could not check) |
+| `out` | The output directory |
+
+A total of 0 is proof only with all of: a full run (`scope.full_run` true: no `--guid`,
+and every type: no `--type`, or all six), one such run in every Org that has BigQuery connections (a run reads one
+Org), `complete` true, and every `not_checkable` row checked by hand (those rows stay
+listed on every run). The `ts-object-formula-date-formats` skill walks through it.
+
+`system_unreadable` rows do not make `complete` false. That is an accepted cost, not proof
+they hold no format: system objects run on ThoughtSpot's own data, not on a BigQuery
+connection. Sample Models are the exception, since users can edit them; the skill tells
+the reader to check one listed there.
+
+What the scan does not read, even when complete:
+
+- **Hidden and auto-created objects.** The listing leaves them out. In one test
+  cluster's Primary Org, listing hidden objects too added 6 Models and 86 Liveboards and
+  took Answers from 481 to 26,500 or more; auto-created objects added 28 Liveboards
+  (SpotIQ analyses). None of those checked held a date format the scan could read, but
+  not every hidden Answer was checked (the skill's open item #6).
+- **Table row-level-security rule expressions.** Not read (BL-724).
+- **A Liveboard visualization with no `id`** in its TML: its formulas are not read.
+- **SQL pass-through formulas** (`sql_*_op`): their formats are raw warehouse SQL, which
+  ThoughtSpot never translated.
+
+**Files in `--out`:** `findings.json` (the full result: every row under `findings`,
+`information_only` and `not_checkable`, `skipped`, `system_unreadable`, `objects`),
+`report.md` (the Org, the cluster version, whether the scan is complete, a section per
+rating, then review by hand, not checkable, information only, skipped and system objects
+not read), and `tml/<kind>-<guid>.tml` with a `.diff`
+for each object it could correct. A rerun deletes the corrected TML files the previous
+`findings.json` listed before writing.

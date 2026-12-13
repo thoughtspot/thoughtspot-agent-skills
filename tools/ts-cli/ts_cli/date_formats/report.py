@@ -1,0 +1,266 @@
+"""The Markdown report of a date-format scan (`report.md`), from its result (scan.py).
+
+The header names the Org scanned (its session's `current_org`, or says it is unknown),
+the run's scope (a full run or not: a scoped run is never proof), what a total of 0 needs
+to be proof, and whether the scan is complete: nothing skipped, no gap (scan.py), and
+every row's warehouses read in full (`gap_count`). Then a section per rating in
+`RATING_ORDER` holding the BigQuery findings that have a replacement, worst first; then
+the findings to review by hand, the format arguments the scan cannot check, the findings
+on other warehouses (information only), the objects it skipped, and ThoughtSpot's own
+system objects it could not read (not a gap, as an accepted cost: system objects run on
+ThoughtSpot's own data; a sample Model, which users can edit, is the named exception).
+The last five always appear, "None." when empty, so a reader can see what a rerun
+reporting zero findings left unread. Every value from the cluster is escaped
+(sets.render's `_md`): a name cannot open a link, a column or raw HTML.
+"""
+from __future__ import annotations
+
+from typing import Any, Dict, List, Optional
+
+from ts_cli.date_formats.rules import RATING_ORDER
+from ts_cli.sets.render import _md, _md_code
+
+_MEANING = {
+    "wrong-values": "Returns wrong values with no error. From 26.11 BigQuery receives the "
+                    "format as written, and `to_string` returns the format's own text "
+                    "(`yyyymm`) on every row.",
+    "query-fails": "The query fails. From 26.11 BigQuery receives the format as written, "
+                   "and `to_date` cannot parse with it.",
+    "breaks-on-upgrade": "Works on this cluster, which is older than 26.11, and breaks "
+                         "when the cluster is upgraded.",
+    "works-by-luck": "Works today only because the warehouse is forgiving.",
+    "unverified": "Not observed on this warehouse, so not called safe.",
+}
+_KIND_LABEL = {"MODEL": "Model", "WORKSHEET": "Worksheet", "VIEW": "View",
+               "ANSWER": "Answer", "LIVEBOARD": "Liveboard", "SET": "Set",
+               "LOGICAL_TABLE": "Model, Worksheet or View"}
+
+
+def _rows(result: dict) -> List[dict]:
+    return [r for key in ("findings", "information_only", "not_checkable")
+            for r in result.get(key) or []]
+
+
+def unknown_warehouse(result: dict) -> int:
+    """Rows whose warehouses are unknown, or read only in part."""
+    return sum(not r.get("warehouses") or r.get("warehouses_complete") is False
+               for r in _rows(result))
+
+
+def gap_count(result: dict) -> int:
+    """Why a total of 0 would not be proof: each object skipped, each row on an unknown
+    warehouse, and each gap. The scan is complete when this is 0."""
+    return (len(result.get("skipped") or []) + unknown_warehouse(result)
+            + len(result.get("gaps") or []))
+
+
+def _label(value: Any) -> str:
+    """Escaped text for a link label: `_md`, and brackets too."""
+    return _md(value).replace("[", "\\[").replace("]", "\\]")
+
+
+def _code(value: Optional[str], quoted: bool = True) -> str:
+    if value is None:
+        return ""
+    text = _md_code(value).replace("|", "\\|")
+    return f"`'{text}'`" if quoted else f"`{text}`"
+
+
+def _object(row: dict, objects: Dict[str, dict]) -> str:
+    label = _label(row.get("name") or row.get("guid"))
+    link = f"[{label}]({row['url']})" if row.get("url") else label
+    out = f"{_KIND_LABEL.get(row.get('kind'), _md(row.get('kind')))}: {link}"
+    entry = objects.get(row.get("guid")) or {}
+    if row.get("kind") != "SET" or not entry.get("model_name"):
+        return out
+    parent = _KIND_LABEL.get(entry.get("model_kind"))
+    return f"{out} (on {parent + ' ' if parent else ''}{_md(entry['model_name'])})"
+
+
+def _formula(row: dict) -> str:
+    name = _md(row.get("formula_name"))
+    return f"{name} (in Set {_md(row['cohort_name'])})" if row.get("cohort_name") else name
+
+
+def _tml(row: dict, objects: Dict[str, dict]) -> str:
+    entry = objects.get(row.get("guid")) or {}
+    if entry.get("rewrite_error"):
+        return f"not written: {_md(entry['rewrite_error'])}"
+    if not entry.get("tml_path"):
+        return ""
+    cell = _code(entry["tml_path"], quoted=False)
+    validation = entry.get("validation")
+    if validation == "ok":
+        return f"{cell} (validated)"
+    return f"{cell} (validation failed: {_md(validation)})" if validation else cell
+
+
+def _table(headers: List[str], rows: List[List[str]]) -> List[str]:
+    if not rows:
+        return ["None.", ""]
+    return (["| " + " | ".join(headers) + " |", "|" + "---|" * len(headers)]
+            + ["| " + " | ".join(r) + " |" for r in rows] + [""])
+
+
+def _complete(result: dict) -> List[str]:
+    if not gap_count(result):
+        assumed = result.get("assumed_warehouse")
+        known = (f"every formula's warehouse was assumed to be {_md(assumed)}, not read"
+                 if assumed else "every formula's warehouse is known")
+        return [f"- Complete: yes. Every object in scope was read and {known}."]
+    skipped, unknown = len(result.get("skipped") or []), unknown_warehouse(result)
+    why = ([f"{skipped} object{'' if skipped == 1 else 's'} skipped (see Skipped)"]
+           if skipped else []) \
+        + ([f"{unknown} formula{'' if unknown == 1 else 's'} on a warehouse the scan could "
+            "not read in full"] if unknown else []) \
+        + [_md(g) for g in result.get("gaps") or []]
+    return ["- Complete: no, so a total of 0 would not prove the clean-up is done:"] \
+        + [f"  - {w}" for w in why]
+
+
+def _org(org: Optional[dict]) -> str:
+    if not org:
+        return "- Org: unknown (the session user did not name its Org)"
+    name = _md(org.get("name")) if org.get("name") else "unnamed"
+    return f"- Org: {name} (id {_md(org.get('id'))})"
+
+
+def _counts(result: dict) -> str:
+    n = {k: len(result.get(k) or []) for k in
+         ("not_checkable", "information_only", "skipped", "system_unreadable")}
+    return (f"- Not checkable: {n['not_checkable']}; information only: "
+            f"{n['information_only']}; skipped: {n['skipped']}; system objects not read "
+            f"(export or Set listing failed): {n['system_unreadable']}")
+
+
+_PROOF = ("A total of 0 proves the clean-up is done only with all of: a full run (every "
+          "type, no GUID), one such run in every Org that has BigQuery connections (a run "
+          "reads one Org), Complete yes, and every not-checkable row checked by hand.")
+
+
+def _scope(result: dict) -> str:
+    scope = result.get("scope")
+    if not scope:
+        return "- Scope: unknown, so this run is not proof that the clean-up is done"
+    if scope.get("full_run"):
+        return "- Scope: a full run (every object type, no GUID given)"
+    types = ", ".join(_KIND_LABEL.get(k, _md(k)) for k in scope.get("types") or [])
+    guids = len(scope.get("guids") or [])
+    asked = (f"{guids} object{'' if guids == 1 else 's'} given by GUID, of type {types}"
+             if guids else f"only the types {types}")
+    return (f"- Scope: {asked}. Not a full run, so a total of 0 here is not proof that "
+            "the clean-up is done")
+
+
+def _header(result: dict) -> List[str]:
+    findings = result.get("findings") or []
+    review = sum(f.get("status") == "review-by-hand" for f in findings)
+    version = result.get("cluster_version") or "unknown"
+    lines = ["# Formula date-format scan", "",
+             f"- Cluster version: {_md(version)}", _org(result.get("org")),
+             f"- BigQuery findings: {len(findings)} ({len(findings) - review} with a "
+             f"replacement, {review} to review by hand). Only these count toward the "
+             f"total. {_PROOF}",
+             _scope(result), *_complete(result), _counts(result)]
+    scanned = result.get("scanned") or {}
+    if scanned:
+        lines.append("- Objects scanned: " + ", ".join(
+            f"{n} {_KIND_LABEL.get(k, k)}{'' if n == 1 else 's'}" for k, n in scanned.items()))
+    notes = ([result["version_note"]] if result.get("version_note") else []) \
+        + list(result.get("notes") or [])
+    return lines + [""] + [f"> Note: {_md(n)}" for n in notes] + ([""] if notes else [])
+
+
+def _rating_sections(result: dict) -> List[str]:
+    objects = result.get("objects") or {}
+    fixable = [f for f in result.get("findings") or [] if f.get("status") == "replaceable"]
+    lines: List[str] = []
+    for rating in RATING_ORDER:
+        rows = [f for f in fixable if f.get("rating") == rating]
+        if rows:
+            lines += [f"## {rating} ({len(rows)})", "", _MEANING[rating], ""]
+            lines += _table(
+                ["Object", "Formula", "Visualization", "Format", "Replacement",
+                 "Corrected TML"],
+                [[_object(f, objects), _formula(f), _md(f.get("viz_name")),
+                  _code(f.get("format")), _code(f.get("replacement")), _tml(f, objects)]
+                 for f in rows])
+    return lines
+
+
+def _section(title: str, intro: str, headers: List[str], rows: List[List[str]]) -> List[str]:
+    return [f"## {title}", "", intro, ""] + _table(headers, rows)
+
+
+def _warehouse(row: dict) -> str:
+    """The warehouses read, with "unknown" for a source the scan could not read."""
+    names = list(row.get("warehouses") or [])
+    if row.get("warehouses_complete") is False or not names:
+        names.append("unknown")
+    return _md(", ".join(names))
+
+
+def _other_sections(result: dict) -> List[str]:
+    objects = result.get("objects") or {}
+    review = [f for f in result.get("findings") or [] if f.get("status") == "review-by-hand"]
+    lines = _section(
+        "Review by hand",
+        "A letter is left outside a `%` code after the old BigQuery rewrite, so the formula "
+        "was likely wrong before 26.11 too. No replacement is proposed; the formula is left "
+        "as it is in the corrected TML.",
+        ["Object", "Formula", "Visualization", "Format", "Rating", "Corrected TML"],
+        [[_object(f, objects), _formula(f), _md(f.get("viz_name")), _code(f.get("format")),
+          _md(f.get("rating")), _tml(f, objects)] for f in review])
+    lines += _section(
+        "Not checkable",
+        "The format argument is not one string literal (a parameter, a column, an "
+        "expression), so the scan cannot read it.",
+        ["Object", "Formula", "Visualization", "Format argument", "Warehouse"],
+        [[_object(r, objects), _formula(r), _md(r.get("viz_name")),
+          _code(r.get("format"), quoted=False), _warehouse(r)]
+         for r in result.get("not_checkable") or []])
+    lines += _section(
+        "Information only",
+        "Findings on warehouses other than BigQuery, or on an unknown one. No replacement "
+        "is proposed and none counts toward the total.",
+        ["Object", "Formula", "Visualization", "Format", "Warehouse", "Rating"],
+        [[_object(r, objects), _formula(r), _md(r.get("viz_name")), _code(r.get("format")),
+          _warehouse(r), _md(r.get("rating"))] for r in result.get("information_only") or []])
+    lines += _section(
+        "Skipped", "Objects the scan could not read; their formulas were not checked. A "
+        "Set listing row names the object whose Sets could not be listed: none of the "
+        "Sets on it was scanned.",
+        ["Type", "Name", "GUID", "Reason"],
+        [_unread_row(s) for s in result.get("skipped") or []])
+    lines += _section(
+        "System objects not read",
+        "ThoughtSpot's own system objects (author `system`, such as the `TS: …` Models) "
+        "whose export failed (most answer FORBIDDEN even to an administrator), and system "
+        "objects whose Sets could not be listed (a Set listing row: none of the Sets on "
+        "that object was scanned). They do not leave the scan incomplete: system objects "
+        "run on ThoughtSpot's own data, not on a BigQuery connection, and not reading "
+        "them is an accepted cost. The exception is a sample Model, such as "
+        "`(Sample) Retail - Apparel`: users can edit one, so check a sample Model listed "
+        "here in the UI. Each row keeps its reason.",
+        ["Type", "Name", "GUID", "Reason"],
+        [_unread_row(s) for s in result.get("system_unreadable") or []])
+    return lines
+
+
+def _unread_row(row: dict) -> List[str]:
+    """A skipped or system row; a refused Set listing names the object the Sets are on."""
+    if row.get("set_listing"):
+        kind, name = "Set listing", f"Sets on {_md(row.get('name') or row.get('guid'))}"
+    else:
+        kind = _md(_KIND_LABEL.get(row.get("kind"), row.get("kind")))
+        name = _md(row.get("name"))
+    return [kind, name, _md(row.get("guid")), _md(row.get("reason"))]
+
+
+def render_report(result: dict) -> str:
+    """The report of a scan result, as Markdown."""
+    lines = _header(result)
+    rating = _rating_sections(result)
+    lines += rating or ["No BigQuery finding has a replacement to apply.", ""]
+    lines += _other_sections(result)
+    return "\n".join(lines).rstrip("\n") + "\n"

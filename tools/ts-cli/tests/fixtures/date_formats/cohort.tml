@@ -1,0 +1,32 @@
+guid: 00000000-0000-4000-8000-0000000000a6
+cohort:
+  name: Top Months
+  worksheet:
+    id: Sales
+    name: Sales
+  answer:
+    tables:
+    - id: Sales
+      name: Sales
+      fqn: 00000000-0000-4000-8000-0000000000a1
+    table_paths:
+    - id: Sales_1
+      table: Sales
+    formulas:
+    - id: formula_Month Number
+      name: Month Number
+      expr: "to_string ( [Sales_1::Order Date] , 'mm' )"
+      was_auto_generated: false
+    search_query: "top 3 [formula_Month Number] [Amount]"
+    answer_columns:
+    - name: Month Number
+    - name: Total Amount
+  config:
+    cohort_type: ADVANCED
+    cohort_grouping_type: COLUMN_BASED
+    anchor_column_id: Month Number
+    return_column_id: Month Number
+    hide_excluded_query_values: false
+    group_excluded_query_values: Others
+    pass_thru_filter:
+      accept_all: false

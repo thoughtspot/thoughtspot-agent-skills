@@ -5,7 +5,7 @@ Re-run to refresh: `python3 tools/validate/generate_open_items_index.py`
 
 ## Summary
 
-**246 total items** across 27 skills — **68 open**, 150 verified, 28 deferred
+**256 total items** across 28 skills — **68 open**, 159 verified, 29 deferred
 
 | Skill | Total | Open | Verified | Deferred |
 |---|---|---|---|---|
@@ -31,6 +31,7 @@ Re-run to refresh: `python3 tools/validate/generate_open_items_index.py`
 | ts-convert-to-snowflake-sv | 0 | **0** | 0 | 0 |
 | ts-link-semantic-layer | 10 | **0** | 5 | 5 |
 | ts-object-answer-chart-builder | 3 | **0** | 3 | 0 |
+| ts-object-formula-date-formats | 10 | **0** | 9 | 1 |
 | ts-object-formula-translate | 5 | **0** | 5 | 0 |
 | ts-object-liveboard-chart-builder | 6 | **0** | 3 | 3 |
 | ts-object-model-agentql-query | 9 | **0** | 9 | 0 |

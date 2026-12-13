@@ -1,0 +1,44 @@
+guid: 00000000-0000-4000-8000-0000000000a1
+model:
+  name: Sales
+  description: Synthetic Model for the date-format scan tests.
+  model_tables:
+  - name: ORDERS
+    fqn: 00000000-0000-4000-8000-0000000000b1
+  columns:
+  - name: Order Date
+    column_id: ORDERS::ORDER_DATE
+    properties:
+      column_type: ATTRIBUTE
+  - name: Month Text
+    column_id: ORDERS::MONTH_TEXT
+    properties:
+      column_type: ATTRIBUTE
+  - name: Order Month
+    formula_id: formula_Order Month
+    properties:
+      column_type: ATTRIBUTE
+  - name: Amount
+    column_id: ORDERS::AMOUNT
+    properties:
+      column_type: MEASURE
+      aggregation: SUM
+  - name: Month Label
+    formula_id: formula_Month Label
+    properties:
+      column_type: ATTRIBUTE
+  - name: Year Text
+    formula_id: formula_Year Text
+    properties:
+      column_type: ATTRIBUTE
+  formulas:
+  - id: formula_Order Month
+    name: Order Month
+    expr: "to_date ( [ORDERS::MONTH_TEXT] , 'yyyy-mm' )"
+  - id: formula_Month Label
+    name: Month Label
+    expr: >-
+      to_string ( [ORDERS::ORDER_DATE] , 'yyyymm' )
+  - id: formula_Year Text
+    name: Year Text
+    expr: to_string ( [ORDERS::ORDER_DATE] , 'yyyy' )

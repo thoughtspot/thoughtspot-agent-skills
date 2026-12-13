@@ -585,6 +585,11 @@ are roughly ordered by value÷effort.
 | BL-696 | Databricks round-trip leftovers from closing BL-677: a stale routing row, pass-through version wording, a catalogue-parser gap, typed date literals read as columns, dimension formula refs in `build-mv` | 2027-01-15 |
 | BL-698 | Looker leftovers from BL-553: `filters:` value-to-condition rules, the `*_if` mapping copied six times, "8 invariants" in SKILL.md, the `isnull` example, a live check of Looker's compiled SQL, missing-`ELSE` rules, audit-mode zones, the Omni map's sum claim, base-view counts, review nits | 2027-01-31 |
 | BL-703 | SV window leftovers from BL-679: keywords pass as plain columns, `\'` in the shared splitter, PT1 wording in the refusal, private splitters (the MEDIAN/STDDEV/VARIANCE item moved to BL-705) | 2027-01-31 |
+| BL-721 | `ts tml` `read_tml_texts` reads `--file` in the locale's encoding: a non-ASCII name is silently renamed on import under a non-UTF-8 locale | 2027-03-31 |
+| BL-722 | Shared `parse_edoc` uses PyYAML's stock safe loader, so a TML holding a plain `=` value fails every `ts tml` command that parses it; share `date_formats/yaml_text.py` | 2027-03-31 |
+| BL-723 | `sets/discover.py` catches `(Exception, SystemExit)`, so an authentication failure while listing Sets becomes a skipped listing in every caller | 2027-03-31 |
+| BL-724 | Date-format scan does not read Table row-level-security rule expressions; probe whether an RLS rule accepts a formatted `to_string` / `to_date`, then scan them | 2027-03-31 |
+| BL-725 | Date-format scan: a Table with no connection block (Falcon, uploaded data) leaves `complete` false on every run | 2027-03-31 |
 
 ### Tier 4 — Deferred
 
@@ -631,6 +636,7 @@ are roughly ordered by value÷effort.
 | BL-663 | R1 and YAML-entry leftovers from PR #772: hand-written formulas for refused constructs, citation drift, Tableau ✅ on an approved change, `read_text()` without an encoding | 2027-01-31 |
 | BL-664 | Follow-ups from PR #773 (`ts databricks verify`): no numeric check in from-snowflake-sv, a falsy AgentQL value read as NULL, partly quoted MV names, three AgentQL quoting helpers | 2027-01-31 |
 | BL-666 | Tableau `--warehouse-columns` review leftovers: multi-table merge binds a suffixed ref to the wrong table, silent no-ops, warehouse spelling, one suffix rule in three regexes, ratchet offset (`verify` after `--table-name-map` fixed in #780) | 2027-01-31 |
+| BL-720 | Date-format scan: apply the corrected TML to the cluster, with a backup, a dry run and a rollback | a scan finds more objects than hand-fixing can handle; target 2027-03-31 |
 
 ---
 
@@ -21299,3 +21305,112 @@ Use OKF's `bundles/acme_retail` (Apache-2.0, synthetic) as the test fixture.
 **Later, not in this item.** Import OKF prose into the coaching surfaces (`ts-object-model-coach` as a source); export a stage-one concept from a Model through the Ossie converter; bootstrap a Model from a bundle with no model (`ts-convert-from-okf`). Each reuses the step-1 parser.
 
 **Open.** Decide whether the tables extend [Agents Schema](https://github.com/dbt-labs/agents_schema) (MIT) or stand alone. OKF is pre-1.0, so pin the version the parser reads and record it in `bundle_commit`.
+
+## BL-720 — Date-format scan: update the cluster automatically `Tier 4`
+
+**Filed:** 2026-12-13. **Source:** `ts formula date-formats` and `ts-object-formula-date-formats`
+(spec `docs/superpowers/specs/2026-12-12-formula-date-format-scan-design.md`, Non-goals).
+**Target:** 2027-03-31. **Trigger:** a scan finds more objects than hand-fixing can handle.
+
+**What.** The scan writes a corrected TML file per object (`tml/<kind>-<guid>.tml`, only the
+format literals changed, `guid` kept) and the user fixes each object by hand: edit the
+formula in the UI, or import the file. That is fine while the volume is low. When a scan
+lists more objects than a person can fix, apply the files from the CLI instead.
+
+**Do.** Follow `ts-dependency-manager`'s backup / dry-run / rollback pattern:
+
+1. **Org.** One scan reads one Org (the summary's `org`), and `ts tml export` / `import`
+   act in the client's Org (`TS_ORG` as a numeric id, else the profile's). Apply in the
+   Org the scan read, refuse to run when the two differ, and record the Org in the backup.
+2. **Backup.** Export each object's current TML before any change, into the run directory.
+3. **Dry run.** Re-export each object and refuse one whose TML changed since the scan (the
+   corrected file would undo that edit); show what each import would change (the `.diff`)
+   and check each with `VALIDATE_ONLY`. The user confirms the list.
+4. **Apply.** Import the corrected TML object by object. Never import an object's file when
+   `findings.json` `objects.<guid>.validation` is anything but `ok`
+   (`validation_failures` is only their count); leave `review-by-hand` findings, and
+   objects with an `objects.<guid>.rewrite_error`, for a person.
+5. **Rollback.** Re-import the backup of every object changed in the run.
+6. **Verify.** Rerun the full scan (no `--type`, no `--guid`) in that Org; done as the
+   skill's Step 4 defines it (`complete` true, `total` 0, every `not_checkable` row
+   checked by hand).
+
+## BL-721 — `ts tml` reads `--file` in the locale's encoding `Tier 3`
+
+**Filed:** 2026-12-13. **Source:** final review of the date-format scan branch
+(`feat/date-format-scan-design`). **Target:** 2027-03-31.
+
+**What.** `read_tml_texts` (`tools/ts-cli/ts_cli/commands/tml.py`, about line 169) reads each
+`--file` with `Path.read_text()` and no encoding, so Python uses the locale's. Under a
+non-UTF-8 locale (Windows' default code page, a `C`/POSIX shell), a UTF-8 TML holding a
+non-ASCII name (an accented column, an emoji) decodes to different characters, and
+`ts tml import` writes the object back under that changed name with no error. The
+date-format skill's undo step imports a backup through this path.
+
+**Do.** `read_text(encoding="utf-8")`, and a test that reads a UTF-8 file holding a
+non-ASCII name under a forced non-UTF-8 default encoding.
+
+## BL-722 — Shared `parse_edoc` cannot read a plain `=` value `Tier 3`
+
+**Filed:** 2026-12-13. **Source:** the date-format scan's live run (skill open item #10) and
+its final review. **Target:** 2027-03-31.
+
+**What.** `parse_edoc` (`tools/ts-cli/ts_cli/commands/tml.py`) parses with `yaml.safe_load`.
+PyYAML's safe loader resolves a plain `=` scalar (`oper: =`) to YAML 1.1's `value` tag and
+has no constructor for it, so it raises `ConstructorError`. In one test cluster's Primary
+Org, 4 Models exported TML holding such a value; every `ts tml` command that parses an
+export fails on them. `date_formats/yaml_text.py` already holds the fix: a `SafeLoader`
+subclass without that implicit resolver, so `=` reads as the text `=`.
+
+**Do.** Move `yaml_text.py` to a shared module (or have `parse_edoc` import it), use it in
+`parse_edoc` and the other `yaml.safe_load` calls that read exported TML, and add a test
+with `oper: =`.
+
+## BL-723 — Set discovery turns an authentication failure into a skipped listing `Tier 3`
+
+**Filed:** 2026-12-13. **Source:** final review of the date-format scan branch.
+**Target:** 2027-03-31.
+
+**What.** `discover_sets` (`tools/ts-cli/ts_cli/sets/discover.py`, about line 76) catches
+`(Exception, SystemExit)` around each cohort listing, so a refused credential or an
+unavailable token endpoint, which the client reports with `SystemExit`, is recorded as that
+Model's failed listing. Every caller (the date-format scan, the Org migration gate, audit
+H5, `ts-object-set-manager`, and the dependency cascade's Set check in
+`commands/dependency_cascade.py`, about line 246) then carries on and reports a skipped listing per Model
+instead of stopping on the authentication failure. The date-format scan's README documents
+this as an exception.
+
+**Do.** Let an authentication failure through (re-raise the `SystemExit` the client raises
+when `auth/token/full` refuses the credential, as `date_formats/cluster.raise_if_auth_failure`
+does), keep the per-Model catch for everything else, and test both.
+
+## BL-724 — Date-format scan: Table row-level-security rules are not read `Tier 3`
+
+**Filed:** 2026-12-13. **Source:** final review of the date-format scan branch.
+**Target:** 2027-03-31.
+
+**What.** `ts formula date-formats` reads formulas in Models, Worksheets, Views, Answers,
+Liveboards and Sets. A Table's row-level-security rule is also an expression, and is not
+read. If an RLS rule can hold `to_string` or `to_date` with a format, a BigQuery Table's
+rule would break the same way from 26.11, and a clean scan would not show it.
+
+**Do.** First probe, with `VALIDATE_ONLY` on a scratch Table, whether an RLS rule accepts a
+formatted `to_string` or `to_date`. If it does, read the rules from the Table TML the scan
+already exports and rate them like any other formula; if not, record the probe in the
+skill's open items and close this item.
+
+## BL-725 — Date-format scan: a Table with no connection leaves `complete` false `Tier 3`
+
+**Filed:** 2026-12-13. **Source:** final review of the date-format scan branch.
+**Target:** 2027-03-31.
+
+**What.** The scan reads each Table's warehouse from its `connection` block
+(`date_formats/resolve.py`, `_table_type`). A Table with no connection block (a Falcon
+Table, uploaded data) gives no warehouse: the scan records the gap "connection (none named)
+of Table … is not among those the connection search returned", and every formula over it
+counts in `unknown_warehouse`. So `complete` stays false on every run in an Org that has
+one, though such a Table can never be on BigQuery.
+
+**Do.** Type a Table with no connection block as not BigQuery (its formulas go to
+`information_only` with a named warehouse such as `FALCON`), or word the gap so the reader
+knows it can never close. Test with a Table TML that has no `connection`.

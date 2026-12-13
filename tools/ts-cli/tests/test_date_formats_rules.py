@@ -1,0 +1,115 @@
+"""Format rules for the BigQuery 26.11 date-format change: the old translation, the
+replacement it implies, the version a cluster reports, and the rating of a finding."""
+from __future__ import annotations
+
+import pytest
+
+from ts_cli.date_formats.rules import (
+    RATING_ORDER, is_bigquery, needs_attention, old_bigquery_rewrite, parse_version,
+    propose, rate,
+)
+
+
+@pytest.mark.parametrize("fmt,want", [("yyyy-mm", "%Y-%m"), ("yyyymm", "%Y%m"), ("mm", "%m"),
+                                      ("dd.mm.yyyy", "%d.%m.%Y"), ("yyyy-MM-dd", "%Y-MM-%d"),
+                                      ("mmm", "%mm")])   # quirk reproduced, not fixed
+def test_old_rewrite(fmt, want):
+    assert old_bigquery_rewrite(fmt) == want
+
+
+def test_propose_replaceable():
+    assert propose("yyyymm") == ("%Y%m", "replaceable")
+    assert propose("%Y-mm") == ("%Y-%m", "replaceable")
+
+
+@pytest.mark.parametrize("fmt", ["yyyy-MM-dd", "YYYY", "yy", "HH:mm", "mmm"])
+def test_propose_review(fmt):
+    assert propose(fmt) == (None, "review-by-hand")
+
+
+@pytest.mark.parametrize("fmt,want", [("%Y-%m", False), ("%Y-mm", True), ("yyyy", True),
+                                      ("-", False), ("MM/dd", True)])
+def test_needs_attention(fmt, want):
+    assert needs_attention(fmt) is want
+
+
+def test_parse_version():
+    assert parse_version("26.11.0.cl-15") == (26, 11)
+    assert parse_version("26.9.0.cl") == (26, 9)
+    assert parse_version("10.5.0.sw") is None and parse_version(None) is None
+
+
+@pytest.mark.parametrize("release", ["", "test", "   "])
+def test_parse_version_unreadable(release):
+    assert parse_version(release) is None
+
+
+def test_rate_bigquery():
+    assert rate("to_string", ["BIGQUERY"], (26, 11), "yyyymm") == "wrong-values"
+    assert rate("to_date", ["BIGQUERY"], (26, 11), "yyyy-mm") == "query-fails"
+    assert rate("to_date", ["BIGQUERY"], None, "yyyy-mm") == "query-fails"
+    assert rate("to_string", ["BIGQUERY"], (26, 9), "yyyymm") == "breaks-on-upgrade"
+    assert rate("to_date", ["SNOWFLAKE", "BIGQUERY"], (26, 11), "yyyy-mm") == "query-fails"
+    assert rate("to_string", ["GOOGLE_BIGQUERY"], (26, 10), "yyyymm") == "breaks-on-upgrade"
+
+
+def test_rate_others():
+    assert rate("to_date", ["SNOWFLAKE"], (26, 11), "yyyy-MM-dd") == "works-by-luck"
+    assert rate("to_string", ["SNOWFLAKE"], (26, 11), "yyyy-MM-dd") == "unverified"
+    assert rate("to_date", ["DATABRICKS"], (26, 11), "yyyy-MM-dd") == "unverified"
+    assert rate("to_date", [], (26, 11), "yyyy-MM-dd") == "unverified"
+
+
+@pytest.mark.parametrize("fmt,want", [
+    ("yyyy-MM-dd", "works-by-luck"), ("dd/MM/yyyy", "works-by-luck"),
+    ("yyyyMM", "works-by-luck"),
+    ("yyyy-MM-dd HH:mm", "unverified"),   # Snowflake: mm is month, minutes are MI
+    ("yyyy-mm", "unverified"), ("YYYY-MM-DD", "unverified"), ("yyyyy-MM", "unverified"),
+    ("MMM yyyy", "unverified"),
+    ("MMMM yyyy", "unverified"), ("yyyyyyyy", "unverified"), ("MyyyyM", "unverified"),
+    ("dMMd", "unverified"), ("dd MMMM yyyy", "unverified"), ("dddd", "unverified"),
+    ("-", "unverified"),   # no letter: nothing probed
+])
+def test_rate_snowflake_only_probed_tokens(fmt, want):
+    assert rate("to_date", ["SNOWFLAKE"], (26, 11), fmt) == want
+
+
+def test_rate_snowflake_needs_every_warehouse_snowflake():
+    assert rate("to_date", ["SNOWFLAKE", "DATABRICKS"], (26, 11), "yyyy-MM-dd") == "unverified"
+    assert rate("to_date", ["SNOWFLAKE", None], (26, 11), "yyyy-MM-dd") == "unverified"
+
+
+@pytest.mark.parametrize("kind", ["GOOGLE_BIGQUERY", "RDBMS_GCP_BIGQUERY", "rdbms_bigquery",
+                                  " BigQuery "])
+def test_is_bigquery_spellings(kind):
+    # GOOGLE_BIGQUERY: connection/search's data_warehouse_type enum (REST spec);
+    # RDBMS_GCP_BIGQUERY: a Table header's dataSourceType (ts-audit open-items, 2026-11-18).
+    assert is_bigquery([kind]) is True
+
+
+def test_is_bigquery_negative():
+    assert is_bigquery(["SNOWFLAKE", "RDBMS_SNOWFLAKE", "", None]) is False
+    assert is_bigquery([]) is False
+
+
+def test_rate_snowflake_prefixed():
+    assert rate("to_date", ["RDBMS_SNOWFLAKE"], (26, 11), "yyyy-MM-dd") == "works-by-luck"
+
+
+def test_rate_unknown_function_refused():
+    with pytest.raises(ValueError):
+        rate("format_date", ["BIGQUERY"], (26, 11), "yyyy")
+
+
+def test_rating_order_covers_every_rating():
+    seen = {rate(f, w, v, "yyyy-MM-dd") for f in ("to_date", "to_string")
+            for w in (["BIGQUERY"], ["SNOWFLAKE"], ["DATABRICKS"])
+            for v in ((26, 9), (26, 11))}
+    assert seen == set(RATING_ORDER)
+    assert RATING_ORDER == ("wrong-values", "query-fails", "breaks-on-upgrade",
+                            "works-by-luck", "unverified")
+
+
+def test_rate_generator_of_warehouses_does_not_fail_open():
+    gen = (w for w in ["DATABRICKS", "TERADATA"])
+    assert rate("to_date", gen, (26, 11), "yyyy-MM-dd") == "unverified"
