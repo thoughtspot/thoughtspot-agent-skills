@@ -105,10 +105,10 @@ Start with the summary keys:
 - `corrected_tml`, `rewrite_errors` and `validation_failures`.
 
 Then show `{dir}/report.md`. Its header names what no run reads (Step 5). Its sections
-run in rating order, `wrong-values` first. A
-rating section holds only the findings with a replacement; a finding with none, whatever
-its rating, is under "Review by hand" with its rating beside it. So "fix these first"
-covers the `wrong-values` rows in "Review by hand" too.
+run in rating order, `wrong-values` first. A rating section holds only the findings with
+a replacement; a finding with none, whatever its rating, is under "Review by hand" with
+its rating beside it. So "fix these first" covers the `wrong-values` rows in "Review by
+hand" too.
 
 | Rating | Meaning |
 |---|---|
@@ -129,8 +129,9 @@ The skill does not import anything. Give the user two ways to fix each object:
 1. **Edit in the UI.** Switch to the Org the scan read (the summary's `org`) first: the
    links carry no Org. Open the link, edit the formula, and replace the old format with
    the replacement from the report.
-2. **Import the corrected TML** `{dir}/tml/<kind>-<guid>.tml`, through the UI (Import TML)
-   or in the user's own terminal with the commands below.
+2. **Import the corrected TML**, through the UI (Import TML) or in the user's own
+   terminal with the commands below. Either way, import only a file from a re-check run
+   (step a), never an older one.
 
    The object is in the Org the scan read: the summary's `org`. `ts tml export` and
    `ts tml import` have no `--org`; they use `TS_ORG`, or the profile's Org. Set
@@ -138,9 +139,30 @@ The skill does not import anything. Give the user two ways to fix each object:
    the command would run in the default Org. If `org` is null, ask the user which Org
    the objects are in before going on. In the UI, switch to that Org first.
 
-   Back up first, then import, as separate steps; never chain them so the import runs
-   after a failed backup. The backup is the raw export, kept verbatim (`--parse` would
-   strip characters such as emoji from names):
+   Tell the user to keep `PYTHONUTF8=1` on every `ts tml import` below, as written, until
+   BL-721 is fixed: `--file` is read in the locale's encoding, so on a non-UTF-8 locale an
+   object whose name has non-ASCII characters (an accent, an emoji) is renamed with no
+   error.
+
+   Run the steps in order, each on its own, and stop at the first that fails; never chain
+   them so one runs after another failed.
+
+   **a. Re-check (required).** A corrected file is the object as exported when its scan
+   ran, so an edit made since then would be lost. Immediately before importing, rerun the
+   scan for the object into a new directory, with the same `--profile` and `--org` as the
+   scan (one `--guid` per object about to be imported):
+
+   ```bash
+   ts formula date-formats --profile "{profile}" --guid {guid} --out "{dir}-recheck-{n}" [--org "{org}"]
+   ```
+
+   Import that run's file, `{dir}-recheck-{n}/tml/<kind>-<guid>.tml`, and only when its
+   report's "Corrected TML" cell for the object ends `(validated)`. If it wrote no file
+   for the object, do not import: its report says why (the object may have been fixed or
+   edited since the scan).
+
+   **b. Back up.** The backup is the raw export, kept verbatim (`--parse` would strip
+   characters such as emoji from names):
 
    ```bash
    TS_ORG={org.id} ts tml export {guid} --fqn --profile "{profile}" > "{dir}/backup-{guid}.json"
@@ -151,34 +173,41 @@ The skill does not import anything. Give the user two ways to fix each object:
    `edoc`; the second line refuses that case (exit 1) and otherwise writes the `edoc`
    verbatim to `backup-{guid}.tml`. The backup is the TML text as the export returns it:
    JSON on current builds, because `ts tml export`'s `--format` is not honoured yet
-   (BL-567). The import reads either as it is. Check the backup before
-   changing anything; `VALIDATE_ONLY` creates and changes nothing:
+   (BL-567). The import reads either as it is.
+
+   **c. Check the backup.** `VALIDATE_ONLY` creates and changes nothing:
 
    ```bash
-   TS_ORG={org.id} ts tml import --file "{dir}/backup-{guid}.tml" --policy VALIDATE_ONLY --profile "{profile}"
+   PYTHONUTF8=1 TS_ORG={org.id} ts tml import --file "{dir}/backup-{guid}.tml" --policy VALIDATE_ONLY --profile "{profile}"
    ```
 
    Exit 0 shows the file parses, maps to the object as an update in place, and matches it
    (the response says `is_import_skipped: true`: ThoughtSpot skips an import that changes
-   nothing). It does not prove a re-import would succeed. Import the corrected file only
-   when all three exited 0 and `backup-{guid}.tml` is not empty:
+   nothing). It does not show a restore would succeed; step e does.
+
+   **d. Import** the re-check's file, only when steps a to c succeeded and
+   `backup-{guid}.tml` is not empty:
 
    ```bash
-   TS_ORG={org.id} ts tml import --file "{dir}/tml/<kind>-<guid>.tml" --policy ALL_OR_NONE --profile "{profile}"
+   PYTHONUTF8=1 TS_ORG={org.id} ts tml import --file "{dir}-recheck-{n}/tml/<kind>-<guid>.tml" --policy ALL_OR_NONE --profile "{profile}"
    ```
+
+   **e. Check the undo.** Now that the object has changed, run step c's `VALIDATE_ONLY`
+   on the backup again. Exit 0, and no `is_import_skipped: true`, shows ThoughtSpot would
+   take the backup as an update in place, so the undo below would succeed. If it fails,
+   tell the user at once: the undo would fail too, so put the old format back by hand in
+   the UI, using the `.diff` beside the corrected file.
 
    **To undo**, import the backup the same way; `--file` reads the TML text as written, and
    it keeps `guid` at the root, so the import updates the object in place:
 
    ```bash
-   TS_ORG={org.id} ts tml import --file "{dir}/backup-{guid}.tml" --policy ALL_OR_NONE --profile "{profile}"
+   PYTHONUTF8=1 TS_ORG={org.id} ts tml import --file "{dir}/backup-{guid}.tml" --policy ALL_OR_NONE --profile "{profile}"
    ```
 
    The corrected file keeps the object's `guid`, so the import updates the object in
    place. The `.diff` beside it shows the only lines that changed. Before importing, tell
    the user:
-   - the file is the object as exported at scan time: an edit made since then is lost,
-     so rerun the scan first if the object may have changed;
    - `validation_failures` and `rewrite_errors` are counts. Which objects they are is in
      report.md's "Corrected TML" cell (`validation failed: …`, `not written: …`) and in
      `findings.json` under `objects.<guid>.validation` and `objects.<guid>.rewrite_error`;
