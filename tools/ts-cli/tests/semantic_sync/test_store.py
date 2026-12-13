@@ -523,3 +523,128 @@ def test_save_refuses_a_malformed_model_with_value_error(tmp_path, label):
     with pytest.raises(ValueError):
         _save(path, proposed_tml={"guid": MODEL_GUID, "model": _malformed_models()[label]})
     assert not path.exists()
+
+
+# --- the pending mark: a merge not followed by a record (PR #804 review, blocker 3) --------
+
+FP = "a" * 64
+OTHER_FP = "b" * 64
+
+
+def _marked(path: Path) -> dict | None:
+    return json.loads(path.read_text(encoding="utf-8")).get("pending")
+
+
+def test_model_fingerprint_ignores_key_order_and_sees_a_value():
+    doc = model_doc()
+    reordered = {k: doc[k] for k in reversed(list(doc))}
+    assert store.model_fingerprint(doc) == store.model_fingerprint(reordered)
+    edited = copy.deepcopy(doc)
+    edited["model"]["columns"][0]["description"] = "Edited"
+    assert store.model_fingerprint(doc) != store.model_fingerprint(edited)
+
+
+def test_mark_pending_on_no_record_writes_nothing(tmp_path):
+    path = _path(tmp_path)
+    assert store.mark_pending(path, FP) is False
+    assert not path.parent.exists()
+
+
+@pytest.mark.parametrize("text", ("not json", "[]", '{"schema": 1}', "\udcff"))
+def test_mark_pending_leaves_an_unusable_record_alone(tmp_path, text):
+    path = _path(tmp_path)
+    path.parent.mkdir(parents=True)
+    path.write_bytes(text.encode("utf-8", "surrogateescape"))
+    assert store.mark_pending(path, FP) is False
+    assert path.read_bytes() == text.encode("utf-8", "surrogateescape")
+
+
+def test_mark_pending_adds_the_mark_and_keeps_the_record(tmp_path):
+    path = _path(tmp_path)
+    _save(path)
+    before = json.loads(path.read_text(encoding="utf-8"))
+    assert store.mark_pending(path, FP) is True
+    after = json.loads(path.read_text(encoding="utf-8"))
+    pending = after.pop("pending")
+    assert after == before
+    assert pending["model_sha256"] == FP and pending["stale"] is False
+    assert datetime.fromisoformat(pending["since"].replace("Z", "+00:00")).tzinfo
+    assert stat.S_IMODE(path.stat().st_mode) == 0o600
+    assert [p.name for p in path.parent.iterdir()] == [path.name]  # no temp file left
+
+
+def test_a_second_mark_for_the_same_export_writes_nothing(tmp_path, monkeypatch):
+    path = _path(tmp_path)
+    _save(path)
+    store.mark_pending(path, FP)
+    monkeypatch.setattr(store, "_write_atomic", lambda *a: pytest.fail("rewrote the record"))
+    assert store.mark_pending(path, FP) is False
+
+
+def test_a_mark_for_another_export_makes_the_record_stale_for_good(tmp_path, monkeypatch):
+    path = _path(tmp_path)
+    _save(path)
+    store.mark_pending(path, FP)
+    assert store.mark_pending(path, OTHER_FP) is True
+    assert _marked(path)["stale"] is True
+    monkeypatch.setattr(store, "_write_atomic", lambda *a: pytest.fail("rewrote the record"))
+    assert store.mark_pending(path, FP) is False
+    assert store.mark_pending(path, OTHER_FP) is False
+
+
+def test_a_failed_mark_raises_and_keeps_the_record(tmp_path, monkeypatch):
+    path = _path(tmp_path)
+    _save(path)
+    text = path.read_text(encoding="utf-8")
+
+    def _fail(*_):
+        raise OSError("disk full")
+
+    monkeypatch.setattr(store.os, "replace", _fail)
+    with pytest.raises(OSError, match="disk full"):
+        store.mark_pending(path, FP)
+    assert path.read_text(encoding="utf-8") == text
+    assert [p.name for p in path.parent.iterdir()] == [path.name]
+
+
+def test_save_store_clears_the_mark(tmp_path):
+    path = _path(tmp_path)
+    _save(path)
+    store.mark_pending(path, FP)
+    _save(path)
+    assert _marked(path) is None
+
+
+def test_a_marked_record_is_the_base_while_the_model_is_unchanged(tmp_path, capsys):
+    path = _path(tmp_path)
+    _save(path)
+    store.mark_pending(path, FP)
+    warnings: list[str] = []
+    loaded = load_store(path, FP, warnings)
+    assert loaded is not None and loaded[1] == IDENTITY
+    assert warnings == [] and capsys.readouterr().err == ""
+
+
+@pytest.mark.parametrize("fingerprint", (OTHER_FP, None))
+def test_a_marked_record_is_ignored_once_the_model_changed(tmp_path, capsys, fingerprint):
+    path = _path(tmp_path)
+    _save(path)
+    store.mark_pending(path, FP)
+    warnings: list[str] = []
+    assert load_store(path, fingerprint, warnings) is None
+    assert len(warnings) == 1 and "not followed by `ts semantic record`" in warnings[0]
+    err = capsys.readouterr().err
+    assert str(path) in err and "two-way" in err and err.count("\n") == 1
+
+
+@pytest.mark.parametrize("pending", ("yes", None, [], {"stale": True, "model_sha256": FP},
+                                     {"model_sha256": FP}))
+def test_a_stale_or_misshapen_mark_is_ignored(tmp_path, pending):
+    path = _path(tmp_path)
+    _save(path)
+    data = json.loads(path.read_text(encoding="utf-8"))
+    data["pending"] = pending
+    path.write_text(json.dumps(data), encoding="utf-8")
+    warnings: list[str] = []
+    assert load_store(path, FP, warnings) is None
+    assert len(warnings) == 1

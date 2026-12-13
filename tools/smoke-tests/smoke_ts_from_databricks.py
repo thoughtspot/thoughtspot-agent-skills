@@ -146,6 +146,21 @@ def _check_update_backup():
         "console-templates.md has no template naming the backup"
 
 
+def _check_stale_record_handled():
+    """PR #804 review, blocker 3: a merge imported without `ts semantic record` left the
+    record behind the Model, and 11b said the next update merged two-way. It did not."""
+    text = _procedure()
+    record = _section(text, "Step 11b")
+    assert "two-way with a warning" in record, \
+        "Step 11b does not say what a failed record does to the next update"
+    assert "this machine only" in record, "Step 11b does not say the record is per machine"
+    assert "**Warnings**" in _subsection(text, "10U.3 Show the report"), \
+        "10U.3 does not say how to show the merge report's warnings"
+    base = _reference("update-mode.md")
+    for needle in ("marks the record it read", "cannot see another machine"):
+        assert needle in base, f"update-mode.md does not say {needle!r}"
+
+
 def _subsection(text: str, heading: str) -> str:
     """The text from a `#### {heading}` line to the next `#### `, `### ` or `## ` heading."""
     start = text.find(f"\n#### {heading}")
@@ -300,6 +315,8 @@ def run_offline_checks(r: SmokeTestResult) -> None:
            _check_update_import)
     r.step("SKILL.md: the update import is re-checked and backed up first",
            _check_update_backup)
+    r.step("SKILL.md + update-mode.md: a merge without a record makes the next one two-way",
+           _check_stale_record_handled)
     r.step("SKILL.md: a removal counts as checked only on a cascade-preview PREVIEW",
            _check_dependency_check_fails_closed)
     r.step("SKILL.md: every removal is checked, overrides included, before import",

@@ -11,7 +11,15 @@ File: `{root}/{profile}/{org}/{model_guid}.json`, mode 0600, written atomically;
 directory the store creates for it is mode 0700:
 
     {"schema": 1, "saved_at": "...Z", "proposed_tml": {...}, "instructions": [...] | null,
-     "identity": {source_name: formula_id}, "source": {...}}
+     "identity": {source_name: formula_id}, "source": {...},
+     "pending": {"since": "...Z", "model_sha256": "...", "stale": false}}
+
+`pending` is optional. `ts semantic merge` adds it (`mark_pending`) to the record it read,
+with a fingerprint of the Model export it merged into; `ts semantic record` writes a new
+record without it. While it is there the record is the base only for a merge of the same,
+unchanged export (a rerun within one sync): once the Model has changed, the merge it marked
+may have been imported, so the record may predate the Model, and `load_store` ignores it
+until a record replaces it (PR #804 review, blocker 3).
 
 A lost or unusable file degrades the sync to two-way and never blocks it: for a record it
 cannot use (absent, unreadable, not JSON, the wrong shape, or a Model `build_bundle`
@@ -26,6 +34,7 @@ disk, so a bad root (a symlink loop) degrades `load_store` rather than raising.
 """
 from __future__ import annotations
 
+import hashlib
 import json
 import os
 import re
@@ -38,6 +47,7 @@ from .bundle import Bundle, build_bundle
 
 SCHEMA = 1
 ENV_HOME = "TS_SEMANTIC_SYNC_HOME"
+PENDING = "pending"
 _REQUIRED_KEYS = ("schema", "proposed_tml", "instructions", "identity")
 # Characters no segment may hold: separators, the Windows drive colon, the rest of the
 # characters Windows forbids in a name, control characters, and lone surrogates (an
@@ -115,7 +125,7 @@ def save_store(path, *, proposed_tml: dict, instructions: list[str] | None,
     is not JSON. The file already at `path` is untouched in every failure."""
     record = {
         "schema": SCHEMA,
-        "saved_at": datetime.now(timezone.utc).isoformat().replace("+00:00", "Z"),
+        "saved_at": _now(),
         "proposed_tml": proposed_tml,
         "instructions": instructions,
         "identity": identity,
@@ -126,6 +136,10 @@ def save_store(path, *, proposed_tml: dict, instructions: list[str] | None,
         raise ValueError(f"not saving the last-sync record: {problem}")
     text = json.dumps(record, indent=2, ensure_ascii=False) + "\n"
     _write_atomic(Path(path), text)
+
+
+def _now() -> str:
+    return datetime.now(timezone.utc).isoformat().replace("+00:00", "Z")
 
 
 def _make_dirs(directory: Path) -> None:
@@ -165,12 +179,17 @@ def _write_atomic(path: Path, text: str) -> None:
         raise
 
 
-def load_store(path) -> tuple[Bundle, dict] | None:
+def load_store(path, fingerprint: str | None = None,
+               warnings: list[str] | None = None) -> tuple[Bundle, dict] | None:
     """The base Bundle (built from the stored `proposed_tml`, with the stored instructions
     and no Tables) and the stored identity `{source_name: formula_id}`; or None, with one
     line on stderr naming the file, when the record is absent, unreadable, not valid JSON,
     missing a required key, of another `schema`, holding a value of the wrong type, or a
-    Model `build_bundle` rejects. It returns None rather than raising in all those cases."""
+    Model `build_bundle` rejects. It returns None rather than raising in all those cases.
+
+    A record marked `pending` is the base only when `fingerprint` (`model_fingerprint` of
+    the export being merged) equals the mark's and the mark is not stale; otherwise None,
+    and the reason is also appended to `warnings` when one is given."""
     path = Path(path)
     try:
         text = path.read_text(encoding="utf-8")
@@ -190,6 +209,10 @@ def load_store(path) -> tuple[Bundle, dict] | None:
     problem = _shape_problem(data)
     if problem:
         return _unusable(path, problem)
+    if PENDING in data:
+        reason = _pending_problem(data[PENDING], fingerprint)
+        if reason:
+            return _stale(path, reason, warnings)
     base, problem = _build_base(data["proposed_tml"], data["instructions"])
     if problem:
         return _unusable(path, problem)
@@ -241,5 +264,76 @@ def _unusable(path: Path, reason: str) -> None:
     return None
 
 
+def _stale(path: Path, reason: str, warnings: list[str] | None) -> None:
+    message = (f"ignoring the last-sync record at {path}: {reason}. The merge is two-way; "
+               "run `ts semantic record` after the import so the next merge has a base")
+    _note(f"semantic-sync: warning: {message}.")
+    if warnings is not None:
+        warnings.append(message)
+    return None
+
+
 def _note(message: str) -> None:
     print(" ".join(message.splitlines()), file=sys.stderr)
+
+
+# --- a merge not followed by a record (PR #804 review, blocker 3) -------------------------
+
+def model_fingerprint(doc) -> str:
+    """sha256 of Model TML document `doc` as canonical JSON (keys sorted), so two exports
+    of an unchanged Model match whatever their key order."""
+    text = json.dumps(doc, sort_keys=True, ensure_ascii=False, separators=(",", ":"),
+                      default=str)
+    return hashlib.sha256(text.encode("utf-8")).hexdigest()
+
+
+def _pending_problem(pending, fingerprint: str | None) -> str | None:
+    """Why a record marked `pending` can no longer serve as the base, or None.
+
+    The mark says a merge was made from the record and `ts semantic record` has not run
+    since; it holds `model_fingerprint` of the export that merge read. The record is still
+    the base only while the Model is unchanged since then: an unchanged Model means that
+    merge's output was not imported, i.e. this is a rerun of the merge within one sync. A
+    changed one may mean it was imported, and the record then predates what ThoughtSpot
+    holds. Once found so, the record stays unusable until a record replaces it."""
+    if not isinstance(pending, dict) or pending.get("stale") is not False:
+        return ("an earlier merge from it found the Model changed in ThoughtSpot since the "
+                "merge before it, and `ts semantic record` has not run since")
+    if fingerprint is None or pending.get("model_sha256") != fingerprint:
+        since = pending.get("since")
+        when = f" at {since}" if isinstance(since, str) else ""
+        return (f"a merge from it{when} was not followed by `ts semantic record`, and the "
+                "Model has changed in ThoughtSpot since that merge read it: if that merge "
+                "was imported, the record predates the Model")
+    return None
+
+
+def mark_pending(path, fingerprint: str) -> bool:
+    """Mark the record at `path` as merged from and not yet recorded, holding
+    `fingerprint` (`model_fingerprint` of the export the merge read), so the next merge
+    can tell whether this merge's output may have been imported (`load_store`).
+    `ts semantic record` clears the mark: `save_store` writes a record without one.
+
+    Rewrites the record atomically, mode 0600, as `save_store` does, and returns True when
+    it wrote. Writes nothing, and returns False, for an absent, unreadable or misshapen
+    record (the merge was two-way, and the next one is too), for one already marked for
+    this export, and for one already found stale. Raises OSError when the rewrite fails;
+    the record is then as it was."""
+    path = Path(path)
+    try:
+        data = json.loads(path.read_text(encoding="utf-8"))
+    # Absent, unreadable, not UTF-8, not JSON: load_store ignores such a record too.
+    except Exception:  # noqa: BLE001
+        return False
+    if _shape_problem(data):
+        return False
+    stale = PENDING in data  # marked, and (below) the Model changed since: stale for good
+    if stale:
+        old = data[PENDING]
+        if isinstance(old, dict) and old.get("stale") is True:
+            return False
+        if _pending_problem(old, fingerprint) is None:
+            return False
+    data[PENDING] = {"since": _now(), "model_sha256": fingerprint, "stale": stale}
+    _write_atomic(path, json.dumps(data, indent=2, ensure_ascii=False) + "\n")
+    return True

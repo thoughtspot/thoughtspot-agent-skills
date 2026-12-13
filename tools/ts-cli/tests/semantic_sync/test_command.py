@@ -10,6 +10,7 @@ import copy
 import json
 import os
 import re
+import stat
 from pathlib import Path
 
 import pytest
@@ -674,3 +675,143 @@ def test_merge_lists_a_moved_source_table_as_a_decision(tmp_path):
     merged = yaml.safe_load((out / "merged.model.tml").read_text(encoding="utf-8"))
     assert next(t for t in merged["model"]["model_tables"]
                 if t["name"] == "ORDERS")["fqn"] == moved
+
+
+# --- a merge not followed by `ts semantic record` (PR #804 review, blocker 3) ---------------
+# The record was the last sync's build until the next record. A merge imported without one
+# left it behind the Model, and the next merge read ThoughtSpot's copy of that import as
+# ThoughtSpot's own edits. A merge now marks the record pending with a fingerprint of the
+# export it read; a later merge whose export differs merges two-way, and says why.
+
+def _imported_merge(out: Path) -> dict:
+    """ThoughtSpot's Model after importing `out`'s merged.model.tml."""
+    return yaml.safe_load((out / "merged.model.tml").read_text(encoding="utf-8"))
+
+
+def _without_customer_name(doc: dict) -> dict:
+    doc["model"]["columns"] = [c for c in doc["model"]["columns"]
+                               if c.get("column_id") != "CUSTOMERS::NAME"]
+    return doc
+
+
+def _described(doc: dict, text: str) -> dict:
+    _column(doc, "ORDERS::AMOUNT")["description"] = text
+    return doc
+
+
+def _pending(store_root: Path) -> dict | None:
+    return json.loads(store_path("dev", "Primary", MODEL_GUID).read_text(
+        encoding="utf-8")).get("pending")
+
+
+def test_a_column_readded_after_an_unrecorded_sync_is_a_decision(tmp_path, store_root):
+    # Review scenario 1. Sync 1 recorded a Model with Customer Name. Sync 2's source dropped
+    # it, mode a removed it, the import ran, the record did not. Sync 3's source adds it back.
+    # Read against sync 1's record, ThoughtSpot "deleted" it, so it stayed out unreported.
+    _ok(_record_create(tmp_path, _source_doc()))
+    _, second = _merge(tmp_path, _without_customer_name(_source_doc()),
+                       _imported(_source_doc()), *PROFILE, "--confirm-clear", mode="a",
+                       out="second")
+    assert (second / "merged.model.tml").exists()
+    result, out = _merge(tmp_path, _source_doc(), _imported_merge(second), *PROFILE,
+                         out="third")
+    report = _ok(result)
+    assert report["has_base"] is False
+    row = _row(report, "column:CUSTOMERS::NAME", "item")
+    assert row["needs_decision"] and row["result"] == "present"
+    assert row["origin"] == "unknown origin"
+    assert len(report["warnings"]) == 1
+    assert "not followed by `ts semantic record`" in report["warnings"][0]
+
+
+def test_a_source_description_after_an_unrecorded_sync_reads_unknown_origin_in_c(tmp_path):
+    # Review scenario 2. Sync 2 took the source's new description and was imported without
+    # a record. Against sync 1's record, mode c read that text as ThoughtSpot's own edit and
+    # kept it over sync 3's, calling it ThoughtSpot's. Two-way, it cannot tell, and says so.
+    _ok(_record_create(tmp_path, _source_doc()))
+    _, second = _merge(tmp_path, _described(_source_doc(), "Sync 2 text"),
+                       _imported(_source_doc()), *PROFILE, out="second")
+    assert _column(_imported_merge(second), "ORDERS::AMOUNT")["description"] == "Sync 2 text"
+    result, out = _merge(tmp_path, _described(_source_doc(), "Sync 3 text"),
+                         _imported_merge(second), *PROFILE, mode="c", out="third",
+                         run=msg_runner)
+    assert result.exit_code == 0, result.output
+    report = _read(out, "merge-report.json")
+    assert report["has_base"] is False
+    row = _row(report, AMOUNT, "description")
+    assert row["origin"] == "unknown origin" and row["origin"] != "thoughtspot"
+    assert report["warnings"] and "two-way" in result.output
+    assert "Warnings (1)" in result.output
+
+
+def test_a_rerun_of_the_merge_on_an_unchanged_model_keeps_the_base(tmp_path, store_root):
+    # the skill reruns 10U.1 after each override and detour; with no import between, the
+    # Model is unchanged, so the record is still the base
+    _ok(_record_create(tmp_path, _source_doc()))
+    current = _described(_imported(_source_doc()), "Edited in TS")
+    for out in ("first", "rerun", "rerun-2"):
+        result, _ = _merge(tmp_path, _source_doc(), current, *PROFILE, out=out)
+        report = _ok(result)
+        assert report["has_base"] is True and report["warnings"] == []
+        assert _row(report, AMOUNT, "description")["origin"] == "thoughtspot"
+    assert _pending(store_root)["stale"] is False
+
+
+def test_a_rerun_after_the_model_changed_stays_two_way_until_a_record(tmp_path, store_root):
+    _ok(_record_create(tmp_path, _source_doc()))
+    current = _imported(_source_doc())
+    _, first = _merge(tmp_path, _source_doc(), current, *PROFILE, out="first")
+    changed = _described(copy.deepcopy(current), "Edited after the merge")
+    assert _ok(_merge(tmp_path, _source_doc(), changed, *PROFILE, out="second")[0])[
+        "has_base"] is False
+    assert _pending(store_root)["stale"] is True
+    # back on the export the first merge read: still stale, since the record cannot know
+    # whether an import came and went
+    assert _ok(_merge(tmp_path, _source_doc(), current, *PROFILE, out="third")[0])[
+        "has_base"] is False
+    _ok(_record_next(first / "next-base.json"))
+    assert _pending(store_root) is None
+    report = _ok(_merge(tmp_path, _source_doc(), current, *PROFILE, out="fourth")[0])
+    assert report["has_base"] is True and report["warnings"] == []
+
+
+def test_a_merge_marks_the_store_record_it_read(tmp_path, store_root):
+    _ok(_record_create(tmp_path, _source_doc()))
+    path = store_path("dev", "Primary", MODEL_GUID)
+    before = json.loads(path.read_text(encoding="utf-8"))
+    _ok(_merge(tmp_path, _source_doc(), _imported(_source_doc()), *PROFILE)[0])
+    after = json.loads(path.read_text(encoding="utf-8"))
+    pending = after.pop("pending")
+    assert after == before  # the record itself is untouched
+    assert set(pending) == {"since", "model_sha256", "stale"} and pending["stale"] is False
+    assert stat.S_IMODE(path.stat().st_mode) == 0o600
+
+
+def test_a_base_file_is_never_marked(tmp_path, store_root):
+    _ok(_record_create(tmp_path, _source_doc()))
+    path = store_path("dev", "Primary", MODEL_GUID)
+    text = path.read_text(encoding="utf-8")
+    _ok(_merge(tmp_path, _source_doc(), _imported(_source_doc()), "--base", str(path))[0])
+    assert path.read_text(encoding="utf-8") == text
+
+
+def test_a_merge_that_cannot_mark_the_record_exits_1_and_writes_nothing(tmp_path,
+                                                                        monkeypatch):
+    import ts_cli.commands.semantic as semantic
+
+    def _refuse(path, fingerprint):
+        raise PermissionError(13, "Permission denied", str(path))
+
+    _ok(_record_create(tmp_path, _source_doc()))
+    monkeypatch.setattr(semantic, "mark_pending", _refuse)
+    result, out = _merge(tmp_path, _source_doc(), _imported(_source_doc()), *PROFILE,
+                         run=msg_runner)
+    assert result.exit_code == 1
+    assert "cannot mark the last-sync record" in result.output
+    assert "delete the record" in result.output and "Traceback" not in result.output
+    _assert_no_outputs(out)
+
+
+def test_a_merge_with_no_store_asked_for_writes_no_warning(tmp_path):
+    report = _ok(_merge(tmp_path, _source_doc(), _imported(_source_doc()))[0])
+    assert report["warnings"] == []

@@ -4028,7 +4028,16 @@ The merge carries the Spotter setting (`properties.spotter_config`) from the `--
 
 The base is the record `ts semantic record` saved at the last sync. With no base the
 merge is two-way, so who changed what cannot be told. A record whose Model guid differs
-from the current Model's is ignored, with a warning. When the current export has no Model
+from the current Model's is ignored, with a warning.
+
+With `--profile`/`--org`, the merge marks the record it looked up (`pending`, with a
+fingerprint of the `--current` Model, sorted-key JSON), and `ts semantic record` clears
+the mark. A later merge reads a marked record as its base only when its `--current` Model
+is the same, i.e. a rerun with no import between. Otherwise the merged Model may have
+been imported, and the record would read that import as ThoughtSpot's edits, so the merge
+is two-way and the report's `warnings` says why; the record stays ignored until the next
+record. A `--base` file is never marked. The mark cannot see a sync run on another
+machine: sync a Model from one machine, or delete the record after a sync from another. When the current export has no Model
 guid, there is nothing to check a record against: `--profile`/`--org` look nothing up,
 and `--base` is ignored with a warning.
 
@@ -4054,7 +4063,8 @@ Never import from `--output-dir` after exit 1.
 
 On stdout: `mode`, `has_base`, `needs_decision` and `changes` (rows with
 `base`, `current`, `proposed`, `result`, `origin` and `why`), `removals`, `errors`,
-`summary` and `pending_clears`. A removal is an item key, or `table:{key}` for a Table
+`warnings` (why a record asked for was ignored as stale; the console report lists them
+first), `summary` and `pending_clears`. A removal is an item key, or `table:{key}` for a Table
 mode a dropped. `pending_clears` lists the `{"item_key", "property"}` mode a keeps until
 `--confirm-clear`. The console report goes to stderr.
 
@@ -4074,7 +4084,8 @@ build that names no `fqn` for a table leaves ThoughtSpot's, with no row.
   - two columns sharing a display name;
   - a filter naming no column;
   - a join from a table the merged Model does not have;
-  - a merged Model that is not valid.
+  - a merged Model that is not valid;
+  - a store record that cannot be marked (fix it, or delete the record).
 - `2`: a usage error, such as a missing option. Nothing is printed on stdout.
 - `3`: every file written and the report printed, but `errors` is not empty. I.e. a formula references a formula id the merged Model lacks. Override or fix it before importing.
 
@@ -4149,7 +4160,8 @@ ts semantic record --proposed ./tml_out/ACME_SALES.model.tml --identity summary.
 #### The store file
 
 It writes `~/.claude/semantic-sync/{profile}/{org}/{model guid}.json`, mode 0600, and
-prints `{"store": "<path>"}`. Each directory it creates on that path is mode 0700; one
+prints `{"store": "<path>"}`. The new record carries no `pending` mark, so it clears the
+one the merge set. Each directory it creates on that path is mode 0700; one
 that already exists keeps its mode. An absolute `$TS_SEMANTIC_SYNC_HOME` replaces the root. It
 exits 1 and saves nothing in these cases:
 

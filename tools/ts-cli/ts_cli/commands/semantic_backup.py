@@ -1,7 +1,7 @@
 """`ts semantic backup`: before the update import, keep a dated copy of the Model the
 import overwrites and, with `--fresh`, check it has not changed in ThoughtSpot since the
 merge read it. Registered on `semantic.app` at import, as `load_databricks` registers on
-`load.app`, so `commands/semantic.py` stays under the file-size line.
+`load.app`, so `commands/semantic.py` does not grow.
 
 Offline: it reads exports the skill took with `ts tml export {guid} --fqn --associated
 --parse` and writes files; it calls nothing. Logic in `semantic_sync/backup.py`.

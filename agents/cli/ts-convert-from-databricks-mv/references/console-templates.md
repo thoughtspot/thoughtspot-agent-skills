@@ -83,6 +83,7 @@ wrote it to stderr, between the header and the prompt.
 Update to import: {model_name} ({guid})
 Source: {catalog}.{schema}.{view_name} (Databricks Metric View v{version})
 Mode: {mode}   Base: {"last sync recorded" if has_base else "none: two-way merge"}
+{for each warnings entry: "⚠ " + entry}
 Summary: {summary.needs_decision} need a decision, {summary.changes} change(s),
          {summary.removals} removal(s), {summary.errors} error(s)
 

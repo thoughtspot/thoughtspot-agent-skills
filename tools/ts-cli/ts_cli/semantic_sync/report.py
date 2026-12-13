@@ -51,6 +51,8 @@ class Report:
     # current item keys not merged, and `table:{key}` for each table mode a dropped
     removals: list[str] = field(default_factory=list)
     errors: list[str] = field(default_factory=list)  # what the import would reject
+    # why the merge is two-way when a base was asked for, i.e. a stale last-sync record
+    warnings: list[str] = field(default_factory=list)
 
     def needs_decision(self) -> list[Row]:
         return [r for r in self.rows if r.needs_decision]
@@ -72,17 +74,20 @@ class Report:
             "changes": [r.to_json() for r in changes],
             "removals": list(self.removals),
             "errors": list(self.errors),
+            "warnings": list(self.warnings),
             "summary": {"needs_decision": len(decisions), "changes": len(changes),
                         "removals": len(self.removals), "errors": len(self.errors)},
         }
 
     def render_console(self) -> str:
-        """Needs a decision first, then the other changes, each grouped by item; then
-        removals and errors."""
+        """Warnings, if any, then Needs a decision, then the other changes, each grouped
+        by item; then removals and errors."""
         base = "with a base" if self.has_base else (
             "no base: who changed what cannot be told, so differences read "
             "\"unknown origin\"")
         lines = [f"Semantic merge: mode {self.mode}, {base}", ""]
+        if self.warnings:
+            lines += _list_section("Warnings", self.warnings)
         lines += _section("Needs a decision", self.needs_decision())
         lines += _section("Changes", self.changes())
         lines += _list_section("Removals", self.removals)

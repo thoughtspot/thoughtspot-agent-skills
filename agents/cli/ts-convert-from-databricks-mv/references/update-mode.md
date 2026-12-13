@@ -145,6 +145,18 @@ It lives at `~/.claude/semantic-sync/{profile}/{org}/{model_guid}.json`, on this
 With no base the merge is two-way, and the report says "unknown origin" on each row.
 This happens on the first resync of a Model built before update mode, or on another machine.
 A lost base does not block a sync.
+
+A record older than the Model would be worse than none: the next merge would read the last import as ThoughtSpot's own edits.
+So `ts semantic merge` marks the record it read as merged from, with a fingerprint of the 10U.1 export, and `ts semantic record` clears the mark.
+A rerun of the merge on the same Model, i.e. after an override, still has the base.
+Once the Model differs from that export, the merged Model may have been imported, so the merge ignores the record, merges two-way and lists why under `warnings`.
+The record stays ignored until `ts semantic record` replaces it.
+A Model changed in ThoughtSpot between two merges of one sync, i.e. a column `/ts-dependency-manager` removed in 10U.4, also makes the rest of that sync two-way: the merge cannot tell that change from an import.
+A merge that cannot write the mark exits 1 and writes nothing; fix the cause, or delete the record.
+
+The mark cannot see another machine.
+Machine B has no record, so its merge is two-way, but machine A's record then predates B's import, and A's next merge would read that import as ThoughtSpot's edits.
+Sync each Model from one machine; after a sync from another, delete this machine's record before syncing from here (the path `ts semantic record` printed).
 In mode b, "Needs a decision" then lists every ThoughtSpot value Databricks overwrites.
 Tell the user they can rerun with mode c to keep those values.
 

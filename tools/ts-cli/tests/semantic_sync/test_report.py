@@ -32,7 +32,8 @@ def _report() -> Report:
 def test_to_json_keys_and_counts():
     out = _report().to_json()
     assert set(out) == {"mode", "has_base", "needs_decision", "changes", "removals",
-                        "errors", "summary"}
+                        "errors", "warnings", "summary"}
+    assert out["warnings"] == []
     assert (out["mode"], out["has_base"]) == ("b", True)
     assert [r["property"] for r in out["needs_decision"]] == ["description"]
     assert [r["property"] for r in out["changes"]] == ["item", "properties.synonyms"]
@@ -88,3 +89,19 @@ def test_render_console_lists_errors_and_says_when_there_is_no_base():
     text = rep.render_console()
     assert "no base" in text
     assert "formula 'Share' references [formula_Revenue]" in text
+
+
+def test_warnings_lead_the_console_report_and_the_json():
+    report = _report()
+    report.warnings = ["ignoring the last-sync record at /tmp/x.json: stale"]
+    out = report.to_json()
+    assert out["warnings"] == report.warnings
+    assert "warnings" not in out["summary"]
+    text = report.render_console()
+    assert "Warnings (1)" in text
+    assert text.index("Warnings (1)") < text.index("Needs a decision")
+    assert "  - ignoring the last-sync record at /tmp/x.json: stale" in text
+
+
+def test_no_warnings_section_without_warnings():
+    assert "Warnings" not in _report().render_console()
