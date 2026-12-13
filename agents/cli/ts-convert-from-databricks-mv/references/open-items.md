@@ -169,8 +169,10 @@ re-check that the Model was unchanged since the merge read it. Step 11's update 
 re-exports the Model, runs `ts semantic backup` (offline: it compares the two exports'
 Model TML and keeps the one the merge read under `{work}/backups/`), and imports the merged
 Model alone with `--policy ALL_OR_NONE`. `references/update-mode.md` "Undo an update
-import" gives the restore: `ts tml import` of the backup's `.model.tml` with
-`--no-create-new`.
+import" gives the restore: a fresh export backed up first, a dependency preview of each
+column it removes, a lint, then `ts tml import` of the backup's `.model.tml` with
+`--no-create-new --policy ALL_OR_NONE`. A files-only sync imports by the same checks
+(`import-steps.md`, written by the merge).
 
 What is tested: the command's compare, file names and refusals, offline
 (`tools/ts-cli/tests/semantic_sync/test_backup.py`).
@@ -186,3 +188,5 @@ What is not, and needs a live dry-run on a scratch Model before this item closes
 3. **`--policy ALL_OR_NONE` on the in-place update.** Open item #2 verified the update
    import with the default `PARTIAL`; check that `ALL_OR_NONE` updates the Model the same
    way and leaves it unchanged when the import is refused.
+
+The live restore dry-run is deferred until the user approves a live run (2026-12-13).

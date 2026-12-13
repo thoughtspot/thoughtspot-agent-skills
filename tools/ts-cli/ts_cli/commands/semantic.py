@@ -5,7 +5,9 @@ neither imports anything; the skill imports the merged Model after review.
 merge: the source's proposed Model (a build-model `.model.tml`), its source identity and
 ThoughtSpot's current Model (`ts tml export {guid} --fqn --associated --parse`) are merged
 under master mode a, b or c, against the base from the last-sync store when there is one.
-Five files go to --output-dir, the report JSON to stdout and the console report to stderr.
+Six files go to --output-dir, the report JSON to stdout and the console report to stderr:
+the sixth, import-steps.md, tells whoever imports merged.model.tml later how to do it with
+the checks the skill's own import makes (`semantic_sync/import_steps.py`).
 
 record: once the import has succeeded, saves the source's proposed bundle as the base for
 the next merge (`semantic_sync/store.py`), never a ThoughtSpot export: a base taken from
@@ -27,6 +29,7 @@ import typer
 import yaml
 
 from ts_cli.commands.tml import parse_edoc
+from ts_cli.semantic_sync import import_steps
 from ts_cli.semantic_sync.bundle import Bundle, build_bundle, bundle_from_export, bundle_from_tml
 from ts_cli.semantic_sync.merge import TAKES, merge_bundles, rewrite_formula_ids
 from ts_cli.semantic_sync.resolve import MODES
@@ -42,7 +45,7 @@ app = typer.Typer(
 EXIT_FAILED = 1
 EXIT_REPORT_ERRORS = 3
 OUTPUTS = ("merged.model.tml", "merged-instructions.json", "merge-report.json",
-           "merged-identity.json", "next-base.json")
+           "merged-identity.json", "next-base.json", import_steps.FILE_NAME)
 
 NEXT_BASE_SCHEMA = 1
 _NEXT_BASE_KEYS = ("source", "proposed_tml", "instructions", "identity")
@@ -351,13 +354,15 @@ def merge(
         False, "--confirm-clear",
         help="Mode a: clear the values the report lists in pending_clears. Without it they "
              "are kept."),
-    output_dir: str = typer.Option(..., "--output-dir", help="Where the five files go."),
+    output_dir: str = typer.Option(..., "--output-dir", help="Where the six files go."),
 ) -> None:
     """Merge the source's proposed Model into ThoughtSpot's current Model. Offline.
 
     Removes an earlier merge's files from --output-dir, then writes merged.model.tml (to
-    lint and import), merged-instructions.json, merge-report.json, merged-identity.json
-    and next-base.json (for `ts semantic record --next-base` once the import succeeds).
+    lint and import), merged-instructions.json, merge-report.json, merged-identity.json,
+    next-base.json (for `ts semantic record --next-base` once the import succeeds) and
+    import-steps.md (how to import the folder later, with the re-check, the backup and
+    the record).
     Prints the report JSON to stdout and the console report to stderr. With neither
     --profile/--org nor --base, or no usable record, the merge is two-way.
 
@@ -365,7 +370,7 @@ def merge(
     attempted, and no `ts semantic record` since) is never the base: the merge is two-way
     and the report's `warnings` says why.
 
-    Exit codes: 0, merged. 1, none of the five files written: an unreadable input, an
+    Exit codes: 0, merged. 1, none of the six files written: an unreadable input, an
     unknown --source or --mode, an identity that does not name every formula, a merge
     error (two columns sharing a display name, a filter naming no column, an override
     naming no row), told in one line on stderr. 2, a usage error (a missing or unknown
@@ -396,6 +401,9 @@ def merge(
         "merge-report.json": report_text,
         "merged-identity.json": _json_text(merged_identity),
         "next-base.json": _json_text(_next_base(inputs, merged_identity, source)),
+        import_steps.FILE_NAME: import_steps.render_import_steps(
+            output_dir=Path(output_dir), current=Path(current), guid=inputs.current.guid,
+            profile=profile, org=org, errors=len(report.errors)),
     })
     typer.echo(report_text, nl=False)
     typer.echo(report.render_console(), err=True, nl=False)

@@ -236,6 +236,23 @@ def test_an_unwritable_backup_dir_exits_1_leaving_no_file(tmp_path):
     assert list(backups.iterdir()) == []
 
 
+@pytest.mark.parametrize("where", ("a file", "under a file"))
+def test_a_backup_dir_that_cannot_be_created_exits_1_in_one_line(tmp_path, where):
+    # PR #804 re-review nit: the mkdir ran outside the error handling, so this was a
+    # FileExistsError / NotADirectoryError traceback, not the one-line failure
+    blocker = tmp_path / "backups"
+    blocker.write_text("not a directory", encoding="utf-8")
+    target = blocker if where == "a file" else blocker / "inner"
+    args = ["semantic", "backup", "--export",
+            str(_file(tmp_path / "in" / "current.json", _export())), "--model-guid",
+            MODEL_GUID, *SCOPE, "--backup-dir", str(target)]
+    result = msg_runner.invoke(app, args)
+    assert result.exit_code == 1, result.output
+    assert "cannot create --backup-dir" in result.output
+    assert "Traceback" not in result.output and len(result.output.strip().splitlines()) == 1
+    assert blocker.read_text(encoding="utf-8") == "not a directory"
+
+
 # --- the last-sync record is marked "import attempted" (PR #804 re-review, blocker 1) -------
 # The mark moved from the merge to the import: backup runs just before every update import,
 # so it marks the record; `ts semantic record` clears it after a successful import.

@@ -142,6 +142,18 @@ def _check_update_backup():
     assert "## Undo an update import" in undo, "update-mode.md says nothing on undoing an import"
     assert ".model.tml\" --no-create-new" in undo and "ts semantic backup --export" in undo, \
         "update-mode.md does not give the restore commands"
+    restore = undo.split("## Undo an update import", 1)[1].split("\n## ", 1)[0]
+    # PR #804 re-review, item 2: the restore is an update import, with Step 11's guards
+    for needle in ('> "{work}/pre-restore.json"', '--export "{work}/pre-restore.json"',
+                   "cascade-preview", "ts tml lint --file", "--policy ALL_OR_NONE",
+                   "never edit the backup", "#r1--"):
+        assert needle in restore, f"update-mode.md's restore does not say {needle!r}"
+    assert restore.index("pre-restore.json") < restore.index("ts tml import"), \
+        "the restore imports before it backs up the Model it replaces"
+    files_only = _procedure().split("#### 10U.6", 1)[1].split("\n### ", 1)[0]
+    for needle in ("./merged/import-steps.md", "--fresh", "--policy ALL_OR_NONE",
+                   "ts semantic record"):
+        assert needle in files_only, f"the files-only exit does not say {needle!r}"
     assert "Step 11 — Update import backup" in _reference("console-templates.md"), \
         "console-templates.md has no template naming the backup"
 

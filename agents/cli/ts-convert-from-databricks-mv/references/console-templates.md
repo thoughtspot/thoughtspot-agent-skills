@@ -121,7 +121,7 @@ Mode a only, before --confirm-clear:
 Override a row:  {item key} {property} current|proposed
 Confirm clears:  confirm   (mode a only)
 Done:            done      — import the merged Model
-Files only:      file      — keep ./merged/merged.model.tml, import nothing
+Files only:      file      — import nothing; ./merged/import-steps.md says how to import later
 ```
 
 ---
@@ -136,8 +136,7 @@ Backup before import: {model_name} ({guid})
   Model:    {backup.model_tml}
   Export:   {backup.export}
   Record:   {"marked import attempted, until Step 11b records the sync" if record.marked else "none to mark"}
-  To undo the import:
-    ts tml import --file "{backup.model_tml}" --no-create-new --policy ALL_OR_NONE --profile {profile}
+  To undo the import: update-mode.md "Undo an update import" (back up, check, lint, then import)
 ```
 
 On exit 3:

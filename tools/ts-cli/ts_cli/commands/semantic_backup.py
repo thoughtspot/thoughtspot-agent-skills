@@ -61,7 +61,10 @@ def _write_new(path: Path, data: bytes) -> None:
 
 def _write_backup(out_dir: Path, guid: str, export_raw: bytes, doc: dict) -> list[Path]:
     """Both files under names no earlier backup holds; neither left on a failure."""
-    out_dir.mkdir(parents=True, exist_ok=True)
+    try:
+        out_dir.mkdir(parents=True, exist_ok=True)
+    except OSError as exc:  # a file in the way, or a parent that cannot be written
+        _fail(f"cannot create --backup-dir {out_dir}: {exc}")
     now = datetime.now(timezone.utc)
     for attempt in range(100):
         names = backup_names(_segment(guid), now, attempt)

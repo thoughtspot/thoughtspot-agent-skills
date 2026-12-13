@@ -31,7 +31,7 @@ AMOUNT = "column:ORDERS::AMOUNT"
 COUNT_ID = "formula_Order Count"
 PER_ORDER_ID = "formula_Amount per Order"
 OUTPUTS = ("merged.model.tml", "merged-instructions.json", "merge-report.json",
-           "merged-identity.json", "next-base.json")
+           "merged-identity.json", "next-base.json", "import-steps.md")
 F = {"column": ["MV Filter"], "oper": "in", "values": ["true"]}
 SCOPED = dict(F, apply_on_tables=["ORDERS"])  # ThoughtSpot scoped the source's filter
 
@@ -672,6 +672,94 @@ def test_record_rejects_a_file_that_is_not_a_next_base(tmp_path):
                           run=msg_runner)
     assert result.exit_code == 1
     assert "--next-base" in result.output
+
+
+# --- import-steps.md: a files-only sync imported later (PR #804 re-review, item 2) ----------
+# The files-only exit kept merged.model.tml "for manual import" with none of Step 11's
+# guards. The merge now writes, beside it, the steps a later importer follows.
+
+def _steps(out: Path) -> str:
+    return (out / "import-steps.md").read_text(encoding="utf-8")
+
+
+def _commands(text: str) -> list[str]:
+    """Each shell command in the steps, continuation lines joined."""
+    lines, out = text.splitlines(), []
+    for line in lines:
+        if line.startswith("       ts ") or (out and out[-1].endswith("\\")
+                                              and line.startswith("         ")):
+            if out and out[-1].endswith("\\"):
+                out[-1] = out[-1][:-1] + line.strip()
+            else:
+                out.append(line.strip())
+    return out
+
+
+def test_the_steps_guard_a_later_import_in_order(tmp_path):
+    result, out = _merge(tmp_path, _source_doc(), _imported(_source_doc()), *PROFILE)
+    _ok(result)
+    commands = _commands(_steps(out))
+    current = str((tmp_path / "merged-in" / "current.json").resolve())
+    fresh = str((tmp_path / "merged-in" / "pre-import.json").resolve())
+    merged = str((out / "merged.model.tml").resolve())
+    assert [c.split()[1:3] for c in commands] == [
+        ["tml", "export"], ["semantic", "backup"], ["tml", "lint"], ["tml", "import"],
+        ["semantic", "record"]]
+    export, backup, lint, imp, record = commands
+    assert export.startswith(f"ts tml export {MODEL_GUID} --fqn --associated --parse")
+    assert export.endswith(f"--profile dev > {fresh}")
+    assert backup == (f"ts semantic backup --export {current} --fresh {fresh} --model-guid "
+                      f"{MODEL_GUID} --profile dev --org Primary --backup-dir "
+                      f"{(tmp_path / 'merged-in' / 'backups').resolve()}")
+    assert lint == f"ts tml lint --file {merged}"
+    assert imp == (f"ts tml import --file {merged} --no-create-new --policy ALL_OR_NONE "
+                   "--profile dev")
+    assert record.startswith(f"ts semantic record --next-base "
+                             f"{(out / 'next-base.json').resolve()} --model-guid {MODEL_GUID}"
+                             " --profile dev --org Primary --source-name")
+    text = _steps(out)
+    assert "Exit 3" in text and "Import nothing" in text
+    assert "Only after a successful import" in text
+    assert "Do not import" not in text and "{profile}" not in text
+
+
+def test_the_steps_run_as_shell_commands(tmp_path):
+    # a path with a space and a quote, and an Org with a space, stay one argument each
+    import shlex
+    odd = tmp_path / "it's a dir"
+    result, out = _merge(odd, _source_doc(), _imported(_source_doc()), "--profile", "dev",
+                         "--org", "Sales Org", out="out dir")
+    _ok(result)
+    _, backup, *_ = _commands(_steps(out))
+    argv = shlex.split(backup)
+    assert argv[argv.index("--export") + 1] == str((odd / "out dir-in" / "current.json").resolve())
+    assert argv[argv.index("--org") + 1] == "Sales Org"
+
+
+def test_the_steps_leave_placeholders_for_what_the_merge_was_not_given(tmp_path):
+    result, out = _merge(tmp_path, _source_doc(), _imported(_source_doc()))
+    _ok(result)
+    text = _steps(out)
+    assert "--profile {profile}" in text and "--org {org}" in text
+    assert "Replace each `{placeholder}`" in text and "--source-name {source name}" in text
+
+
+def test_the_steps_say_not_to_import_a_merge_with_errors(tmp_path):
+    proposed = _formula_doc([{"id": "formula_A", "name": "A",
+                              "expr": "sum ( [ORDERS::AMOUNT] ) / [formula_Gone]"}], guid=None)
+    result, out = _merge(tmp_path, proposed, _imported(_source_doc()), *PROFILE,
+                         identity={"source": "databricks", "formulas": {"formula_A": "a"},
+                                   "columns": {}})
+    assert result.exit_code == 3, result.output
+    assert _steps(out).startswith("# Import merged.model.tml later\n\n**Do not import")
+
+
+def test_a_failed_merge_leaves_no_import_steps(tmp_path):
+    _ok(_merge(tmp_path, _source_doc(), _imported(_source_doc()))[0])
+    result, out = _merge(tmp_path, _source_doc(), _imported(_source_doc()), "--mode", "x",
+                         run=msg_runner)
+    assert result.exit_code in (1, 2)
+    assert not (out / "import-steps.md").exists()
 
 
 # --- a moved source table (PR #804 review, blocker 1) --------------------------------------

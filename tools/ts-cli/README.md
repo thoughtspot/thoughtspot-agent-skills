@@ -4013,7 +4013,7 @@ ts semantic merge \
 | `--instructions-current`, `--instructions-proposed` | no | Spotter instructions, each a JSON list of strings. The merge carries `--instructions-current` unchanged in every mode; `--instructions-proposed` only goes into `next-base.json` |
 | `--overrides` | no | A JSON list of `{"item_key", "property", "take"}`: `item_key` and `property` strings, `take` being `current` or `proposed`; one per report row decided |
 | `--confirm-clear` | no | Mode a: clear the values listed in `pending_clears`. Without it they are kept |
-| `--output-dir` | yes | Where the five output files go |
+| `--output-dir` | yes | Where the six output files go |
 
 #### Master modes
 
@@ -4056,10 +4056,11 @@ In `--output-dir`:
 | `merge-report.json` | The report, as printed on stdout |
 | `merged-identity.json` | `{source name: formula id}`, the identity `next-base.json` carries. An entry can name a formula the merged Model lacks, such as one deleted in ThoughtSpot that mode b did not add back |
 | `next-base.json` | The base `ts semantic record --next-base` saves once the import succeeds |
+| `import-steps.md` | For whoever imports this folder later: export again, `ts semantic backup --fresh` against `--current` (stop on exit 3), lint, `ts tml import --no-create-new --policy ALL_OR_NONE`, then `ts semantic record`. Paths are absolute; a value the merge was not given, such as `--profile`, `--org` or the source's name, stays a `{placeholder}`. With report errors it opens with "Do not import" |
 
-Before it reads any input, the merge removes these five files if an earlier merge left
+Before it reads any input, the merge removes these six files if an earlier merge left
 them in `--output-dir`. It writes each to a temporary name, then renames them into place.
-If writing fails part-way, it removes what it wrote. So exit 1 leaves none of the five
+If writing fails part-way, it removes what it wrote. So exit 1 leaves none of the six
 files, unless one cannot be removed: then the merge still exits 1, and that file stays.
 Never import from `--output-dir` after exit 1.
 
@@ -4081,7 +4082,7 @@ build that names no `fqn` for a table leaves ThoughtSpot's, with no row.
 #### Exit codes
 
 - `0`: merged.
-- `1`: none of the five files written. The cause is told in one line on stderr:
+- `1`: none of the six files written. The cause is told in one line on stderr:
   - an unreadable input, or an unknown `--source` or `--mode`;
   - an identity that does not name every formula;
   - a malformed `--overrides`, or an override naming no row or a table's `item` row;
@@ -4119,8 +4120,10 @@ record, and prints `{"model_guid", "checked", "changed": false, "backup": {"expo
 record, or it was already marked. The two files:
 
 - `{guid}-{stamp}.export.json`: the `--export` file, byte for byte;
-- `{guid}-{stamp}.model.tml`: its Model, guid at the root, ready for
-  `ts tml import --file ... --no-create-new` to put the Model back.
+- `{guid}-{stamp}.model.tml`: its Model, guid at the root: what a restore imports with
+  `--no-create-new --policy ALL_OR_NONE`. A restore is an update import too, so back up
+  the Model it replaces first (ts-convert-from-databricks-mv, `update-mode.md`, "Undo an
+  update import").
 
 `{stamp}` is the time in UTC, `YYYYMMDDTHHMMSSZ`; a second backup in the same second
 takes `-1`, then `-2`. It never overwrites a file.
@@ -4129,8 +4132,8 @@ Exit codes:
 
 - `0`: the backup is written and the record marked.
 - `1`: nothing written, nothing marked. An unreadable export; one that does not hold
-  exactly one Model, or holds another Model than `--model-guid`; a backup that cannot be
-  written; or a record that cannot be marked (the backup is removed: do not import; fix
+  exactly one Model, or holds another Model than `--model-guid`; a `--backup-dir` that
+  cannot be created, or a backup that cannot be written; or a record that cannot be marked (the backup is removed: do not import; fix
   the store, or delete the record, and the next merge is two-way).
 - `2`: a usage error.
 - `3`: nothing written, nothing marked. The `--fresh` Model differs from the `--export` one. stdout names

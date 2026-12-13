@@ -62,7 +62,8 @@ The merge carries the Spotter setting from the export it read, unchanged, in eve
 It ignores the source's value and lists no row.
 So the merged TML holds `properties.spotter_config` as 10U.1's export had it, or none if that export had none.
 
-The import applies the merged TML, so a Spotter change made in ThoughtSpot after the 10U.1 export is undone.
+A Spotter change made in ThoughtSpot after the 10U.1 export is not undone: Step 11's re-check finds the changed Model and stops (exit 3), and the merge runs again from a new export.
+A files-only sync imported later runs the same re-check (`import-steps.md`, [Step 10U.6](../SKILL.md#10u6-collect-overrides)).
 To change Spotter, change it in ThoughtSpot after the import, or before the 10U.1 export.
 Decided 2026-12-10: an import without `spotter_config` turns Spotter on, so the merge never clears it.
 
@@ -127,15 +128,36 @@ Before the import, Step 11 checks that the Model is unchanged since 10U.1's expo
 - `{guid}-{stamp}.export.json`: the whole `--associated` export, as the merge read it.
 - `{guid}-{stamp}.model.tml`: its Model alone, with the guid at the root.
 
-To put the Model back as it was, import the `.model.tml` in place:
+A restore is an update import too: it replaces the Model as it is now, edits made since the import included.
+So it gets Step 11's guards, in this order:
 
-```bash
-ts tml import --file "{work}/backups/{guid}-{stamp}.model.tml" --no-create-new \
-  --policy ALL_OR_NONE --profile {profile}
-```
+1. **Back up the Model the restore replaces.** Export it again and keep that export:
+
+   ```bash
+   ts tml export {guid} --fqn --associated --parse --profile {profile} > "{work}/pre-restore.json"
+   ts semantic backup --export "{work}/pre-restore.json" --model-guid {guid} --profile {profile} \
+     --org {org} --backup-dir "{work}/backups"
+   ```
+
+   Exit 1: stop and show the stderr line. Show the user what they lose: the edits since the import are in `pre-restore.json`, not in the backup.
+2. **Check each column the restore removes.** These are the columns the update added: a `columns[]` entry in `pre-restore.json`'s Model whose `column_id` or `formula_id` the backup's `.model.tml` lacks, and a second column showing a formula the backup lacks.
+   Run [10U.4](../SKILL.md#10u4-check-each-removal-for-dependants)'s `ts dependency cascade-preview` on each, and read the result with its table.
+   Restore only when each is checked with no dependants, or the user accepts what depends on it.
+3. **Lint:** `ts tml lint --file "{work}/backups/{guid}-{stamp}.model.tml"`. Do not import until it reports `"clean": true`.
+4. **Import** the backup in place, all or nothing:
+
+   ```bash
+   ts tml import --file "{work}/backups/{guid}-{stamp}.model.tml" --no-create-new \
+     --policy ALL_OR_NONE --profile {profile}
+   ```
+
+5. **If ThoughtSpot refuses the restore, never edit the backup to make it import.** Stop and show the error.
+   An edited backup is no longer the Model being put back, and a formula changed to import changes what it means ([R1](../../../shared/schemas/ts-model-conversion-invariants.md#r1--a-formula-whose-meaning-differs-from-the-source-is-approved-before-import)).
+
+Step 1 also marks the sync record "import attempted", so the next merge is two-way, even if `ts semantic record` ran after the import being undone; no record needs deleting.
 
 An export with no `.model.tml` beside it, i.e. one taken by hand with `ts tml export {guid} --fqn --associated --parse`, holds the Model inside a JSON array.
-Write it out first: `--fresh` left out, the command checks nothing and writes both files.
+Write it out first: `--fresh` left out, the command checks nothing and writes both files (and marks the record).
 
 ```bash
 ts semantic backup --export "{that export}" --model-guid {guid} --profile {profile} --org {org} \
@@ -144,8 +166,6 @@ ts semantic backup --export "{that export}" --model-guid {guid} --profile {profi
 
 A restore puts back the Model only.
 A Table Step 8 created stays, and so does a change `/ts-dependency-manager` made in 10U.4; that skill keeps its own backup.
-If `ts semantic record` ran after the import being undone, its record describes the Model the restore replaced.
-Delete that record (the path `ts semantic record` printed); the next merge is then two-way.
 
 ## The base, and a first resync without one
 

@@ -6,7 +6,7 @@ Skill-level changes are tracked in each skill's own `## Changelog` section.
 ---
 
 ## 2026-12-10
-- feat: `ts semantic merge` merges a re-converted Model into the one in ThoughtSpot instead of replacing it
+- feat: `ts semantic merge` merges a re-converted Model into the one in ThoughtSpot instead of replacing it. Beside the merged Model it writes `import-steps.md`, so a files-only sync imported later gets the same re-check, backup, all-or-nothing import and record as the skill's own import
 - feat: the merge compares three versions: the source's new build, ThoughtSpot's current Model and the last sync's build
 - feat: master mode b, the default, keeps ThoughtSpot's edits to what the source does not supply. In mode c, ThoughtSpot's value wins where it changed one since the last sync (every difference, without a base); the source fills the rest, a value deleted in ThoughtSpot included. Synonyms take the union in modes b and c
 - feat: mode a replaces ThoughtSpot's edits to what the source defines and removes the columns, formulas and joins it lacks. It clears a value the source cannot supply only after `--confirm-clear`, and keeps the Model's parameters, `is_bypass_rls` and Spotter settings
