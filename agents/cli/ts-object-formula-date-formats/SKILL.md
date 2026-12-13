@@ -104,7 +104,8 @@ Start with the summary keys:
   `unknown_warehouse` counts (Step 5).
 - `corrected_tml`, `rewrite_errors` and `validation_failures`.
 
-Then show `{dir}/report.md`. Its sections run in rating order, `wrong-values` first. A
+Then show `{dir}/report.md`. Its header names what no run reads (Step 5). Its sections
+run in rating order, `wrong-values` first. A
 rating section holds only the findings with a replacement; a finding with none, whatever
 its rating, is under "Review by hand" with its rating beside it. So "fix these first"
 covers the `wrong-values` rows in "Review by hand" too.

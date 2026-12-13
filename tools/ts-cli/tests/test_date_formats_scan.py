@@ -1341,6 +1341,18 @@ def test_a_markdown_parser_finds_no_link_a_cluster_value_made(value):
     assert _md_links(render_report(_poison(result, value))) == []   # url=None: none of ours
 
 
+@pytest.mark.parametrize("kinds", [ALL, LOGICAL])
+def test_report_header_names_what_the_scan_never_reads(kinds):
+    _, result = _scan(kinds=kinds)
+    report = render_report(result)
+    header = report[:report.index("\n## ")]
+    line = next(x for x in header.splitlines() if x.startswith("- Never read"))
+    for part in ("hidden and auto-created objects", "row-level-security rule expressions "
+                 "(BL-724)", "Liveboard visualizations with no `id`",
+                 "SQL pass-through formulas"):
+        assert part in line
+
+
 def test_report_keeps_its_own_links():
     _, result = _scan()
     assert f"[Top Months]({BASE}/#/data/tables/{SALES})" in render_report(result)

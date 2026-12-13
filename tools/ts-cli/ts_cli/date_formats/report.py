@@ -2,8 +2,8 @@
 
 The header names the Org scanned (its session's `current_org`, or says it is unknown),
 the run's scope (a full run or not: a scoped run is never proof), what a total of 0 needs
-to be proof, and whether the scan is complete: nothing skipped, no gap (scan.py), and
-every row's warehouses read in full (`gap_count`). Then a section per rating in
+to be proof, whether the scan is complete: nothing skipped, no gap (scan.py), and every
+row's warehouses read in full (`gap_count`), and what no run reads (`_NEVER_READ`). Then a section per rating in
 `RATING_ORDER` holding the BigQuery findings that have a replacement, worst first; then
 the findings to review by hand, the format arguments the scan cannot check, the findings
 on other warehouses (information only), the objects it skipped, and ThoughtSpot's own
@@ -138,6 +138,11 @@ def _counts(result: dict) -> str:
             f"(export or Set listing failed): {n['system_unreadable']}")
 
 
+# What no run reads, so what no count in the report covers (scan.py's module docstring).
+_NEVER_READ = ("- Never read, so in no count here: hidden and auto-created objects, Table "
+               "row-level-security rule expressions (BL-724), Liveboard visualizations with "
+               "no `id`, and SQL pass-through formulas (`sql_*_op`).")
+
 _PROOF = ("A total of 0 proves the clean-up is done only with all of: a full run (every "
           "type, no GUID), one such run in every Org that has BigQuery connections (a run "
           "reads one Org), Complete yes, and every not-checkable row checked by hand.")
@@ -172,6 +177,7 @@ def _header(result: dict) -> List[str]:
         lines.append("- Objects scanned: " + ", ".join(
             f"{n} {_KIND_LABEL.get(k, _text(k))}{'' if n == 1 else 's'}"
             for k, n in scanned.items()))
+    lines.append(_NEVER_READ)
     notes = ([result["version_note"]] if result.get("version_note") else []) \
         + list(result.get("notes") or [])
     return lines + [""] + [f"> Note: {_text(n)}" for n in notes] + ([""] if notes else [])

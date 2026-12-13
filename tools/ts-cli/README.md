@@ -6191,8 +6191,8 @@ What the scan does not read, even when complete:
 
 **Files in `--out`:** `findings.json` (the full result: every row under `findings`,
 `information_only` and `not_checkable`, `skipped`, `system_unreadable`, `objects`),
-`report.md` (the Org, the cluster version, whether the scan is complete, a section per
-rating, then review by hand, not checkable, information only, skipped and system objects
-not read), and `tml/<kind>-<guid>.tml` with a `.diff`
+`report.md` (the Org, the cluster version, whether the scan is complete, what no run
+reads, a section per rating, then review by hand, not checkable, information only,
+skipped and system objects not read), and `tml/<kind>-<guid>.tml` with a `.diff`
 for each object it could correct. A rerun deletes the corrected TML files the previous
 `findings.json` listed before writing.
