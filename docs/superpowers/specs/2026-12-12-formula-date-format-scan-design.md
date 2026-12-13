@@ -167,6 +167,13 @@ ts formula date-formats --profile <name> [--org <id>] [--type MODEL,WORKSHEET,VI
    worse case, with a `version_note` saying so; `breaks-on-upgrade` means older than
    26.10, and only for a format with a replacement: a `review-by-hand` format was wrong
    before the change too, so it keeps `wrong-values` or `query-fails` on any release.)*
+   *(Amended again 2026-12-13, re-review: that holds only for a `review-by-hand` format
+   that was wrong before the change whatever its letters mean (a run such as `MM`, `HH` or
+   `yy`, the `m` of `%%m`, a lone `%`, an `mm` after an hour), or that the old rewrite left
+   as it was. One whose leftover letters may be literal text (`'FY yyyy'` became
+   `'FY %Y'`, correct if `FY` is text) is rated `breaks-on-upgrade-maybe-wrong-today` on
+   a cluster older than 26.10: breaks on upgrade; wrong today too only if its leftover
+   letters were meant as date parts.)*
 
 ### Skill
 

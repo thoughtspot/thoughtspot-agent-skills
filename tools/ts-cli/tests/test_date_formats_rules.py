@@ -105,9 +105,11 @@ def test_rate_unknown_function_refused():
 def test_rating_order_covers_every_rating():
     seen = {rate(f, w, v, fmt) for f in ("to_date", "to_string")
             for w in (["BIGQUERY"], ["SNOWFLAKE"], ["DATABRICKS"])
-            for v in ((26, 9), (26, 11)) for fmt in ("yyyy-MM-dd", "yyyy-mm-dd")}
+            for v in ((26, 9), (26, 11))
+            for fmt in ("yyyy-MM-dd", "yyyy-mm-dd", "FY yyyy")}
     assert seen == set(RATING_ORDER)
-    assert RATING_ORDER == ("wrong-values", "query-fails", "breaks-on-upgrade",
+    assert RATING_ORDER == ("wrong-values", "query-fails",
+                            "breaks-on-upgrade-maybe-wrong-today", "breaks-on-upgrade",
                             "works-by-luck", "unverified")
 
 
@@ -208,3 +210,66 @@ def test_every_replacement_is_final_for_every_short_format():
             assert propose(replacement) == (replacement, "replaceable"), fmt
             bare = re.sub(r"%[%A-Za-z]", "", replacement)
             assert "%" not in bare and not re.search("[A-Za-z]", bare), fmt
+
+
+# On a cluster older than the change, a review-by-hand format whose leftover letters may be
+# literal text ('FY', 'Week of', 'at', the `h` of '%Hh') printed or parsed correctly if
+# they were text: the old rewrite sent 'Week of %d/%m/%Y'. The scan cannot tell, so it
+# says the format breaks on upgrade and may be wrong today, never that it is wrong today.
+MAYBE = "breaks-on-upgrade-maybe-wrong-today"
+LITERAL_TEXT = ["Week of dd/mm/yyyy", "FY yyyy", "FYyyyy", "yyyy-mm-dd at %H:%M",
+                "dd/mm/yyyy %Hh", "Q yyyy", "Day dd"]
+
+
+@pytest.mark.parametrize("fmt", LITERAL_TEXT)
+@pytest.mark.parametrize("func", ["to_string", "to_date"])
+def test_rate_literal_text_left_on_an_older_cluster_may_be_wrong_today(fmt, func):
+    assert propose(fmt)[1] == "review-by-hand"
+    assert rate(func, ["BIGQUERY"], (26, 9), fmt) == MAYBE
+    assert rate(func, ["GOOGLE_BIGQUERY", "SNOWFLAKE"], (25, 12), fmt) == MAYBE
+
+
+@pytest.mark.parametrize("fmt", LITERAL_TEXT)
+@pytest.mark.parametrize("version", [(26, 10), (26, 11), (27, 1), None])
+def test_rate_literal_text_left_from_the_change_is_unchanged(fmt, version):
+    assert rate("to_string", ["BIGQUERY"], version, fmt) == "wrong-values"
+    assert rate("to_date", ["BIGQUERY"], version, fmt) == "query-fails"
+
+
+@pytest.mark.parametrize("fmt", LITERAL_TEXT)
+def test_rate_literal_text_off_bigquery_is_unchanged(fmt):
+    assert rate("to_string", ["SNOWFLAKE"], (26, 9), fmt) == "unverified"
+    assert rate("to_date", ["DATABRICKS"], (26, 9), fmt) == "unverified"
+
+
+# Wrong before the change whatever its letters mean: a run of a date letter left over
+# (`MM`, `HH`, `yy`, `YYYY`, `DD`, `SSS`, `EEE`), the `m` of `%%m`, a lone `%`, minutes
+# after an hour made the month; or a format the change leaves as it was ('Week', 'HH'),
+# which BigQuery received as written before the change too. Literal text beside one of
+# these does not lift it.
+@pytest.mark.parametrize("fmt", [
+    "Week of yyyy-MM", "FY yy", "yyyyyy", "YYYY-mm-dd", "DD/mm/yyyy", "yyyymmdd SSS",
+    "EEE dd/mm/yyyy", "hh dd/mm", "%%m yyyy", "FY %Y-%mm", "at dd/mm/yyyy %H:mm",
+    "FY yyyy%", "Week", "yyyy-MM-dd",
+])
+@pytest.mark.parametrize("version", [(26, 9), (25, 1)])
+def test_rate_a_format_wrong_whatever_its_letters_mean_keeps_its_rating(fmt, version):
+    assert propose(fmt)[1] == "review-by-hand"
+    assert rate("to_string", ["BIGQUERY"], version, fmt) == "wrong-values"
+    assert rate("to_date", ["BIGQUERY"], version, fmt) == "query-fails"
+
+
+def test_the_maybe_rating_never_goes_to_a_format_with_a_replacement():
+    import itertools
+    for n in range(1, 4):
+        for fmt in map("".join, itertools.product("ymdHMF %-", repeat=n)):
+            if not needs_attention(fmt):
+                continue
+            for version in ((26, 9), (26, 10), (26, 11), None):
+                rating = rate("to_string", ["BIGQUERY"], version, fmt)
+                if version in ((26, 10), (26, 11), None):
+                    assert rating == "wrong-values", (fmt, version)
+                elif propose(fmt)[1] == "replaceable":
+                    assert rating == "breaks-on-upgrade", fmt
+                else:
+                    assert rating in ("wrong-values", MAYBE), fmt

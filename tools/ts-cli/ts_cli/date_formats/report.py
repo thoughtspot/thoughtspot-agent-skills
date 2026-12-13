@@ -29,6 +29,9 @@ _MEANING = {
                     "format's own text (`yyyymm`) on every row.",
     "query-fails": "The query fails. From 26.11 (26.10 assumed too) BigQuery receives the "
                    "format as written, and `to_date` cannot parse with it.",
+    "breaks-on-upgrade-maybe-wrong-today": "Breaks on upgrade; wrong today too only if "
+                                           "its leftover letters were meant as date "
+                                           "parts.",
     "breaks-on-upgrade": "Works on this cluster, which is older than 26.10, and breaks "
                          "when the cluster is upgraded.",
     "works-by-luck": "Works today only because the warehouse is forgiving.",
@@ -218,13 +221,18 @@ def _other_sections(result: dict) -> List[str]:
     review = [f for f in result.get("findings") or [] if f.get("status") == "review-by-hand"]
     lines = _section(
         "Review by hand",
-        "The old BigQuery rewrite did not map the format exactly, so the formula was likely "
-        "wrong before 26.11 too: a letter is left outside a `%` code (`MM`, `HH`, or the "
-        "`m` of `%%m`, a literal `%` then `m`), a lone `%` is left, or an `mm` follows an "
-        "hour, where it means minutes but the rewrite made it the month. So it is wrong "
-        "today on any cluster version, and its rating says so: `wrong-values` or "
-        "`query-fails`, never `breaks-on-upgrade`. No replacement is proposed; the formula "
-        "is left as it is in the corrected TML.",
+        "The old BigQuery rewrite did not map the format exactly: a letter is left outside "
+        "a `%` code (`MM`, `HH`, the `m` of `%%m`, a literal `%` then `m`, or literal text "
+        "such as `FY`), a lone `%` is left, or an `mm` follows an hour, where it means "
+        "minutes but the rewrite made it the month. No replacement is proposed; the "
+        "formula is left as it is in the corrected TML. From 26.10, or on a version the "
+        "scan could not read, the rating is `wrong-values` or `query-fails`. On an older "
+        "cluster it is the same when the format was wrong before the change whatever its "
+        "letters mean (a run such as `MM`, `HH` or `yy`, the `m` of `%%m`, a lone `%`, "
+        "minutes made the month), or when the rewrite left it as it was. Otherwise its "
+        "leftover letters may be literal text (`'FY yyyy'` became `'FY %Y'`), and it is "
+        "`breaks-on-upgrade-maybe-wrong-today`: breaks on upgrade; wrong today too only if "
+        "its leftover letters were meant as date parts.",
         ["Object", "Formula", "Visualization", "Format", "Rating", "Corrected TML"],
         [[_object(f, objects), _formula(f), _text(f.get("viz_name")), _code(f.get("format")),
           _text(f.get("rating")), _tml(f, objects)] for f in review])

@@ -16,11 +16,13 @@ agree on four-digit years), quirks included (`'mmm'` becomes `'%mm'`), so a repl
 means what the formula meant before the upgrade. A format is read as tokens: `%%` (a
 literal `%`), a `%` code (`%Y`), a lone `%`, or one other character; so `%%m` is a literal
 `%` and the letter `m`, never the code `%m`. `propose` leaves a format for review by hand
-when the old rewrite's result was already wrong before the upgrade, or cannot be mapped
-exactly: a letter survives outside a `%` code (`MM`, `HH`, `yy`, `YYYY`, or the `m` of
-`%%m`, which is what the old rewrite made of `%mm`), a lone `%` is left, or an `mm`
-follows an hour (`%H`, `%I`, `%k`, `%l`, `HH`, `hh`), where it means minutes but the old
-rewrite made it `%m`, the month.
+when the old rewrite's result cannot be mapped exactly: a letter survives outside a `%`
+code (`MM`, `HH`, `yy`, `YYYY`, the `m` of `%%m`, which is what the old rewrite made of
+`%mm`, or literal text such as `FY`), a lone `%` is left, or an `mm` follows an hour
+(`%H`, `%I`, `%k`, `%l`, `HH`, `hh`), where it means minutes but the old rewrite made it
+`%m`, the month. Whether such a format was wrong before the change too depends on what
+its leftover letters were meant as, which the scan can tell only in some cases
+(`wrong_whatever_its_letters_mean`).
 
 Which release made the change is known only to lie between 26.9 and 26.11: the evidence
 is one 26.9 -> 26.11 upgrade. So a 26.10 cluster is rated as if it had the change, the
@@ -28,10 +30,18 @@ worse case, and `boundary_note` says so (the result's `version_note`).
 
 Ratings, and the evidence for each:
 
-    wrong-values       to_string on BigQuery, 26.10 or later: the incident above. On any
-                       release, for a format the old rewrite did not map exactly
-                       (`propose`: review-by-hand): it was already wrong before the change.
+    wrong-values       to_string on BigQuery, 26.10 or later: the incident above. On an
+                       older cluster too, for a format with no replacement (`propose`:
+                       review-by-hand) that was wrong before the change whatever its
+                       letters mean (`wrong_whatever_its_letters_mean`), or that the old
+                       rewrite left as it was, so the change alters nothing.
     query-fails        to_date on BigQuery, the same way.
+    breaks-on-upgrade-maybe-wrong-today
+                       either function on BigQuery, on a cluster older than 26.10, with a
+                       review-by-hand format the old rewrite changed, whose leftover
+                       letters may be literal text (`'FY yyyy'` became `'FY %Y'`): it
+                       breaks on upgrade, and is wrong today too only if its leftover
+                       letters were meant as date parts. The scan cannot tell which.
     breaks-on-upgrade  either function on BigQuery, on a cluster older than 26.10, with a
                        format the old rewrite mapped exactly: the old replacements still
                        run there, so the formula keeps its current behaviour until the
@@ -56,8 +66,8 @@ from typing import Iterable, List, Optional, Tuple
 
 from ts_cli.audit.connection_facts import warehouse_type
 
-RATING_ORDER = ("wrong-values", "query-fails", "breaks-on-upgrade", "works-by-luck",
-                "unverified")
+RATING_ORDER = ("wrong-values", "query-fails", "breaks-on-upgrade-maybe-wrong-today",
+                "breaks-on-upgrade", "works-by-luck", "unverified")
 
 # SCAL-328128 stopped BigQuery's translation rewriting formats. It was seen only on one
 # 26.9 -> 26.11 upgrade: 26.9 rewrote, 26.11 did not. A release between them is rated as
@@ -85,6 +95,11 @@ _TOKEN = re.compile(r"%[%A-Za-z]?|[^%]")
 # An hour: a `%` code (BigQuery's `%H`, `%I`, `%k`, `%l`), or a letter of Java's `HH`/`hh`.
 _HOUR = frozenset({"%H", "%I", "%k", "%l", "H", "h"})
 _ASCII_LETTER = re.compile(r"[A-Za-z]")
+# Two or more of one letter that can only be a date part, never literal text: Java's
+# year (`yy`, `YYYY`), month (`MM`), day (`DD`), hour (`HH`, `hh`), fraction (`SSS`) and
+# day name (`EEE`). `ss` is left out (`'Class of yyyy'`), and so is any single letter:
+# either may be literal text, so it proves nothing.
+_DATE_PART_RUN = re.compile(r"([yYMdDHhSE])\1+")
 _LETTER_RUN = re.compile(r"([A-Za-z])\1*")
 _VERSION = re.compile(r"^(\d+)\.(\d+)(?:\.|$)")
 
@@ -124,6 +139,18 @@ def _minutes_made_month(fmt: str) -> bool:
     text = fmt.replace("yyyy", "%Y")
     return any(_HOUR.intersection(_tokens(text[:m.start()]))
                for m in re.finditer("mm", text))
+
+
+def wrong_whatever_its_letters_mean(fmt: str) -> bool:
+    """True when the old rewrite's result was wrong before the change whatever the letters
+    left in it mean: a run of letters that can only be a date part (`MM`, `HH`, `yy`;
+    `_DATE_PART_RUN`), a `%%` then a letter, a lone `%`, or an `mm` after an hour made the
+    month. Literal text beside one of these does not change it."""
+    rewritten = old_bigquery_rewrite(fmt)
+    tokens = _tokens(rewritten)
+    letters = "".join(t if _is_letter(t) else " " for t in tokens)
+    return ("%" in tokens or _letter_after_literal_percent(rewritten)
+            or _minutes_made_month(fmt) or bool(_DATE_PART_RUN.search(letters)))
 
 
 def propose(fmt: str) -> Tuple[Optional[str], str]:
@@ -196,9 +223,12 @@ def rate(func: str, warehouses: list[str], version: Optional[Tuple[int, int]],
     if name not in _FORMATTING and name not in _PARSING:
         raise ValueError(f"no date-format rating for function {func!r}")
     if is_bigquery(warehouses):
-        works_today = propose(fmt)[1] == "replaceable"   # else wrong before the change too
-        if works_today and version is not None and version < PASS_THROUGH_FROM:
-            return "breaks-on-upgrade"
+        if version is not None and version < PASS_THROUGH_FROM:
+            if propose(fmt)[1] == "replaceable":
+                return "breaks-on-upgrade"
+            if (old_bigquery_rewrite(fmt) != fmt
+                    and not wrong_whatever_its_letters_mean(fmt)):
+                return "breaks-on-upgrade-maybe-wrong-today"
         return "wrong-values" if name in _FORMATTING else "query-fails"
     if (name in _PARSING and _all_snowflake(warehouses)
             and _only_probed_snowflake_tokens(fmt)):

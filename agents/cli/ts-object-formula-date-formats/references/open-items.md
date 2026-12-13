@@ -43,7 +43,7 @@ a `to_date` replacement parses as it did before 26.11.
 was an upgrade from 26.9 straight to 26.11: 26.9 rewrote the format, 26.11 passed it
 through, and no 26.10 cluster was seen either way. So the scan rates a 26.10 cluster as if
 it had the change (`rules.PASS_THROUGH_FROM` is 26.10: `wrong-values` / `query-fails`,
-never `breaks-on-upgrade`), the worse case, and its `version_note` says the change was
+never `breaks-on-upgrade` or `breaks-on-upgrade-maybe-wrong-today`), the worse case, and its `version_note` says the change was
 seen between 26.9 and 26.11 and 26.10 is assumed affected (`rules.boundary_note`). If
 26.10 still rewrites, a 26.10 scan overstates: its findings work today and break on the
 upgrade. What would close it: the same before-and-after check on a 26.10 cluster with a

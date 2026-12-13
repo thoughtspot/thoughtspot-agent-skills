@@ -114,9 +114,15 @@ hand" too.
 |---|---|
 | `wrong-values` | `to_string` on BigQuery: returns the format's own text on every row, no error. Fix these first: nothing warns the reader |
 | `query-fails` | `to_date` on BigQuery: the query errors |
-| `breaks-on-upgrade` | Either function on BigQuery, on a cluster older than 26.10, with a format that has a replacement: fine today, breaks on upgrade. A `review-by-hand` format is wrong today too, so it keeps `wrong-values` or `query-fails` on any version |
+| `breaks-on-upgrade-maybe-wrong-today` | Either function on BigQuery, on a cluster older than 26.10, with a `review-by-hand` format whose leftover letters may be literal text (`'FY yyyy'`, which the old rewrite made `'FY %Y'`): breaks on upgrade; wrong today too only if its leftover letters were meant as date parts. The scan cannot tell which, so ask the user |
+| `breaks-on-upgrade` | Either function on BigQuery, on a cluster older than 26.10, with a format that has a replacement: fine today, breaks on upgrade |
 | `works-by-luck` | Not BigQuery: works only because the warehouse is forgiving (Snowflake reads `yyyy-MM-dd` case-insensitively). Information only |
 | `unverified` | Not BigQuery, and not observed. Information only, never called safe |
+
+On a cluster older than 26.10, `wrong-values` and `query-fails` go only to `review-by-hand`
+formats that were wrong before the change whatever their letters mean (a run such as
+`MM`, `HH` or `yy`, the `m` of `%%m`, a lone `%`, an `mm` after an hour), or that the
+old rewrite left as they were.
 
 Each row has the object's link (a Liveboard row links to its visualization when the
 scan can, else to the Liveboard with the visualization named), the formula, the format as
@@ -215,10 +221,11 @@ The skill does not import anything. Give the user two ways to fix each object:
      not check it;
    - an object whose rewrite was refused has no corrected TML; fix it in the UI;
    - a `review-by-hand` finding is left as it is in the corrected TML. The old rewrite
-     did not map it exactly, so the formula was probably wrong before 26.11 too: a letter
-     survived it (`MM`, `HH`, `yy`, or the `m` of `%%m`, a literal `%` then `m`), a lone
-     `%` is left, or an `mm` follows an hour (`%H:mm`: minutes, which the rewrite made the
-     month). The user decides what it should say.
+     did not map it exactly: a letter survived it (`MM`, `HH`, `yy`, the `m` of `%%m`, a
+     literal `%` then `m`, or literal text such as `FY`), a lone `%` is left, or an `mm`
+     follows an hour (`%H:mm`: minutes, which the rewrite made the month). The user
+     decides what it should say. Its rating says whether it was wrong before the change
+     too (Step 3).
 
 **Rerun the scan until it is done.** A `--guid` rerun of the objects just fixed is a quick
 check, but only a full run confirms the clean-up. Give every rerun its own `--out`

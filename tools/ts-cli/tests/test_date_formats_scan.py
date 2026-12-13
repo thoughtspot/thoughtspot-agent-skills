@@ -18,6 +18,7 @@ from ts_cli.date_formats.yaml_text import load as load_yaml
 from ts_cli.date_formats.cluster import Connections
 from ts_cli.date_formats.report import render_report
 from ts_cli.date_formats.resolve import Warehouses
+from ts_cli.date_formats.rules import RATING_ORDER
 from ts_cli.date_formats.scan import (
     OrgMismatch,
     OutDirRefused,
@@ -469,7 +470,47 @@ def test_an_older_cluster_rates_bigquery_findings_breaks_on_upgrade():
     report = render_report(result)
     assert "## breaks-on-upgrade (10)" in report and "## wrong-values" not in report
     review = report[report.index("## Review by hand"):report.index("## Not checkable")]
-    assert "| wrong-values |" in review and "never `breaks-on-upgrade`" in review
+    assert "| wrong-values |" in review
+    assert "wrong today on any cluster version" not in review
+
+
+def test_an_older_cluster_says_a_format_with_literal_text_may_be_wrong_today(tmp_path):
+    # 'FYyyyy' became 'FY%Y' and 'Week of dd/mm/yyyy' 'Week of %d/%m/%Y' before the
+    # change: correct, if their leftover letters are text. The scan cannot tell, so it
+    # does not say they are wrong today; 'yyyy-MM' ('%Y-MM') was wrong whatever MM means.
+    objects = dict(OBJECTS)
+    objects[SHIPPING] = OBJECTS[SHIPPING][:3] + (SHIPPING_MODEL.replace(
+        "'yyyy-MM-dd' )\"\n",
+        "'FYyyyy' )\"\n"
+        "  - id: formula_Week\n    name: Week\n"
+        "    expr: \"to_string ( [SHIPMENTS::SHIP_DATE] , 'Week of dd/mm/yyyy' )\"\n"
+        "  - id: formula_Month\n    name: Month\n"
+        "    expr: \"to_string ( [SHIPMENTS::SHIP_DATE] , 'yyyy-MM' )\"\n"), [SHIPMENTS])
+    _, result = _scan(FakeCluster(release="26.9.0.cl-40", objects=objects), kinds=LOGICAL,
+                      assume_warehouse="GOOGLE_BIGQUERY")
+    rows = [f for f in result["findings"] if f["guid"] == SHIPPING]
+    assert [(f["format"], f["status"], f["rating"]) for f in rows] == [
+        ("yyyy-MM", "review-by-hand", "wrong-values"),
+        ("FYyyyy", "review-by-hand", "breaks-on-upgrade-maybe-wrong-today"),
+        ("Week of dd/mm/yyyy", "review-by-hand", "breaks-on-upgrade-maybe-wrong-today"),
+    ]
+    summary = write_outputs(result, tmp_path / "out")
+    assert list(summary["by_rating"]) == list(RATING_ORDER)       # every key, always
+    assert summary["by_rating"]["breaks-on-upgrade-maybe-wrong-today"] == 2
+    report = (tmp_path / "out" / "report.md").read_text(encoding="utf-8")
+    review = report[report.index("## Review by hand"):report.index("## Not checkable")]
+    assert review.count("| breaks-on-upgrade-maybe-wrong-today |") == 2
+    assert ("breaks on upgrade; wrong today too only if its leftover letters were meant "
+            "as date parts") in " ".join(review.split())
+    assert "wrong today on any cluster version" not in report
+    assert "## breaks-on-upgrade-maybe-wrong-today" not in report   # no replacement
+    # the same formats from the change on: the rating says what goes wrong
+    _, later = _scan(FakeCluster(objects=objects), kinds=LOGICAL,
+                     assume_warehouse="GOOGLE_BIGQUERY")
+    assert {(f["format"], f["rating"]) for f in later["findings"]
+            if f["guid"] == SHIPPING} == {("FYyyyy", "query-fails"),
+                                          ("Week of dd/mm/yyyy", "wrong-values"),
+                                          ("yyyy-MM", "wrong-values")}
 
 
 # ------------------------------------------------------------------- corrected TML
