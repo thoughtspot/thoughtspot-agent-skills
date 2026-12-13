@@ -40,6 +40,8 @@ Mode c keeps that edit.
 | Item removed from the Metric View | Removed; a column or formula after the dependency check | Flagged, kept | Flagged, kept |
 | Property Databricks does not supply | Cleared, after the user confirms the list | Kept | Kept |
 
+Neither the Spotter setting nor the Spotter instructions is such a property: every mode keeps ThoughtSpot's.
+
 ## What Databricks supplies
 
 - **Columns and formulas:** display name, description, synonyms, column type, aggregation, currency.
@@ -47,8 +49,9 @@ Mode c keeps that edit.
 - **Joins:** `on`, type and cardinality.
 - **The Model:** description, the Model `filters` (the Metric View's `filter:`), and `join_progressive`.
 
-Everything else is ThoughtSpot's in modes b and c.
-I.e. `ai_context`, hidden, format, Spotter instructions and reference questions.
+Everything else is ThoughtSpot's in modes b and c, i.e. `ai_context`, hidden and format.
+Mode a clears those after the user confirms the list.
+Spotter instructions and reference questions stay ThoughtSpot's in every mode.
 A table scope ThoughtSpot set on a filter (`apply_on_tables`) is kept in modes b and c.
 Any change to the Model `filters` needs a decision, whoever made it.
 
@@ -61,6 +64,12 @@ So the merged TML holds `properties.spotter_config` as 10U.1's export had it, or
 The import applies the merged TML, so a Spotter change made in ThoughtSpot after the 10U.1 export is undone.
 To change Spotter, change it in ThoughtSpot after the import, or before the 10U.1 export.
 Decided 2026-12-10: an import without `spotter_config` turns Spotter on, so the merge never clears it.
+
+## Spotter instructions
+
+The merge carries the Spotter instructions it is given as ThoughtSpot's (`--instructions-current`) into `merged-instructions.json`, unchanged, in every mode.
+It lists no row for them, mode a included, so `--confirm-clear` does not clear them, and an override naming them names no row.
+Databricks cannot supply them; `--instructions-proposed` only goes into `next-base.json`.
 
 ## What counts as no value
 

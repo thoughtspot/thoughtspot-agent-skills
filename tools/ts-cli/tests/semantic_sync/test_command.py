@@ -242,6 +242,22 @@ def test_merge_passes_instructions_through(tmp_path):
     assert _read(out, "next-base.json")["instructions"] == ["From the source."]
 
 
+@pytest.mark.parametrize("confirm", ((), ("--confirm-clear",)), ids=("unconfirmed", "confirmed"))
+@pytest.mark.parametrize("mode", ("a", "b", "c"))
+def test_merge_carries_thoughtspot_instructions_in_every_mode(tmp_path, mode, confirm):
+    # PR #804 review, should-fix 4: mode a cleared them after --confirm-clear
+    inputs = tmp_path / "instructions"
+    current_lines = _json(inputs / "current.json", ["Use the fiscal calendar."])
+    proposed_lines = _json(inputs / "proposed.json", ["From the source."])
+    result, out = _merge(tmp_path, _source_doc(), _imported(_source_doc()), *confirm,
+                         "--instructions-current", str(current_lines),
+                         "--instructions-proposed", str(proposed_lines), mode=mode)
+    report = _ok(result)
+    assert _read(out, "merged-instructions.json") == ["Use the fiscal calendar."]
+    assert [r for r in _rows(report) if r["item_key"] == "instructions"] == []
+    assert all(p["item_key"] != "instructions" for p in report["pending_clears"])
+
+
 def test_missing_store_means_no_base(tmp_path, store_root):
     result, _ = _merge(tmp_path, _source_doc(), _imported(_source_doc()), *PROFILE)
     assert _ok(result)["has_base"] is False

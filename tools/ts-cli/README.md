@@ -4009,7 +4009,7 @@ ts semantic merge \
 | `--mode` | no | `a`, `b` (the default) or `c`, below |
 | `--profile`, `--org` | no | Read the base from the last-sync store for this profile, Org and the current Model's guid. Give both or neither |
 | `--base` | no | Read the base from this store file instead. Not with `--profile`/`--org` |
-| `--instructions-current`, `--instructions-proposed` | no | Spotter instructions, each a JSON list of strings |
+| `--instructions-current`, `--instructions-proposed` | no | Spotter instructions, each a JSON list of strings. The merge carries `--instructions-current` unchanged in every mode; `--instructions-proposed` only goes into `next-base.json` |
 | `--overrides` | no | A JSON list of `{"item_key", "property", "take"}`: `item_key` and `property` strings, `take` being `current` or `proposed`; one per report row decided |
 | `--confirm-clear` | no | Mode a: clear the values listed in `pending_clears`. Without it they are kept |
 | `--output-dir` | yes | Where the five output files go |
@@ -4022,7 +4022,7 @@ For what the source supplies:
 - **b**: the source is master. ThoughtSpot's extras are kept. An edit the source's value replaces needs a decision.
 - **c**: ThoughtSpot is master. Its value wins where it has one; the source fills the rest. With a base, a value ThoughtSpot never changed still takes the source's update.
 
-The merge carries the Spotter setting (`properties.spotter_config`) from the `--current` export, unchanged, in every mode. It ignores the source's value and lists no row. It is never a pending clear, because an import without the key turns Spotter on.
+The merge carries the Spotter setting (`properties.spotter_config`) from the `--current` export, unchanged, in every mode. It ignores the source's value and lists no row. It is never a pending clear, because an import without the key turns Spotter on. The Spotter instructions (`--instructions-current`) are carried the same way: no mode changes them, and an override naming them names no row.
 
 #### The base
 
@@ -4048,7 +4048,7 @@ In `--output-dir`:
 | File | Holds |
 |---|---|
 | `merged.model.tml` | The merged Model, to lint and import with `--no-create-new` |
-| `merged-instructions.json` | The merged Spotter instructions, a list or `null` |
+| `merged-instructions.json` | `--instructions-current` as given, a list or `null`: no mode changes the Spotter instructions |
 | `merge-report.json` | The report, as printed on stdout |
 | `merged-identity.json` | `{source name: formula id}`, the identity `next-base.json` carries. An entry can name a formula the merged Model lacks, such as one deleted in ThoughtSpot that mode b did not add back |
 | `next-base.json` | The base `ts semantic record --next-base` saves once the import succeeds |

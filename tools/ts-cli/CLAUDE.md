@@ -154,7 +154,7 @@ ts_cli/
   semantic_sync/
     (the three-way merge engine behind `ts semantic merge`/`record`: a re-conversion's proposed bundle merged into ThoughtSpot's current Model against the last-sync base, under master mode a, b or c; design in docs/superpowers/specs/2026-12-04-semantic-sync-design.md. Pure functions, stdlib only, except store.py)
     missing.py          — what counts as "no value" (MISSING, is_missing), defaults filled for comparison only, and `same`, which every comparison goes through (never ==); the Model filter list's canonical form
-    supplies.py         — ITEM_PROPERTIES (property paths per item kind) and SUPPLIES (what each source can express; a property a source does not supply stays ThoughtSpot's in modes b and c)
+    supplies.py         — ITEM_PROPERTIES (property paths per item kind) and SUPPLIES (what each source can express; a property a source does not supply stays ThoughtSpot's in modes b and c). The Spotter setting and the Spotter instructions are no property, so every mode keeps ThoughtSpot's
     bundle.py           — Bundle/Item: a Model TML indexed by stable item key (column:, formula:, formula_column:, join:, model, instructions), from an export (bundle_from_export) or a build (bundle_from_tml); get_path/set_path; split_formula
     resolve.py          — one property, three versions, one mode -> value, origin and overwrote_thoughtspot (the spec's mode tables); resolve_synonyms
     formula_ids.py      — match_formulas (source identity, then the same id, then an equal expression only without a base) and rewrite_formula_ids (ids and `[formula_x]` references)

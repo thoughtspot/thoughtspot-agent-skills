@@ -213,6 +213,8 @@ For items and for properties the source does not supply:
 
 Decided 2026-12-10: no mode changes the Spotter setting (`properties.spotter_config`), so it is never on mode a's clear list. The merge carries it from the export it read; an import without it turns Spotter on.
 
+Phase 1 carries the Spotter instructions the same way, in every mode (PR #804 review): Databricks cannot supply them, and mode a cleared them. Phase 2, where Snowflake supplies them, decides how they merge.
+
 ### What counts as "no value"
 
 A value is missing when it is null, an empty or whitespace-only string, an empty list, or the key is absent.

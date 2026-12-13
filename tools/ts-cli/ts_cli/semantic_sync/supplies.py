@@ -31,7 +31,11 @@ ITEM_PROPERTIES: dict[str, tuple[str, ...]] = {
     # a source's value is never read. Clearing it would not be neutral: an import without
     # it turns Spotter on.
     "model": ("description", "filters", "properties.join_progressive"),
-    "instructions": ("text",),
+    # Spotter instructions are carried from the current Model in every mode, as the
+    # Spotter setting is (PR #804 review, should-fix 4): with no property, the merged item
+    # is ThoughtSpot's as exported, no row lists it and an override naming it names no row.
+    # Mode a once cleared them as a value the source cannot supply.
+    "instructions": (),
 }
 
 _DATABRICKS_COLUMN = frozenset({

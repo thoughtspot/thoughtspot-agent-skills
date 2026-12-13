@@ -117,13 +117,16 @@ def test_export_bundle_model_tables_guid_and_instructions():
     assert b.instructions == ["Use fiscal year."]
     assert b.items["model"].props["description"] == "Synthetic sales model"
     assert b.items["model"].props["properties.join_progressive"] is True
-    assert b.items["instructions"].props == {"text": ["Use fiscal year."]}
+    # carried from current, never merged property by property (PR #804 review)
+    assert b.items["instructions"].props == {}
+    assert b.items["instructions"].raw == {"text": ["Use fiscal year."]}
 
 
 def test_no_instructions_reads_as_missing():
     b = _export_bundle()
     assert b.instructions is None
-    assert b.items["instructions"].props == {"text": MISSING}
+    assert b.items["instructions"].props == {}
+    assert b.items["instructions"].raw == {}
 
 
 def test_export_ignores_other_object_types():

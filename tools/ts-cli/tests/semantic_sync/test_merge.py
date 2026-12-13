@@ -8,6 +8,7 @@ import json
 import pytest
 from ts_cli.semantic_sync.bundle import (
     Bundle,
+    build_bundle,
     bundle_from_export,
     bundle_from_tml,
     get_path,
@@ -365,16 +366,16 @@ def test_mode_a_unsupplied_kept_without_confirm_clear():
                                       mode="a", source=SOURCE)
     assert get_path(col(merged, "ORDERS::AMOUNT"), "properties.ai_context") == "ctx"
     assert merged.instructions == ["Use the fiscal calendar."]
-    for key, prop in ((AMOUNT, "properties.ai_context"), ("instructions", "text")):
-        row = _row(report, key, prop)
-        assert row.why == "mode a clears this after confirmation"
-        assert row.needs_decision and row.result == row.current
+    row = _row(report, AMOUNT, "properties.ai_context")
+    assert row.why == "mode a clears this after confirmation"
+    assert row.needs_decision and row.result == row.current
 
     merged, report, _ = merge_bundles(proposed=_source(), current=current, base=_source(),
                                       mode="a", source=SOURCE, confirm_clear=True)
     assert get_path(col(merged, "ORDERS::AMOUNT"), "properties.ai_context") is MISSING
     assert _row(report, AMOUNT, "properties.ai_context").result is MISSING
-    assert merged.instructions == []
+    # Spotter instructions are carried in every mode, confirmed clears included (should-fix 4)
+    assert merged.instructions == ["Use the fiscal calendar."]
 
 
 def test_mode_a_confirmed_keeps_join_progressive_and_the_spotter_setting():
@@ -1275,3 +1276,63 @@ def test_a_moved_table_without_its_table_tml_names_no_location():
                                  source=SOURCE)
     row = _row(report, ORDERS_TABLE, "fqn")
     assert row.needs_decision and "ACME" not in row.why
+
+
+# --- Spotter instructions are never modified (PR #804 review, should-fix 4) ---------------
+# Mode a cleared them after --confirm-clear, as a value Databricks cannot supply. They are
+# carried from the current Model in every mode exactly as the Spotter setting is: no row,
+# and an override naming them names no row.
+
+INSTRUCTIONS = ("instructions", "text")
+INSTRUCTION_CASES = {
+    "current_has_proposed_none": (["Use the fiscal calendar."], None),
+    "current_has_proposed_other": (["Use the fiscal calendar."], ["From the source."]),
+    "current_none_proposed_has": (None, ["From the source."]),
+    "current_empty_proposed_has": ([], ["From the source."]),
+}
+
+
+def _source_with(instructions) -> Bundle:
+    proposed = _source()
+    return build_bundle(proposed.model, [], instructions, proposed.guid)
+
+
+def _assert_no_instruction_rows(report):
+    assert [r for r in report.rows if r.item_key == "instructions"] == []
+    assert all(p["item_key"] != "instructions" for p in report.pending_clears())
+    assert "Spotter instructions" not in report.render_console()
+
+
+@pytest.mark.parametrize("confirm_clear", (False, True))
+@pytest.mark.parametrize("declared", (False, True), ids=("not_supplied", "declared_supplied"))
+@pytest.mark.parametrize("base_like", (None, "proposed", "current"))
+@pytest.mark.parametrize("case", INSTRUCTION_CASES)
+@pytest.mark.parametrize("mode", MODES)
+def test_spotter_instructions_are_never_modified(monkeypatch, mode, case, base_like, declared,
+                                                 confirm_clear):
+    if declared:
+        monkeypatch.setitem(SUPPLIES[SOURCE], "instructions", frozenset({"text"}))
+    current_lines, proposed_lines = INSTRUCTION_CASES[case]
+    base = None if base_like is None else _source_with(
+        proposed_lines if base_like == "proposed" else current_lines)
+    merged, report, _ = merge_bundles(proposed=_source_with(proposed_lines),
+                                      current=_current(instructions=current_lines),
+                                      base=base, mode=mode, source=SOURCE,
+                                      confirm_clear=confirm_clear)
+    assert merged.instructions == current_lines
+    _assert_no_instruction_rows(report)
+
+
+def test_spotter_instructions_are_not_a_merged_property():
+    assert ITEM_PROPERTIES["instructions"] == ()
+    assert all(not kinds["instructions"] for kinds in SUPPLIES.values())
+
+
+@pytest.mark.parametrize("take", ("current", "proposed"))
+@pytest.mark.parametrize("mode", MODES)
+def test_an_override_on_spotter_instructions_is_refused(mode, take):
+    overrides = [{"item_key": "instructions", "property": "text", "take": take}]
+    with pytest.raises(MergeError, match="names no row"):
+        merge_bundles(proposed=_source_with(["From the source."]),
+                      current=_current(instructions=["Use the fiscal calendar."]), base=None,
+                      mode=mode, source=SOURCE, overrides=overrides, confirm_clear=True)

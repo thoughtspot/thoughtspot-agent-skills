@@ -161,6 +161,14 @@ def _check_stale_record_handled():
         assert needle in base, f"update-mode.md does not say {needle!r}"
 
 
+def _check_instructions_carried():
+    """PR #804 review, should-fix 4: mode a cleared Spotter instructions."""
+    text = _reference("update-mode.md")
+    assert "## Spotter instructions" in text, "update-mode.md does not say who owns them"
+    assert "Spotter instructions and reference questions stay ThoughtSpot's in every mode" \
+        in text, "update-mode.md does not say every mode keeps Spotter instructions"
+
+
 def _subsection(text: str, heading: str) -> str:
     """The text from a `#### {heading}` line to the next `#### `, `### ` or `## ` heading."""
     start = text.find(f"\n#### {heading}")
@@ -317,6 +325,8 @@ def run_offline_checks(r: SmokeTestResult) -> None:
            _check_update_backup)
     r.step("SKILL.md + update-mode.md: a merge without a record makes the next one two-way",
            _check_stale_record_handled)
+    r.step("update-mode.md: every mode keeps ThoughtSpot's Spotter instructions",
+           _check_instructions_carried)
     r.step("SKILL.md: a removal counts as checked only on a cascade-preview PREVIEW",
            _check_dependency_check_fails_closed)
     r.step("SKILL.md: every removal is checked, overrides included, before import",
