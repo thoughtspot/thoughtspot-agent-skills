@@ -32,7 +32,7 @@ def render_import_steps(*, output_dir: Path, current: Path, guid: str | None,
     lines = ["# Import merged.model.tml later", ""]
     if errors:
         lines += [f"**Do not import these files.** merge-report.json lists {errors} "
-                  "error(s) the import would reject. Decide or fix them and merge again.", ""]
+                  "error(s) to fix first. Fix or decide them and merge again.", ""]
     lines += [
         "`ts semantic merge` wrote this folder and imported nothing. Importing",
         "merged.model.tml replaces the Model in ThoughtSpot, so run these steps in order,",

@@ -50,7 +50,9 @@ class Report:
     rows: list[Row] = field(default_factory=list)
     # current item keys not merged, and `table:{key}` for each table mode a dropped
     removals: list[str] = field(default_factory=list)
-    errors: list[str] = field(default_factory=list)  # what the import would reject
+    # what must be fixed before import: a formula id no formula has, which the import
+    # rejects, or a Table object kept at another location than the source's
+    errors: list[str] = field(default_factory=list)
     # why the merge is two-way when a base was asked for, i.e. a stale last-sync record
     warnings: list[str] = field(default_factory=list)
 

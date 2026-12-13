@@ -334,6 +334,10 @@ def _check_tables_matched_by_location():
     for needle in ("`db`, `schema`", "`db_table`", "never by name alone",
                    "update-mode.md#a-source-table-that-moved"):
         assert needle in step7, f"Step 7's update rule does not say {needle!r}"
+    # PR #804 re-review, item 3: Step 8A matched by name and could reuse the old Table
+    step8a = _section(_procedure(), "Step 8A")
+    for needle in ("**Update path:**", "is no match, as in Step 7", "go to Step 8B"):
+        assert needle in step8a, f"Step 8A's update rule does not say {needle!r}"
     template = _reference("console-templates.md")
     assert "{TABLE_NAME} ({db}.{schema})" in template, \
         "the Step 8A plan line does not show each Table's db.schema"

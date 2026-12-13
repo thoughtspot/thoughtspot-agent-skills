@@ -3793,8 +3793,11 @@ on stderr): `model_name`, `model_file`, `table_files`, `connection`, `tables[]`,
 `import_error` (only when `import_status` is `failed`).
 
 `source_identity` is `{"source": "databricks", "formulas": {formula id: MV name},
-"columns": {column name: MV name}}`: the Metric View dimension or measure `name` each
-emitted formula and physical column came from, whatever its display title. Every formula
+"columns": {column name: MV name}, "tables": {table key: [catalog, schema, table]}}`: the
+Metric View dimension or measure `name` each emitted formula and physical column came
+from, whatever its display title, and where each `model_tables` entry's source is, by its
+key (`id`, else `alias`, else `name`). A SQL source (a SQL View) or a name of fewer than
+three parts has no `tables` entry. Every formula
 in the Model TML is listed once; the MV `filter:` formula is listed as `__filter__`, and a
 duplicate measure promoted to a formula under its own MV name. `ts semantic merge
 --identity` reads it, so a formula renamed in the Metric View keeps its ThoughtSpot id,
@@ -4004,7 +4007,7 @@ ts semantic merge \
 | Option | Required | Meaning |
 |---|---|---|
 | `--proposed` | yes | The source's Model TML, as `ts databricks build-model` writes it without `--profile` |
-| `--identity` | yes | The build-model summary JSON; its `source_identity` is read. The object alone works too: `{"source", "formulas": {formula id: source name}, "columns"}`. It must name every formula in `--proposed`, or the merge exits 1 naming the ones it misses |
+| `--identity` | yes | The build-model summary JSON; its `source_identity` is read. The object alone works too: `{"source", "formulas": {formula id: source name}, "columns"}`, with an optional `"tables": {table key: [catalog, schema, table]}`. It must name every formula in `--proposed`, or the merge exits 1 naming the ones it misses |
 | `--current` | yes | ThoughtSpot's Model now: the `ts tml export {guid} --fqn --associated --parse` output |
 | `--source` | yes | The source platform, `databricks`. Any other value exits 1 |
 | `--mode` | no | `a`, `b` (the default) or `c`, below |
@@ -4077,7 +4080,11 @@ A table is matched by its key (`id`, else `alias`, else `name`). When the build 
 another Table object (`fqn`) for a table ThoughtSpot holds, i.e. the source table moved to
 another db or schema under the same name, a `table:{key}` row with the property `fqn`
 lists both under "Needs a decision", in every mode; an override on it picks the Table. A
-build that names no `fqn` for a table leaves ThoughtSpot's, with no row.
+build that names no `fqn` for a table, or the same one, leaves ThoughtSpot's, with no row.
+Then, when `--identity` says where the table's source is (`tables`) and the export's Table
+TML puts ThoughtSpot's Table elsewhere (`db`, `schema`, `db_table`, case ignored), the
+report lists an error: the build kept the old Table of a moved source. A Table the
+export does not carry is not checked.
 
 #### Exit codes
 
@@ -4091,7 +4098,7 @@ build that names no `fqn` for a table leaves ThoughtSpot's, with no row.
   - a join from a table the merged Model does not have;
   - a merged Model that is not valid.
 - `2`: a usage error, such as a missing option. Nothing is printed on stdout.
-- `3`: every file written and the report printed, but `errors` is not empty. I.e. a formula references a formula id the merged Model lacks. Override or fix it before importing.
+- `3`: every file written and the report printed, but `errors` is not empty: a formula references a formula id the merged Model lacks, or a table stays on a Table object at another location than the source's. Override or fix it before importing.
 
 ### `ts semantic backup`
 

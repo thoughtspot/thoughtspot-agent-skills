@@ -14,6 +14,7 @@ from ts_cli.databricks.mv_translate import (  # noqa: F401 — display_title re-
 from ts_cli.formula_common import (add_formula_prefix, fix_double_aggregation,
                                    promote_duplicate_column_ids,
                                    resolve_name_collisions)
+from ts_cli.semantic_sync.bundle import table_key
 
 FILTER_SOURCE_NAME = "__filter__"  # source_identity's name for the MV filter, which has none
 
@@ -396,6 +397,22 @@ def build_model_tables(parsed: dict, tables: dict) -> list[dict]:
     return [by_path["source"]] + [by_path[p] for p, _, _ in triples]
 
 
+def source_locations(parsed: dict, model_tables: list[dict]) -> dict[str, list[str]]:
+    """{table key: [catalog, schema, table]} for each `model_tables` entry whose Metric
+    View source is a three-part table name; source_identity's `tables`, which `ts semantic
+    merge` compares with the Table object the build kept (PR #804 re-review, item 3). A SQL
+    source (Step 5T's SQL View) or a shorter name has no location, so no entry.
+    `build_model_tables` lists the entries in this same order: the source, then each join
+    in `flatten_join_aliases` order."""
+    sources = [parsed.get("source")] + [
+        node.get("source") for _, _, node in flatten_join_aliases(parsed.get("joins") or [])]
+    out: dict[str, list[str]] = {}
+    for entry, src in zip(model_tables, sources):
+        if isinstance(src, dict) and src.get("kind") == "table_fqn" and src.get("parts"):
+            out[table_key(entry)] = [str(p) for p in src["parts"]]
+    return out
+
+
 def build_description(comment: str | None, mv_fqn: str | None, has_filter: bool) -> str:
     parts = []
     if comment:
@@ -468,11 +485,13 @@ def build_model_tml_dbx(*, model_name: str, parsed: dict, translated_doc: dict,
         translated_doc["translated"], filter_entry, identity)
     _check_no_duplicate_display_names(columns)
 
+    model_tables = build_model_tables(parsed, tables)
+    identity["tables"] = source_locations(parsed, model_tables)
     model: dict = {
         "name": model_name,
         "description": build_description(parsed.get("comment"), mv_fqn,
                                          filter_entry is not None),
-        "model_tables": build_model_tables(parsed, tables),
+        "model_tables": model_tables,
         "formulas": formulas,
         "columns": columns,
     }

@@ -19,6 +19,7 @@ from ts_cli.databricks.mv_build_model import (
     build_model_tml_dbx,
     display_title,
     flatten_join_aliases,
+    source_locations,
     tables_map_from_parsed,
 )
 from ts_cli.databricks.mv_parse import parse_metric_view
@@ -1498,9 +1499,10 @@ class TestSourceIdentity:
 
     def test_identity_maps_each_formula_and_column_to_its_mv_name(self):
         _, info = TestGoldenEcommerce()._build()
-        assert info["source_identity"] == {"source": "databricks",
-                                           "formulas": self.ECOMMERCE_FORMULAS,
-                                           "columns": self.ECOMMERCE_COLUMNS}
+        assert info["source_identity"] == {
+            "source": "databricks", "formulas": self.ECOMMERCE_FORMULAS,
+            "columns": self.ECOMMERCE_COLUMNS,
+            "tables": {"TRANSACTIONS": ["analytics", "ecommerce", "transactions"]}}
 
     def test_identity_display_name_title_maps_to_the_mv_name(self):
         _, info = TestGoldenEcommerce()._build()
@@ -1547,7 +1549,52 @@ class TestSourceIdentity:
         assert result.exit_code == 0, result.output
         summary = json.loads(result.output.strip().splitlines()[-1])
         assert summary["source_identity"] == {"source": "databricks", "formulas": {},
-                                              "columns": {"Region": "region"}}
+                                              "columns": {"Region": "region"},
+                                              "tables": {"T": ["a", "e", "t"]}}
+
+    # tables: where each Model table's source is, by its model_tables key (PR #804
+    # re-review, item 3), so the merge can catch a Table object kept at another location
+
+    def test_identity_locates_each_joined_table_by_its_key(self):
+        def fqn(raw):
+            return {"kind": "table_fqn", "raw": raw, "parts": raw.split("."),
+                    "needs_live_check": True}
+        parsed = {"source": fqn("cat.sales.orders"), "joins": [
+            {"alias": "customer", "source": fqn("cat.crm.customers"),
+             "on": "source.CUST_ID = customer.ID", "cardinality": "many_to_one",
+             "joins": [{"alias": "region", "source": fqn("cat.geo.regions"),
+                        "on": "customer.REGION_ID = region.ID",
+                        "cardinality": "many_to_one"}]}]}
+        tables = {"source": "ORDERS", "customer": "CUSTOMERS", "customer.region": "REGIONS"}
+        model_tables = build_model_tables(parsed, tables)
+        assert source_locations(parsed, model_tables) == {
+            "ORDERS": ["cat", "sales", "orders"], "CUSTOMERS": ["cat", "crm", "customers"],
+            "REGIONS": ["cat", "geo", "regions"]}
+
+    def test_identity_keys_role_played_tables_by_alias(self):
+        def fqn(raw):
+            return {"kind": "table_fqn", "raw": raw, "parts": raw.split("."),
+                    "needs_live_check": True}
+        parsed = {"source": fqn("c.s.case"), "joins": [
+            {"alias": "account", "source": fqn("c.s.account"),
+             "on": "source.ACCT_ID = account.ID", "cardinality": "many_to_one"},
+            {"alias": "bill_to", "source": fqn("c.s.account"),
+             "on": "source.BILL_ID = bill_to.ID", "cardinality": "many_to_one"}]}
+        tables = {"source": "CASE", "account": "ACCOUNT", "bill_to": "ACCOUNT"}
+        assert source_locations(parsed, build_model_tables(parsed, tables)) == {
+            "CASE": ["c", "s", "case"], "account": ["c", "s", "account"],
+            "bill_to": ["c", "s", "account"]}
+
+    def test_identity_has_no_location_for_a_sql_source(self):
+        _, info = TestGoldenSqlView()._build()
+        assert info["source_identity"]["tables"] == {}
+
+    def test_identity_has_no_location_for_a_two_part_name(self):
+        parsed = dict(PARSED_MIN, source={"kind": "table_fqn", "raw": "e.t", "parts": None,
+                                          "needs_live_check": True})
+        _, info = build_model_tml_dbx(model_name="M", parsed=parsed,
+                                      translated_doc=TRANSLATED_MIN, tables={"source": "T"})
+        assert info["source_identity"]["tables"] == {}
 
     @pytest.mark.parametrize("with_filter", (True, False), ids=("filter", "no filter"))
     def test_an_mv_entry_named_like_the_filter_is_refused(self, with_filter):

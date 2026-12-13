@@ -1278,6 +1278,73 @@ def test_a_moved_table_without_its_table_tml_names_no_location():
     assert row.needs_decision and "ACME" not in row.why
 
 
+# --- a Table object kept at another location (PR #804 re-review, item 3) -----------------
+# Step 8A matched by name, so a moved source could reuse the old Table: the build then names
+# the same Table object as ThoughtSpot, no `fqn` row comes, and the Model keeps reading the
+# old location. The build's identity now says where each source table is; the merge
+# compares that with the Table object's location in the export.
+
+def _located(tables: dict) -> dict:
+    return {"source": SOURCE, "formulas": {"formula_Order Count": "order_count"},
+            "columns": {}, "tables": tables}
+
+
+ORDERS_HERE = {"ORDERS": ["ACME", "SALES", "ORDERS"], "CUSTOMERS": ["ACME", "SALES", "CUSTOMERS"]}
+
+
+@pytest.mark.parametrize("fqn", (ORDERS_FQN, MISSING), ids=("same Table", "no fqn"))
+@pytest.mark.parametrize("with_base", (True, False))
+@pytest.mark.parametrize("mode", MODES)
+def test_a_table_kept_at_another_location_is_an_error(mode, with_base, fqn):
+    proposed = _source(_on_table(model_doc(guid=None), "ORDERS", fqn))
+    identity = _located({**ORDERS_HERE, "ORDERS": ["acme_new", "sales", "orders"]})
+    merged, report, _ = merge_bundles(proposed=proposed, current=_current(),
+                                      base=_source() if with_base else None, mode=mode,
+                                      source=SOURCE, identity=identity, confirm_clear=True)
+    assert len(report.errors) == 1
+    error = report.errors[0]
+    assert error.startswith("table:ORDERS:") and "ACME.SALES.ORDERS" in error
+    assert "acme_new.sales.orders" in error and "Step 8" in error
+    assert _row(report, ORDERS_TABLE, "fqn") is None
+    assert report.to_json()["summary"]["errors"] == 1
+
+
+def test_the_same_location_in_another_case_is_no_error():
+    identity = _located({"ORDERS": ["acme", "sales", "orders"],
+                         "CUSTOMERS": ["Acme", "Sales", "Customers"]})
+    _, report, _ = merge_bundles(proposed=_source(), current=_current(), base=None,
+                                 mode="b", source=SOURCE, identity=identity)
+    assert report.errors == []
+
+
+def test_a_moved_table_with_a_row_is_not_also_an_error():
+    # the build names the new Table: the fqn row decides, and its why names the old place
+    proposed = _source(_on_table(model_doc(guid=None), "ORDERS", MOVED_FQN))
+    identity = _located({**ORDERS_HERE, "ORDERS": ["acme_new", "sales", "orders"]})
+    _, report, _ = merge_bundles(proposed=proposed, current=_current(), base=None,
+                                 mode="b", source=SOURCE, identity=identity)
+    assert report.errors == [] and _row(report, ORDERS_TABLE, "fqn").needs_decision
+
+
+@pytest.mark.parametrize("identity", (
+    {"source": SOURCE, "formulas": {}, "columns": {}},
+    _located({"CUSTOMERS": ["ACME", "SALES", "CUSTOMERS"]}),
+), ids=("no tables", "no entry for the table"))
+def test_no_location_from_the_source_checks_nothing(identity):
+    # a SQL View source (Step 5T) has no location, nor does an older build summary
+    _, report, _ = merge_bundles(proposed=_source(), current=_current(), base=None,
+                                 mode="b", source=SOURCE, identity=identity)
+    assert report.errors == []
+
+
+def test_a_table_the_export_does_not_carry_is_not_checked():
+    current = bundle_from_export(export_items(model_doc()))  # no --associated
+    identity = _located({**ORDERS_HERE, "ORDERS": ["acme_new", "sales", "orders"]})
+    _, report, _ = merge_bundles(proposed=_source(), current=current, base=None, mode="b",
+                                 source=SOURCE, identity=identity)
+    assert report.errors == []
+
+
 # --- Spotter instructions are never modified (PR #804 review, should-fix 4) ---------------
 # Mode a cleared them after --confirm-clear, as a value Databricks cannot supply. They are
 # carried from the current Model in every mode exactly as the Spotter setting is: no row,

@@ -30,7 +30,10 @@ last sync, its formula ids already those ThoughtSpot holds, so base items match 
    from current's, a `table:{key}` / `fqn` row resolves it like a supplied property and
    always needs a decision, since every column on the table then reads another Table
    (review blocker: a moved source table was kept silently). A proposed table with no
-   `fqn` names no Table object, so current's stays, with no row.
+   `fqn` names no Table object, so current's stays, with no row. When the source says
+   where a table is (the identity's `tables`), a table with no such row whose Table
+   object, per the export, reads another location is a report error: the build kept the
+   old Table of a moved source (`table_objects.py`).
 5. **Needs a decision:** removals, items only on one side when there is no base,
    "deleted in ThoughtSpot" rows, formula `expr` rows (R1), every change to the Model's
    `filters` whatever its origin (rule B), a table's Table object, overwritten
@@ -61,6 +64,7 @@ from .rebuild import (
 from .report import ABSENT, ITEM, PRESENT, Report, Row
 from .resolve import MODES, Resolution, resolve_property, resolve_synonyms
 from .supplies import ITEM_PROPERTIES, SUPPLIES
+from .table_objects import location, same_location
 
 # MergeError and rewrite_formula_ids live in rebuild.py and formula_ids.py; callers import
 # them from here.
@@ -256,12 +260,8 @@ def _write(ctx: _Ctx, entry: _Entry, row: Row, res: Resolution, supplied: bool) 
 def _location(current: Bundle, fqn) -> str:
     """`db.schema.db_table` of the current Table object `fqn`, from the export's Table
     TMLs, or "" when the export does not carry it."""
-    for doc in current.tables:
-        table = doc.get("table") if isinstance(doc, dict) else None
-        if isinstance(table, dict) and doc.get("guid") and doc.get("guid") == fqn:
-            parts = [str(table.get(k) or "") for k in ("db", "schema", "db_table")]
-            return ".".join(parts) if all(parts) else ""
-    return ""
+    parts = location(current.tables, fqn)
+    return ".".join(parts) if parts else ""
 
 
 def _table_fqn_rows(ctx: _Ctx, current: Bundle, proposed: Bundle,
@@ -292,6 +292,27 @@ def _table_fqn_rows(ctx: _Ctx, current: Bundle, proposed: Bundle,
                             res.value, res.origin, why, needs_decision=True))
         ctx.table_sides[row_key] = {"current": cur, "proposed": prop}
         ctx.fqns[key] = res.value
+
+
+def _location_errors(ctx: _Ctx, current: Bundle, locations: dict | None) -> list[str]:
+    """A report error for each table with no `fqn` row whose Table object, per the
+    export's Table TML, reads another location than the source's. The merged Model keeps
+    that Table, so it would go on reading the old location with nothing in the report."""
+    errors = []
+    for table in tables_of(current):
+        key = table_key(table)
+        want = (locations or {}).get(key)
+        if not want or f"{TABLE_PREFIX}{key}" in ctx.table_sides:
+            continue
+        have = location(current.tables, table.get(FQN))
+        if have is not None and not same_location(have, want):
+            errors.append(
+                f"{TABLE_PREFIX}{key}: the merged Model keeps ThoughtSpot's Table "
+                f"{table.get(FQN)} at {'.'.join(have)}, but the source reads "
+                f"{'.'.join(want)}. The build reused a Table at another location: find or "
+                f"create the Table at {'.'.join(want)} (the skill's Step 8), then build "
+                "and merge again")
+    return errors
 
 
 # --- overrides -----------------------------------------------------------------------------
@@ -442,7 +463,8 @@ def merge_bundles(*, proposed: Bundle, current: Bundle, base: Bundle | None, mod
     check_filter_columns(merged)
     removals = [key for key in current.items if entries[key].raw is None]
     removals += _table_rows(ctx, dropped, proposed, base)
+    errors = _location_errors(ctx, current, (identity or {}).get("tables"))
     report = Report(mode, ctx.has_base, ctx.rows, removals=removals,
-                    errors=dangling_refs(merged))
+                    errors=errors + dangling_refs(merged))
     names = (identity or {}).get("formulas") or {}
     return merged, report, {name: ids[pid] for pid, name in names.items() if pid in ids}

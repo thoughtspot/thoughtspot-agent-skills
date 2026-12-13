@@ -103,6 +103,15 @@ def _read_model_tml(path: str, label: str) -> dict:
     return doc
 
 
+def _locations_ok(tables) -> bool:
+    """An identity's optional `tables`: {table key: [catalog, schema, table]}."""
+    if tables is None:
+        return True
+    return isinstance(tables, dict) and all(
+        isinstance(k, str) and isinstance(v, list) and len(v) == 3
+        and all(isinstance(part, str) and part for part in v) for k, v in tables.items())
+
+
 def _identity_problem(identity, source: str | None) -> str | None:
     """Why `identity` is not a usable source identity, or None."""
     if not isinstance(identity, dict) or not isinstance(identity.get("formulas"), dict):
@@ -114,6 +123,8 @@ def _identity_problem(identity, source: str | None) -> str | None:
     shared = sorted(name for name, n in Counter(formulas.values()).items() if n > 1)
     if shared:
         return "two formulas share the source name " + ", ".join(map(repr, shared))
+    if not _locations_ok(identity.get("tables")):
+        return "tables is not a map of table keys to [catalog, schema, table]"
     named = identity.get("source")
     if source is not None and named not in (None, source):
         return f"it is the identity of a {named!r} source, not {source!r}"
@@ -122,7 +133,8 @@ def _identity_problem(identity, source: str | None) -> str | None:
 
 def _read_identity(path: str, source: str | None) -> dict:
     """A build-model summary's `source_identity`, or that object on its own:
-    `{"source", "formulas": {proposed formula id: source name}, "columns"}`."""
+    `{"source", "formulas": {proposed formula id: source name}, "columns"}`, and
+    optionally `"tables": {table key: [catalog, schema, table]}`."""
     data = _read_json(path, "--identity")
     if isinstance(data, dict) and "source_identity" in data:
         data = data["source_identity"]
@@ -375,8 +387,9 @@ def merge(
     error (two columns sharing a display name, a filter naming no column, an override
     naming no row), told in one line on stderr. 2, a usage error (a missing or unknown
     option), nothing on stdout. 3, every file written and the report printed, but the
-    report lists errors the import would reject (a formula referencing a formula id the
-    merged Model lacks): override or fix them before importing.
+    report lists errors to fix before importing: a formula referencing a formula id the
+    merged Model lacks, which the import would reject, or a table kept on a Table object
+    at another location than the source's (with --identity's `tables`).
     """
     _clear_outputs(Path(output_dir))
     _check_choice("--source", source, sorted(SUPPLIES))
@@ -408,8 +421,8 @@ def merge(
     typer.echo(report_text, nl=False)
     typer.echo(report.render_console(), err=True, nl=False)
     if report.errors:
-        typer.echo(f"ts semantic: the merged Model has {len(report.errors)} error(s) the "
-                   "import would reject; override or fix them before importing.", err=True)
+        typer.echo(f"ts semantic: the merged Model has {len(report.errors)} error(s) to "
+                   "fix before importing; the report's errors say how.", err=True)
         raise typer.Exit(EXIT_REPORT_ERRORS)
 
 

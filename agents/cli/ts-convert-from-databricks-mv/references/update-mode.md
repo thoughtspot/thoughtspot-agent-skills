@@ -103,7 +103,11 @@ Warn the user before import. BL-718 tracks the fix.
 
 A Metric View's source can move to another catalog or schema and keep its table name.
 Step 7 then finds no Table at the new location among the Model's Tables, since it matches on `db`, `schema` and `db_table`, not on the name.
-Step 8A finds the Table at the new location, or Step 8B creates it, and the build names that Table object in the table's `fqn`.
+On the update path Step 8A takes only a Table at the source's location, as Step 7 does; finding none, Step 8B creates one.
+The build names that Table object in the table's `fqn`.
+A build that kept the old Table anyway is a report error (exit 3): build-model's summary says where each source table is (`source_identity.tables`), and the merge compares it with the `db`, `schema` and `db_table` of the Table the merged Model keeps, case ignored.
+Find or create the Table at the source's location (Step 8), then build and merge again.
+A SQL View source (Step 5T) has no location, so nothing is compared. Step 5T imports a new SQL View on each run, so the merge lists a `fqn` row for it: `take: proposed` moves the Model to the new SQL View, `take: current` keeps the old one.
 
 The merge matches the table by its key (`id`, else `alias`, else `name`), so it sees the same table on another Table object.
 It lists a `table:{key}` row with the property `fqn` under "Needs a decision", in every mode.
@@ -248,7 +252,7 @@ I.e. a synonym added in ThoughtSpot, a description or Model filter that mode c k
 - `removals` lists the item keys the merge drops. A `table:{key}` entry is a Table mode a dropped.
 - A `table:{key}` row with the property `fqn` is a table on another Table object: see [A source table that moved](#a-source-table-that-moved).
 - `pending_clears` lists the values mode a clears only with `--confirm-clear`.
-- `errors` lists what the import would reject, i.e. a `[formula_x]` reference to a formula the merged Model lacks.
+- `errors` lists what to fix before import: a `[formula_x]` reference to a formula the merged Model lacks, which the import would reject, or a table kept on a Table at another location than the source's.
 
 ## Overriding a row
 

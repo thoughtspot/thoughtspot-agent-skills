@@ -781,6 +781,29 @@ def test_merge_lists_a_moved_source_table_as_a_decision(tmp_path):
                 if t["name"] == "ORDERS")["fqn"] == moved
 
 
+def test_merge_exits_3_on_a_table_kept_at_another_location(tmp_path):
+    # PR #804 re-review, item 3: the build summary's tables say where each source table
+    # is; ORDERS's Table object in the export is ACME.SALES.ORDERS, the source moved
+    identity = dict(_identity(), tables={"ORDERS": ["acme_new", "sales", "orders"]})
+    result, out = _merge(tmp_path, _source_doc(), _imported(_source_doc()), *PROFILE,
+                         identity=identity, run=msg_runner)
+    assert result.exit_code == 3, result.output
+    report = _read(out, "merge-report.json")
+    assert len(report["errors"]) == 1 and "acme_new.sales.orders" in report["errors"][0]
+    assert "error(s) to fix before importing" in result.output
+    assert "**Do not import" in _steps(out)
+
+
+@pytest.mark.parametrize("tables", ({"ORDERS": "a.b.c"}, {"ORDERS": ["a", "b"]},
+                                    {"ORDERS": ["a", "", "c"]}, ["ORDERS"]))
+def test_an_identity_with_malformed_tables_exits_1(tmp_path, tables):
+    result, out = _merge(tmp_path, _source_doc(), _imported(_source_doc()),
+                         identity=dict(_identity(), tables=tables), run=msg_runner)
+    assert result.exit_code == 1
+    assert "tables is not a map of table keys" in result.output
+    _assert_no_outputs(out)
+
+
 # --- an import not followed by `ts semantic record` (PR #804 review, blocker 3) -------------
 # The record was the last sync's build until the next record. An import without one left it
 # behind the Model, and the next merge read ThoughtSpot's copy of that import as ThoughtSpot's
