@@ -388,6 +388,49 @@ def test_mode_a_confirmed_keeps_join_progressive_and_the_spotter_setting():
     assert [r for r in report.rows if r.item_key == "model"] == []
 
 
+# PR #804 re-review, item 5: the docs say mode a compares what Databricks supplies plus
+# ai_context, hidden, format and index type, and keeps every other property with no row.
+# These pin the list the docs give to supplies.py, and the claim to the merge.
+
+def test_the_compared_properties_databricks_does_not_supply_are_the_four_documented():
+    unsupplied = {kind: set(ITEM_PROPERTIES[kind]) - SUPPLIES[SOURCE][kind]
+                  for kind in ("column", "formula", "join", "model")}
+    assert unsupplied == {
+        "column": {"properties.ai_context", "properties.is_hidden",
+                   "properties.format_pattern", "properties.index_type"},
+        "formula": {"properties.ai_context", "properties.is_hidden",
+                    "properties.format_pattern"},
+        "join": set(), "model": set()}
+
+
+def test_mode_a_keeps_every_property_it_does_not_compare_with_no_row():
+    current = model_doc()
+    column = next(c for c in current["model"]["columns"]
+                  if c.get("column_id") == "ORDERS::AMOUNT")
+    column["properties"].update(
+        calendar="fiscal", geo_config={"latitude": True}, custom_order=["b", "a"],
+        ai_context="Net of returns", is_hidden=True, format_pattern="#,##0",
+        index_type="DONT_INDEX")
+    current["model"]["parameters"] = [{"name": "Rate", "data_type": "INT64",
+                                       "default_value": "1"}]
+    current["model"]["properties"].update(is_bypass_rls=True, spotiq_preference="EXCLUDE")
+    merged, report, _ = merge_bundles(proposed=_source(), current=_current(current),
+                                      base=_source(), mode="a", source=SOURCE,
+                                      confirm_clear=True)
+    kept = col(merged, "ORDERS::AMOUNT")["properties"]
+    assert (kept["calendar"], kept["geo_config"], kept["custom_order"]) == (
+        "fiscal", {"latitude": True}, ["b", "a"])
+    assert not {"ai_context", "is_hidden", "format_pattern", "index_type"} & set(kept)
+    assert {r.property for r in report.rows if r.item_key == AMOUNT} == {
+        "properties.ai_context", "properties.is_hidden", "properties.format_pattern",
+        "properties.index_type"}
+    model = merged.model["model"]
+    assert model["parameters"] == current["model"]["parameters"]
+    assert model["properties"]["is_bypass_rls"] is True
+    assert model["properties"]["spotiq_preference"] == "EXCLUDE"
+    assert [r for r in report.rows if r.item_key == "model"] == []
+
+
 def test_model_description_from_source_and_other_model_keys_from_current():
     proposed_doc = model_doc(guid=None, description="Sales, from the Metric View")
     proposed_doc["model"]["name"] = "ACME_SALES_V2"

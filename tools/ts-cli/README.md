@@ -4022,7 +4022,7 @@ ts semantic merge \
 
 For what the source supplies:
 
-- **a**: the source is master for everything it defines. Columns, formulas and joins it lacks are removed. Values the source cannot supply are cleared after `--confirm-clear`. Mode a keeps what the merge does not compare, with no row: the Model's parameters, `properties.is_bypass_rls`, the Spotter setting and instructions, and a second column showing a source formula. Nothing in the merge reads reference questions. A clear removes the key from `merged.model.tml`, and the import removes the value: it cleared `ai_context` (live 2026-12-10).
+- **a**: the source is master for everything it defines. Columns, formulas and joins it lacks are removed. Of the values the source cannot supply, the merge compares `properties.ai_context`, `properties.is_hidden`, `properties.format_pattern` and a column's `properties.index_type` (`ITEM_PROPERTIES` in `semantic_sync/supplies.py`); mode a clears them after `--confirm-clear`. It compares nothing else, so every other column and Model property stays as ThoughtSpot has it, with no row: i.e. a column's `calendar`, `geo_config` or `custom_order`, the Model's parameters, `properties.is_bypass_rls`, the Spotter setting and instructions, and a second column showing a source formula. Nothing in the merge reads reference questions. A clear removes the key from `merged.model.tml`, and the import removes the value: it cleared `ai_context` (live 2026-12-10).
 - **b**: the source is master. ThoughtSpot's extras are kept. An edit the source's value replaces needs a decision.
 - **c**: ThoughtSpot is master. Its value wins where it has one; the source fills the rest. With a base, a value ThoughtSpot never changed still takes the source's update.
 

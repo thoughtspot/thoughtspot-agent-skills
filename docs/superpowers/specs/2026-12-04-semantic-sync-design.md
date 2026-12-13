@@ -209,7 +209,8 @@ For items and for properties the source does not supply:
 | Item only in ThoughtSpot (i.e. an added formula) | Removed, after the dependency check | Kept | Kept |
 | Item new in the source | Added | Added | Added |
 | Item removed from the source | Removed, after the dependency check | Flagged, kept | Flagged, kept |
-| Property the source does not supply | Cleared, after the user confirms the list | Kept | Kept |
+| Property the source does not supply, of those the merge compares (`ITEM_PROPERTIES`: `ai_context`, hidden, format, index type) | Cleared, after the user confirms the list | Kept | Kept |
+| Any other property (i.e. a column's `calendar`, the Model's parameters or `is_bypass_rls`) | Kept, no row | Kept, no row | Kept, no row |
 
 Decided 2026-12-10: no mode changes the Spotter setting (`properties.spotter_config`), so it is never on mode a's clear list. The merge carries it from the export it read; an import without it turns Spotter on.
 

@@ -194,6 +194,12 @@ def _check_mode_a_described():
     assert "extras are removed" not in text, "update-mode.md still says mode a removes extras"
     for needle in ("`properties.is_bypass_rls`", "parameters", "reference questions"):
         assert needle in text, f"update-mode.md does not say mode a keeps {needle}"
+    # PR #804 re-review, item 5: say what mode a compares, not only a few things it keeps
+    for needle in ("Mode a compares only what", "Every other column and Model property",
+                   "`ITEM_PROPERTIES`"):
+        assert needle in text, f"update-mode.md does not say {needle!r}"
+    assert "values it cannot supply are cleared" not in text, \
+        "update-mode.md still says mode a clears every value Databricks cannot supply"
 
 
 def _subsection(text: str, heading: str) -> str:

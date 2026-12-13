@@ -12,10 +12,13 @@ This page is the short form the skill works from.
 | Mode | Who wins | Use it when |
 |---|---|---|
 | **b** (default) | Databricks, for each property it supplies. Every other ThoughtSpot edit is kept | The Metric View is the truth for what it defines |
-| **a** | Databricks, for everything it defines. Items it lacks are removed; values it cannot supply are cleared after the user confirms | The Model should match the Metric View exactly |
+| **a** | Databricks, for everything it defines. Items it lacks are removed; `ai_context`, hidden, format and index type are cleared after the user confirms | The Model should match the Metric View exactly |
 | **c** | ThoughtSpot, where it has a value. Databricks fills the rest | ThoughtSpot edits come first |
 
-Mode a keeps what the merge does not compare, and the report lists no row for it: the Model's parameters, `properties.is_bypass_rls`, the Spotter setting and the Spotter instructions, and a second column showing a Databricks formula.
+Mode a compares only what [What Databricks supplies](#what-databricks-supplies) lists, plus `ai_context`, hidden, format and index type.
+Every other column and Model property stays as ThoughtSpot has it, in every mode, and the report lists no row for it.
+I.e. a column's `calendar`, `geo_config` or `custom_order`, the Model's parameters, `properties.is_bypass_rls`, the Spotter setting and the Spotter instructions.
+A second column showing a Databricks formula is kept as it is.
 The merge never reads reference questions, so no mode changes them.
 
 In mode b, the source's value wins for every property it supplies, even one it did not change.
@@ -39,9 +42,10 @@ Mode c keeps that edit.
 | Item only in ThoughtSpot (i.e. an added formula) | Removed; a column or formula after the dependency check | Kept | Kept |
 | Item new in the Metric View | Added | Added | Added |
 | Item removed from the Metric View | Removed; a column or formula after the dependency check | Flagged, kept | Flagged, kept |
-| Property Databricks does not supply | Cleared, after the user confirms the list | Kept | Kept |
+| `ai_context`, hidden, format, a column's index type | Cleared, after the user confirms the list | Kept | Kept |
+| Any other property | Kept | Kept | Kept |
 
-Neither the Spotter setting nor the Spotter instructions is such a property: every mode keeps ThoughtSpot's.
+The merge compares none of the other properties, the Spotter setting and the Spotter instructions included: every mode keeps ThoughtSpot's.
 
 ## What Databricks supplies
 
@@ -50,8 +54,9 @@ Neither the Spotter setting nor the Spotter instructions is such a property: eve
 - **Joins:** `on`, type and cardinality.
 - **The Model:** description, the Model `filters` (the Metric View's `filter:`), and `join_progressive`.
 
-Everything else is ThoughtSpot's in modes b and c, i.e. `ai_context`, hidden and format.
-Mode a clears those after the user confirms the list.
+The merge also compares `ai_context`, hidden, format and a column's index type, which Databricks does not supply.
+Modes b and c keep ThoughtSpot's; mode a clears them after the user confirms the list.
+It compares nothing else: every other column and Model property stays as ThoughtSpot has it in every mode, with no row (`ITEM_PROPERTIES` in `semantic_sync/supplies.py` is the list).
 Spotter instructions and reference questions stay ThoughtSpot's in every mode.
 A table scope ThoughtSpot set on a filter (`apply_on_tables`) is kept in modes b and c.
 Any change to the Model `filters` needs a decision, whoever made it.
@@ -250,7 +255,7 @@ Errors (0)
 ```
 
 The JSON on stdout holds `mode`, `has_base`, `needs_decision`, `changes`, `removals`,
-`pending_clears`, `summary` and `errors`.
+`pending_clears`, `summary`, `errors` and `warnings`.
 
 A row whose result equals `current` changes nothing in ThoughtSpot.
 Such rows come back on every sync while ThoughtSpot holds a value that differs from Databricks.
@@ -259,7 +264,8 @@ I.e. a synonym added in ThoughtSpot, a description or Model filter that mode c k
 - `removals` lists the item keys the merge drops. A `table:{key}` entry is a Table mode a dropped.
 - A `table:{key}` row with the property `fqn` is a table on another Table object: see [A source table that moved](#a-source-table-that-moved).
 - `pending_clears` lists the values mode a clears only with `--confirm-clear`.
-- `errors` lists what to fix before import: a `[formula_x]` reference to a formula the merged Model lacks, which the import would reject, or a table kept on a Table at another location than the source's.
+- `errors` lists what to fix before import: a `[formula_x]` reference to a formula the merged Model lacks, which the import would reject; a table kept on a Table at another location than the source's; or a moved table whose old Table carries RLS or column security, until its `fqn` row is overridden.
+- `warnings` lists what the merge did not use and why, i.e. a last-sync record it ignored, so the merge was two-way ([The base](#the-base-and-a-first-resync-without-one)). The console shows them first.
 
 ## Overriding a row
 
