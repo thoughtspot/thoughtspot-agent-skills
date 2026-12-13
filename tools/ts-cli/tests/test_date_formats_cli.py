@@ -7,6 +7,8 @@ from pathlib import Path
 
 import pytest
 
+from ansi import plain
+
 from runners import msg_runner, runner
 from ts_cli.cli import app
 from ts_cli.commands import formula
@@ -151,7 +153,7 @@ def test_a_session_in_another_org_exits_2(tmp_path, calls, monkeypatch):
     out = tmp_path / "out"
     res = _invoke(["--profile", "p", "--org", "7", "--out", str(out)], use=msg_runner)
     assert res.exit_code == 2
-    assert "session is in Primary" in res.output
+    assert "session is in Primary" in plain(res)
     assert not out.exists()
 
 
@@ -166,15 +168,15 @@ def test_hidden_assume_warehouse_is_passed_through_and_summarised(tmp_path, call
 def test_assume_warehouse_is_hidden_from_help():
     res = msg_runner.invoke(app, ["formula", "date-formats", "--help"])
     assert res.exit_code == 0
-    assert "--out" in res.output
-    assert "--assume-warehouse" not in res.output
+    assert "--out" in plain(res)
+    assert "--assume-warehouse" not in plain(res)
 
 
 def test_an_out_dir_inside_the_repo_exits_2(calls):
     out = REPO_ROOT / "date-format-scan-out"
     res = _invoke(["--profile", "p", "--out", str(out)], use=msg_runner)
     assert res.exit_code == 2
-    assert "--out refused" in res.output and "public repo" in res.output
+    assert "--out refused" in plain(res) and "public repo" in plain(res)
     assert calls["scan"] == [] and calls["client"] == []
     assert not out.exists()
 
@@ -183,7 +185,7 @@ def test_an_unknown_type_exits_2(tmp_path, calls):
     res = _invoke(["--profile", "p", "--out", str(tmp_path / "out"), "--type", "FOO"],
                   use=msg_runner)
     assert res.exit_code == 2
-    assert "FOO" in res.output
+    assert "FOO" in plain(res)
     assert calls["scan"] == [] and calls["client"] == []
 
 
@@ -204,8 +206,8 @@ def test_an_authentication_failure_exits_1_with_the_clients_message(tmp_path, ca
     out = tmp_path / "out"
     res = _invoke(["--profile", "p", "--out", str(out), *org_args], use=msg_runner)
     assert res.exit_code not in (0, 2)
-    assert "Password may be wrong or expired" in res.output
-    assert "--org refused" not in res.output
+    assert "Password may be wrong or expired" in plain(res)
+    assert "--org refused" not in plain(res)
     assert calls["scan"] == [] and not out.exists()
 
 
@@ -215,7 +217,7 @@ def test_a_request_error_while_authenticating_exits_1(tmp_path, calls, monkeypat
         BadAuthClient(requests.ConnectionError("no route to host")), None))
     res = _invoke(["--profile", "p", "--out", str(tmp_path / "out")], use=msg_runner)
     assert res.exit_code == 1
-    assert "authentication failed: ConnectionError: no route to host" in res.output
+    assert "authentication failed: ConnectionError: no route to host" in plain(res)
     assert calls["scan"] == []
 
 
@@ -230,8 +232,8 @@ def test_an_unavailable_token_endpoint_before_the_scan_says_try_again(tmp_path, 
     out = tmp_path / "out"
     res = _invoke(["--profile", "p", "--out", str(out)], use=msg_runner)
     assert res.exit_code == 1
-    assert "unavailable" in res.output and "try again" in res.output
-    assert "Refresh credential" not in res.output
+    assert "unavailable" in plain(res) and "try again" in plain(res)
+    assert "Refresh credential" not in plain(res)
     assert calls["scan"] == [] and not out.exists()
 
 
@@ -295,8 +297,8 @@ def test_a_token_the_server_refuses_exits_1_not_an_empty_scan(tmp_path, real_cli
     out = tmp_path / "out"
     res = _invoke(["--profile", "tok", "--out", str(out), *org_args], use=msg_runner)
     assert res.exit_code == 1
-    assert "answered HTTP 401, so the credential was refused" in res.output
-    assert "--org refused" not in res.output
+    assert "answered HTTP 401, so the credential was refused" in plain(res)
+    assert "--org refused" not in plain(res)
     assert {p for _, p in seen} == {SESSION_USER} and not out.exists()
 
 
@@ -321,7 +323,7 @@ def test_a_re_mint_that_fails_mid_scan_exits_1_and_writes_nothing(tmp_path, real
     res = _invoke(["--profile", "pw", "--out", str(out)], use=msg_runner)
     assert res.exit_code == 1
     assert "auth/token/full answered HTTP 500 while the client was getting a token" \
-        in res.output
+        in plain(res)
     assert ("POST", TOKEN_FULL) in seen[1:] and not out.exists()
 
 
@@ -341,7 +343,7 @@ def test_an_unavailable_token_endpoint_while_resolving_the_org_exits_1_with_a_me
     res = _invoke(["--profile", "pw", "--out", str(out), "--org", org], use=msg_runner)
     assert res.exit_code == 1
     assert isinstance(res.exception, SystemExit)
-    assert "authentication failed" in res.output and "try again" in res.output
+    assert "authentication failed" in plain(res) and "try again" in plain(res)
     assert {p for _, p in seen} == {TOKEN_FULL} and not out.exists()
 
 
@@ -359,6 +361,6 @@ def test_an_org_search_error_exits_1_naming_the_org(tmp_path, real_client, monke
     res = _invoke(["--profile", "pw", "--out", str(out), "--org", "ORG1"], use=msg_runner)
     assert res.exit_code == 1
     assert isinstance(res.exception, SystemExit)
-    assert "500 on POST" in res.output and "orgs/search" in res.output   # the client's own
+    assert "500 on POST" in plain(res) and "orgs/search" in plain(res)   # the client's own
     assert ("POST", ORGS_SEARCH) in seen and not out.exists()
 
