@@ -17,9 +17,9 @@ This file is what gets printed.
 
 ```
 Table Plan:
-  ✓  {TABLE_NAME}  — found (GUID: {guid}) — all {n} columns present → use as-is
-  ⚠  {TABLE_NAME}  — found (GUID: {guid}) — missing {n} columns: {COL_A}, {COL_B} → update
-  ✗  {TABLE_NAME}  — not found in ThoughtSpot → create new
+  ✓  {TABLE_NAME} ({db}.{schema})  — found (GUID: {guid}) — all {n} columns present → use as-is
+  ⚠  {TABLE_NAME} ({db}.{schema})  — found (GUID: {guid}) — missing {n} columns: {COL_A}, {COL_B} → update
+  ✗  {TABLE_NAME} ({catalog}.{schema})  — not found in ThoughtSpot → create new
 
 Actions to be taken:
   • Update {TABLE_NAME}: add {n} missing columns
@@ -27,6 +27,9 @@ Actions to be taken:
 
 No changes have been made yet. Proceed? (yes/no):
 ```
+
+`{db}.{schema}` is the found Table TML's own `db` and `schema`, so a Table at another
+location than the Metric View's source shows before anything is built.
 
 ---
 

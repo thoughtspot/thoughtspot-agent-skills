@@ -655,3 +655,22 @@ def test_record_rejects_a_file_that_is_not_a_next_base(tmp_path):
                           run=msg_runner)
     assert result.exit_code == 1
     assert "--next-base" in result.output
+
+
+# --- a moved source table (PR #804 review, blocker 1) --------------------------------------
+
+def test_merge_lists_a_moved_source_table_as_a_decision(tmp_path):
+    # the reviewer's run: ORDERS now names another Table object; mode a with
+    # --confirm-clear exited 0, kept the old GUID and summarised changes 0, removals 0
+    moved = "00000000-0000-4000-8000-00000000b0ff"
+    proposed = _source_doc()
+    next(t for t in proposed["model"]["model_tables"] if t["name"] == "ORDERS")["fqn"] = moved
+    result, out = _merge(tmp_path, proposed, _imported(_source_doc()), "--confirm-clear",
+                         mode="a")
+    report = _ok(result)
+    row = _row(report, "table:ORDERS", "fqn")
+    assert row in report["needs_decision"]
+    assert row["result"] == moved and "ACME.SALES.ORDERS" in row["why"]
+    merged = yaml.safe_load((out / "merged.model.tml").read_text(encoding="utf-8"))
+    assert next(t for t in merged["model"]["model_tables"]
+                if t["name"] == "ORDERS")["fqn"] == moved

@@ -1166,3 +1166,112 @@ def test_an_override_on_the_spotter_setting_is_refused(take):
         merge_bundles(proposed=_source(_spotter_doc(SPOTTER_ON, guid=None)),
                       current=_current(_spotter_doc(SPOTTER_OFF)), base=None, mode="a",
                       source=SOURCE, overrides=overrides)
+
+
+# --- a source table that moved under the same name (PR #804 review, blocker 1) ------------
+# The Metric View's source moves to another catalog or schema and keeps its table name. The
+# build then names another Table object (`fqn`) for the same `model_tables` key. Keeping
+# current's in silence left the Model on the old source with no row in the report.
+
+MOVED_FQN = "00000000-0000-4000-8000-00000000b0ff"
+ORDERS_FQN = "00000000-0000-4000-8000-00000000b001"
+ORDERS_TABLE = "table:ORDERS"
+
+
+def _on_table(doc, table, fqn):
+    for entry in doc["model"]["model_tables"]:
+        if entry["name"] == table:
+            if fqn is MISSING:
+                entry.pop("fqn", None)
+            else:
+                entry["fqn"] = fqn
+    return doc
+
+
+def _table_fqn(bundle, table):
+    return next(t.get("fqn", MISSING) for t in bundle.model["model"]["model_tables"]
+                if t["name"] == table)
+
+
+# mode -> with a base that holds current's Table: the Table the merge keeps
+_MOVED_WITH_BASE = {"a": MOVED_FQN, "b": MOVED_FQN, "c": MOVED_FQN}
+# without a base, mode c keeps ThoughtSpot's, as for every difference; still a decision
+_MOVED_NO_BASE = {"a": MOVED_FQN, "b": MOVED_FQN, "c": ORDERS_FQN}
+
+
+@pytest.mark.parametrize("confirm_clear", (False, True))
+@pytest.mark.parametrize("with_base", (True, False))
+@pytest.mark.parametrize("mode", MODES)
+def test_a_moved_source_table_is_a_decision_in_every_mode(mode, with_base, confirm_clear):
+    proposed = _source(_on_table(model_doc(guid=None), "ORDERS", MOVED_FQN))
+    base = _source() if with_base else None
+    merged, report, _ = merge_bundles(proposed=proposed, current=_current(), base=base,
+                                      mode=mode, source=SOURCE, confirm_clear=confirm_clear)
+    row = _row(report, ORDERS_TABLE, "fqn")
+    assert row is not None and row.needs_decision
+    assert (row.current, row.proposed) == (ORDERS_FQN, MOVED_FQN)
+    expected = (_MOVED_WITH_BASE if with_base else _MOVED_NO_BASE)[mode]
+    assert row.result == expected
+    assert _table_fqn(merged, "ORDERS") == expected
+    assert _table_fqn(merged, "CUSTOMERS") == current_fqn("CUSTOMERS")
+    assert report.to_json()["summary"]["needs_decision"] >= 1
+    # the current Table's location is named, from the export's Table TML
+    assert "ACME.SALES.ORDERS" in row.why
+
+
+def test_a_moved_table_row_reads_ts_origin_when_thoughtspot_repointed_it():
+    # the last sync used the new Table; ThoughtSpot points ORDERS back at the old one
+    base = _source(_on_table(model_doc(guid=None), "ORDERS", MOVED_FQN))
+    proposed = _source(_on_table(model_doc(guid=None), "ORDERS", MOVED_FQN))
+    merged, report, _ = merge_bundles(proposed=proposed, current=_current(), base=base,
+                                      mode="c", source=SOURCE)
+    row = _row(report, ORDERS_TABLE, "fqn")
+    assert row.origin == "thoughtspot" and row.needs_decision
+    assert row.result == ORDERS_FQN and _table_fqn(merged, "ORDERS") == ORDERS_FQN
+
+
+@pytest.mark.parametrize("fqn", (MISSING, ORDERS_FQN, f"  {ORDERS_FQN} "),
+                         ids=("no fqn", "same fqn", "same fqn, spaced"))
+def test_no_table_row_when_the_build_names_the_same_or_no_table(fqn):
+    proposed = _source(_on_table(model_doc(guid=None), "ORDERS", fqn))
+    merged, report, _ = merge_bundles(proposed=proposed, current=_current(), base=_source(),
+                                      mode="a", source=SOURCE, confirm_clear=True)
+    assert [r for r in report.rows if r.item_key.startswith("table:")] == []
+    assert _table_fqn(merged, "ORDERS") == ORDERS_FQN
+
+
+@pytest.mark.parametrize("take, expected", (("current", ORDERS_FQN), ("proposed", MOVED_FQN)))
+@pytest.mark.parametrize("mode", MODES)
+def test_an_override_decides_a_moved_table(mode, take, expected):
+    proposed = _source(_on_table(model_doc(guid=None), "ORDERS", MOVED_FQN))
+    overrides = [{"item_key": ORDERS_TABLE, "property": "fqn", "take": take}]
+    merged, report, _ = merge_bundles(proposed=proposed, current=_current(), base=None,
+                                      mode=mode, source=SOURCE, overrides=overrides)
+    row = _row(report, ORDERS_TABLE, "fqn")
+    assert row.result == expected and not row.needs_decision
+    assert row.why.endswith(f"override: took the {take} value")
+    assert _table_fqn(merged, "ORDERS") == expected
+
+
+def test_a_table_item_row_still_cannot_be_overridden():
+    overrides = [{"item_key": ORDERS_TABLE, "property": "item", "take": "current"}]
+    with pytest.raises(MergeError, match="item row cannot be overridden"):
+        merge_bundles(proposed=_source(), current=_current(), base=None, mode="a",
+                      source=SOURCE, overrides=overrides)
+
+
+def test_an_fqn_override_on_a_table_with_no_row_names_no_row():
+    overrides = [{"item_key": ORDERS_TABLE, "property": "fqn", "take": "proposed"}]
+    with pytest.raises(MergeError, match="names no row"):
+        merge_bundles(proposed=_source(), current=_current(), base=None, mode="b",
+                      source=SOURCE, overrides=overrides)
+
+
+def test_a_moved_table_without_its_table_tml_names_no_location():
+    # an export without --associated carries no Table TML: the row still comes, unlocated
+    current = bundle_from_export(export_items(model_doc()))
+    proposed = _source(_on_table(model_doc(guid=None), "ORDERS", MOVED_FQN))
+    _, report, _ = merge_bundles(proposed=proposed, current=current, base=None, mode="b",
+                                 source=SOURCE)
+    row = _row(report, ORDERS_TABLE, "fqn")
+    assert row.needs_decision and "ACME" not in row.why

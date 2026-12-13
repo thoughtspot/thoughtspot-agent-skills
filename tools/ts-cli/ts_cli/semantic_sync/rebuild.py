@@ -3,10 +3,11 @@ Part 3 "The merge engine"). Pure functions, stdlib plus `tml_join_graph.on_claus
 
 The rebuild starts from current: the document root, the Tables and every Model key outside
 the items are ThoughtSpot's, and the merged items fill `columns`, `formulas` and each
-table's `joins`. A proposed table new to the Model is added; one in the base was deleted in
-ThoughtSpot, so only mode a re-adds it. In mode a a current table that nothing in the
-merged Model uses (no column, no join, no `[TABLE::col]` in a formula) is dropped, and the
-merge reports it (review finding I3).
+table's `joins`. A current table keeps its `fqn` (its Table object) unless the merge chose
+another one for it (`fqns`, merge.py's table identity rows). A proposed table new to the
+Model is added; one in the base was deleted in ThoughtSpot, so only mode a re-adds it. In
+mode a a current table that nothing in the merged Model uses (no column, no join, no
+`[TABLE::col]` in a formula) is dropped, and the merge reports it (review finding I3).
 
 The checks: a display name two columns share, or a filter naming no column, raises
 MergeError; a `[formula_x]` reference to no formula is returned as a report error.
@@ -53,10 +54,14 @@ def tables_of(bundle: Bundle | None) -> list[dict]:
 
 
 def _model_tables(mode: str, current: Bundle, proposed: Bundle, base: Bundle | None,
-                  joins: dict) -> tuple[list[dict], set]:
-    """Current's tables, then proposed tables new to the Model, each with its merged
-    joins; and the keys of the tables that came from current."""
+                  joins: dict, fqns: dict) -> tuple[list[dict], set]:
+    """Current's tables, each on the Table object `fqns` chose for it (its own `fqn`
+    otherwise), then proposed tables new to the Model, each with its merged joins; and
+    the keys of the tables that came from current."""
     tables = copy.deepcopy(tables_of(current))
+    for table in tables:
+        if table_key(table) in fqns:
+            _set_fqn(table, fqns[table_key(table)])
     have = {table_key(t) for t in tables}
     from_current = set(have)
     in_base = {table_key(t) for t in tables_of(base)}
@@ -67,6 +72,13 @@ def _model_tables(mode: str, current: Bundle, proposed: Bundle, base: Bundle | N
             have.add(key)
     _attach_joins(tables, joins)
     return tables, from_current
+
+
+def _set_fqn(table: dict, fqn) -> None:
+    if is_missing(fqn):
+        table.pop("fqn", None)
+    else:
+        table["fqn"] = copy.deepcopy(fqn)
 
 
 def _attach_joins(tables: list[dict], joins: dict) -> None:
@@ -134,12 +146,14 @@ def _instructions(current: Bundle, raw: dict):
 
 
 def merged_bundle(entries: dict, current: Bundle, proposed: Bundle, base: Bundle | None,
-                  mode: str) -> tuple[Bundle, list[dict]]:
+                  mode: str, fqns: dict | None = None) -> tuple[Bundle, list[dict]]:
     """The merged bundle built from `entries` (key -> the merge's entry: `kind`, and `raw`,
-    the merged entry or None), and the current tables mode a dropped as unused."""
+    the merged entry or None), and the current tables mode a dropped as unused. `fqns`
+    maps a current table's key to the `fqn` the merge chose for it (MISSING removes it)."""
     try:
         columns, formulas, joins = _collect(entries)
-        tables, from_current = _model_tables(mode, current, proposed, base, joins)
+        tables, from_current = _model_tables(mode, current, proposed, base, joins,
+                                             fqns or {})
         dropped = _drop_unused(tables, from_current, columns, formulas) if mode == "a" else []
         parts = {"columns": columns, "formulas": formulas, "model_tables": tables}
         doc = {k: copy.deepcopy(v) for k, v in current.model.items() if k != "model"}

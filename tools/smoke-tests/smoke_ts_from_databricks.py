@@ -258,6 +258,20 @@ def _check_work_defined_first():
     assert 0 <= mkdir < export, "Step 3.5 does not create {work} before the export"
 
 
+def _check_tables_matched_by_location():
+    """PR #804 review, blocker 1: a source table that moved under the same name kept its
+    old Table. Step 7 matches on db, schema and db_table; the plan shows each location."""
+    step7 = _section(_procedure(), "Step 7")
+    for needle in ("`db`, `schema`", "`db_table`", "never by name alone",
+                   "update-mode.md#a-source-table-that-moved"):
+        assert needle in step7, f"Step 7's update rule does not say {needle!r}"
+    template = _reference("console-templates.md")
+    assert "{TABLE_NAME} ({db}.{schema})" in template, \
+        "the Step 8A plan line does not show each Table's db.schema"
+    assert "## A source table that moved" in _reference("update-mode.md"), \
+        "update-mode.md does not say what the merge does with a moved table"
+
+
 def run_offline_checks(r: SmokeTestResult) -> None:
     r.step("SKILL.md: Step 3.5 asks create or update, and the master mode",
            _check_step_3_5)
@@ -281,6 +295,8 @@ def run_offline_checks(r: SmokeTestResult) -> None:
            _check_detour_override)
     r.step("SKILL.md: Step 3.5 defines and creates {work} before the first export",
            _check_work_defined_first)
+    r.step("SKILL.md: Step 7 matches the Model's Tables on db, schema and db_table",
+           _check_tables_matched_by_location)
 
 
 def _parse_mv_yaml(dbx_profile: str, mv_fqn: str) -> tuple[str, dict]:

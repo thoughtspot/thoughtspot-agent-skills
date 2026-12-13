@@ -21482,7 +21482,7 @@ The first line is high: it can break an Answer after a mode a import. The rest a
 
 2. Step 11's update import counts only status OK; `ts tml import` also exits 0 on WARNING, so a partial import is undecided.
 3. Step 11b's check searches by the Databricks Model name; a Model renamed in ThoughtSpot is not found. Use the name in `current.json`.
-4. Step 7 finds the Model's Tables by name; a Table reused under another name still goes to Step 8B. Match on `db`, `schema` and `db_table`.
+4. ~~Step 7 finds the Model's Tables by name; a Table reused under another name still goes to Step 8B. Match on `db`, `schema` and `db_table`.~~ Closed 2026-12-13, in PR #804's fix round: Step 7 matches the Model's Tables on `db`, `schema` and `db_table`, and the Step 8A plan shows each Table's `db.schema`. The same round closed the reverse case, which the final review found: a source table that moved under the same name kept its old Table with no row. `ts semantic merge` now lists a table whose build names another Table object as a `table:{key}` `fqn` row under "Needs a decision".
 5. The no-profile route writes create-path TML; importing it by hand adds a second Model. Say so.
 
 ### Skill text: the work folder and detours

@@ -88,6 +88,27 @@ To spot it, look for a `name` row plus a `properties.aggregation` or `properties
 I.e. `column:SFCASE::TTR` renamed "Time To Resolve" → "Max Time To Resolve", with aggregation SUM → MAX.
 Warn the user before import. BL-718 tracks the fix.
 
+## A source table that moved
+
+A Metric View's source can move to another catalog or schema and keep its table name.
+Step 7 then finds no Table at the new location among the Model's Tables, since it matches on `db`, `schema` and `db_table`, not on the name.
+Step 8A finds the Table at the new location, or Step 8B creates it, and the build names that Table object in the table's `fqn`.
+
+The merge matches the table by its key (`id`, else `alias`, else `name`), so it sees the same table on another Table object.
+It lists a `table:{key}` row with the property `fqn` under "Needs a decision", in every mode.
+`current` is ThoughtSpot's Table object, with its `db.schema.db_table` in `why` when the export carries it; `proposed` is the build's.
+Modes a and b take the build's Table. Mode c takes it too when ThoughtSpot still holds the last-synced one; without a base, mode c keeps ThoughtSpot's.
+Every column on the table then reads the Table the row keeps, so the numbers can change.
+
+Override the row like any other: `take: current` keeps the old Table, `take: proposed` takes the new one.
+
+```json
+{"item_key": "table:ORDERS", "property": "fqn", "take": "proposed"}
+```
+
+A table's `item` row, a Table mode a dropped, cannot be overridden.
+A build that names no Table object for a table (no `fqn`) leaves ThoughtSpot's in place, with no row.
+
 ## The base, and a first resync without one
 
 After each import, `ts semantic record` saves what Databricks proposed as the base.
@@ -154,6 +175,7 @@ Such rows come back on every sync while ThoughtSpot holds a value that differs f
 I.e. a synonym added in ThoughtSpot, a description or Model filter that mode c keeps, or a column deleted in ThoughtSpot (live 2026-12-10).
 
 - `removals` lists the item keys the merge drops. A `table:{key}` entry is a Table mode a dropped.
+- A `table:{key}` row with the property `fqn` is a table on another Table object: see [A source table that moved](#a-source-table-that-moved).
 - `pending_clears` lists the values mode a clears only with `--confirm-clear`.
 - `errors` lists what the import would reject, i.e. a `[formula_x]` reference to a formula the merged Model lacks.
 

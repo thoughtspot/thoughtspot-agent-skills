@@ -4056,13 +4056,19 @@ On stdout: `mode`, `has_base`, `needs_decision` and `changes` (rows with
 mode a dropped. `pending_clears` lists the `{"item_key", "property"}` mode a keeps until
 `--confirm-clear`. The console report goes to stderr.
 
+A table is matched by its key (`id`, else `alias`, else `name`). When the build names
+another Table object (`fqn`) for a table ThoughtSpot holds, i.e. the source table moved to
+another db or schema under the same name, a `table:{key}` row with the property `fqn`
+lists both under "Needs a decision", in every mode; an override on it picks the Table. A
+build that names no `fqn` for a table leaves ThoughtSpot's, with no row.
+
 #### Exit codes
 
 - `0`: merged.
 - `1`: none of the five files written. The cause is told in one line on stderr:
   - an unreadable input, or an unknown `--source` or `--mode`;
   - an identity that does not name every formula;
-  - a malformed `--overrides`, or an override naming no row or a table row;
+  - a malformed `--overrides`, or an override naming no row or a table's `item` row;
   - two columns sharing a display name;
   - a filter naming no column;
   - a join from a table the merged Model does not have;

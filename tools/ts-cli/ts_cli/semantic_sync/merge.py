@@ -24,14 +24,21 @@ last sync, its formula ids already those ThoughtSpot holds, so base items match 
    the source does not supply it, and ThoughtSpot's filter settings (`filters.py`). A
    column-only property is never written to a formula no column surfaces; it gets a row
    instead.
-4. **Needs a decision:** removals, items only on one side when there is no base,
+4. **Tables** keep their key (`id`, else `alias`, else `name`), so a source table that
+   moved to another db or schema under the same name matches ThoughtSpot's table. Its
+   Table object (`fqn`) is compared: when the proposed table names one and it differs
+   from current's, a `table:{key}` / `fqn` row resolves it like a supplied property and
+   always needs a decision, since every column on the table then reads another Table
+   (review blocker: a moved source table was kept silently). A proposed table with no
+   `fqn` names no Table object, so current's stays, with no row.
+5. **Needs a decision:** removals, items only on one side when there is no base,
    "deleted in ThoughtSpot" rows, formula `expr` rows (R1), every change to the Model's
-   `filters` whatever its origin (rule B), overwritten ThoughtSpot values and pending
-   mode-a clears. Overrides apply after.
-5. **Rebuild** (`rebuild.py`) from current; mode a drops a table nothing uses, reported
-   as a `table:{key}` row. A shared display name (naming the rows an override can use)
-   or a filter naming no column raises MergeError; a `[formula_x]` reference to no
-   formula is a report error.
+   `filters` whatever its origin (rule B), a table's Table object, overwritten
+   ThoughtSpot values and pending mode-a clears. Overrides apply after.
+6. **Rebuild** (`rebuild.py`) from current; mode a drops a table nothing uses, reported
+   as a `table:{key}` item row, which no override can name. A shared display name
+   (naming the rows an override can use) or a filter naming no column raises MergeError;
+   a `[formula_x]` reference to no formula is a report error.
 """
 from __future__ import annotations
 
@@ -42,7 +49,7 @@ from .bundle import FORMULA_ENTRY_PATHS, Bundle, Item, build_bundle, get_path, s
 from .expr import normalise_formula_expr
 from .filters import carry_settings, same_settings, settle_filters
 from .formula_ids import match_formulas, rewrite_formula_ids
-from .missing import FILTERS, MISSING, same
+from .missing import FILTERS, MISSING, is_missing, same
 from .rebuild import (
     MergeError,
     check_filter_columns,
@@ -64,6 +71,7 @@ TAKES = ("current", "proposed")
 COLUMN_TYPE = "properties.column_type"
 SYNONYMS = "properties.synonyms"
 TABLE_PREFIX = "table:"
+FQN = "fqn"  # a model_tables entry's Table object
 _RESOLVERS = {SYNONYMS: resolve_synonyms}
 _UNSURFACED_WHY = "no column surfaces this formula, so this property cannot go on it; not written"
 _TABLE_WHY = "a: nothing in the merged Model uses this table; removed"
@@ -87,6 +95,10 @@ class _Ctx:
     has_base: bool
     confirm_clear: bool
     rows: list[Row] = field(default_factory=list)
+    # `table:{key}` -> {"current", "proposed"}: the two Table objects of a table whose
+    # `fqn` differs; and table key -> the `fqn` the merge chose for it
+    table_sides: dict[str, dict] = field(default_factory=dict)
+    fqns: dict[str, object] = field(default_factory=dict)
 
 
 def _presence(thing) -> str:
@@ -239,6 +251,49 @@ def _write(ctx: _Ctx, entry: _Entry, row: Row, res: Resolution, supplied: bool) 
     row.needs_decision = row.needs_decision or res.overwrote_thoughtspot
 
 
+# --- a table's Table object ----------------------------------------------------------------
+
+def _location(current: Bundle, fqn) -> str:
+    """`db.schema.db_table` of the current Table object `fqn`, from the export's Table
+    TMLs, or "" when the export does not carry it."""
+    for doc in current.tables:
+        table = doc.get("table") if isinstance(doc, dict) else None
+        if isinstance(table, dict) and doc.get("guid") and doc.get("guid") == fqn:
+            parts = [str(table.get(k) or "") for k in ("db", "schema", "db_table")]
+            return ".".join(parts) if all(parts) else ""
+    return ""
+
+
+def _table_fqn_rows(ctx: _Ctx, current: Bundle, proposed: Bundle,
+                    base: Bundle | None) -> None:
+    """A `table:{key}` / `fqn` row for each current table whose proposed namesake names
+    another Table object: the source table moved (another db, schema or table) under the
+    same name, or the build found another Table for it. Resolved like a property the
+    source supplies, and always a decision: every column on the table reads the Table
+    chosen, so keeping current's in silence would leave the Model on the old source."""
+    proposed_tables = {table_key(t): t for t in tables_of(proposed)}
+    base_tables = {table_key(t): t for t in tables_of(base)}
+    for table in tables_of(current):
+        key = table_key(table)
+        other = proposed_tables.get(key)
+        prop = other.get(FQN, MISSING) if other is not None else MISSING
+        cur = table.get(FQN, MISSING)
+        if is_missing(prop) or same(FQN, cur, prop):
+            continue  # the build names no Table object, or the same one
+        old = base_tables[key].get(FQN, MISSING) if key in base_tables else MISSING
+        res = resolve_property(FQN, mode=ctx.mode, supplied=True, base=old, current=cur,
+                               proposed=prop, has_base=ctx.has_base)
+        where = _location(current, cur)
+        why = (f"the source's build names another Table object for this table than "
+               f"ThoughtSpot's{f' ({where})' if where else ''}: it may have moved to "
+               f"another db or schema; {res.why}")
+        row_key = f"{TABLE_PREFIX}{key}"
+        ctx.rows.append(Row(row_key, str(table.get("name") or key), FQN, old, cur, prop,
+                            res.value, res.origin, why, needs_decision=True))
+        ctx.table_sides[row_key] = {"current": cur, "proposed": prop}
+        ctx.fqns[key] = res.value
+
+
 # --- overrides -----------------------------------------------------------------------------
 
 def _override_target(override) -> tuple[str, str, str]:
@@ -249,12 +304,12 @@ def _override_target(override) -> tuple[str, str, str]:
     if take not in TAKES:
         raise MergeError(f"override for {key!r} {path!r}: take must be 'current' or "
                          f"'proposed', not {take!r}")
-    if str(key).startswith(TABLE_PREFIX):
-        raise MergeError(f"override for {key!r}: a table row cannot be overridden. Mode a "
-                         "drops a table nothing in the merged Model uses: to keep one, "
-                         "override the column or join row that removed its last use; a "
-                         "table already unused in ThoughtSpot has no such row, so merge in "
-                         "mode b or c to keep it")
+    if str(key).startswith(TABLE_PREFIX) and path != FQN:
+        raise MergeError(f"override for {key!r}: a table's item row cannot be overridden. "
+                         "Mode a drops a table nothing in the merged Model uses: to keep "
+                         "one, override the column or join row that removed its last use; "
+                         "a table already unused in ThoughtSpot has no such row, so merge "
+                         "in mode b or c to keep it")
     return key, path, take
 
 
@@ -274,6 +329,12 @@ def _apply_overrides(ctx: _Ctx, entries: dict, overrides: list[dict] | None) -> 
         row = index.get((key, path))
         if row is None:
             raise MergeError(f"override for {key!r} {path!r} names no row of the report")
+        if key in ctx.table_sides:  # a table's Table object
+            value = ctx.table_sides[key][take]
+            ctx.fqns[key[len(TABLE_PREFIX):]] = row.result = value
+            row.why = f"{row.why}; override: took the {take} value"
+            row.needs_decision = False
+            continue
         entry = entries[key]
         if path == ITEM:
             side = entry.current if take == "current" else entry.proposed
@@ -373,9 +434,10 @@ def merge_bundles(*, proposed: Bundle, current: Bundle, base: Bundle | None, mod
                             proposed.instructions, proposed.guid)
     ctx = _Ctx(mode, SUPPLIES[source], base is not None, confirm_clear)
     entries = _plan(ctx, proposed, current, base)
+    _table_fqn_rows(ctx, current, proposed, base)
     _apply_overrides(ctx, entries, overrides)
     _drop_orphan_formula_columns(ctx, entries)
-    merged, dropped = merged_bundle(entries, current, proposed, base, mode)
+    merged, dropped = merged_bundle(entries, current, proposed, base, mode, ctx.fqns)
     _check_collisions(ctx, merged)
     check_filter_columns(merged)
     removals = [key for key in current.items if entries[key].raw is None]
