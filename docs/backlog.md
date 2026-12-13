@@ -21445,7 +21445,6 @@ knows it can never close. Test with a Table TML that has no `connection`.
   to map Snowflake `TO_CHAR(d, 'YYYY-MM')` to `to_string(d, 'YYYY-MM')`. When
   `ts-snowflake-formula-translation.md` is next touched, add that a native form exists only
   for strftime formats.
-
 - `sets/render.py`'s `_md` and `_md_code` replace `\n` but not `\r`, so a carriage return
   in a Set or Model name can split a row of the Sets report (the date-format report's `_text`
   and `_code` replace both).
@@ -21453,6 +21452,22 @@ knows it can never close. Test with a Table TML that has no `connection`.
   is not documented. Probe it on a BigQuery connection.
 - A format with no `yyyy`, `mm` or `dd` and plain letters (`to_string(d, 'Week')`) is rated
   `wrong-values` on every version. Decide whether it is a finding at all.
+
+- **Waived pre-PR Blocker (user, 2026-12-13).** On a cluster older than 26.10,
+  `wrong_whatever_its_letters_mean` (`date_formats/rules.py`) still rates some literal text
+  "wrong today": a bare `h`/`H` anywhere before an `mm` counts as an hour (`'Month: mm/yyyy'`,
+  `'Thursday dd/mm/yyyy'`, `to_date(t, 'Shipped dd/mm/yyyy')`), a doubled date letter inside an
+  uppercase word counts as a date part (`'WEEK OF dd/mm/yyyy'`, `'SUMMER yyyy'`), and
+  `'%H:%M dd/mm/yyyy'` (correct before the change) is rated `wrong-values`. About a quarter of
+  dictionary words trip it. Only review-by-hand rows are affected; no corrected TML changes.
+  Fix: drop the guess, so every review-by-hand format on an older cluster is
+  `breaks-on-upgrade-maybe-wrong-today`, and reword rules.py, report.py, SKILL.md, the README
+  and the spec. Test with these formats at (26, 9).
+- Spec amendment for the new rating still says "only if its leftover letters were meant as
+  date parts" (the other four places add "or if the old rewrite cut into a word").
+- `references/open-items.md` has one unwrapped 127-character line.
+- A `viz_guid` ending in `\n` passes the report's GUID check (`$` matches before a final
+  newline) and splits a report.md row; use `\Z` or `fullmatch`.
 
 **Do.** Each line is independent; close them one PR at a time, with a test where one
 applies.
