@@ -1,6 +1,6 @@
 ---
 name: ts-object-formula-date-formats
-description: Find every ThoughtSpot formula whose date format breaks on BigQuery from ThoughtSpot 26.11 — Models, Worksheets, Views, saved Answers, Liveboard visualizations and reusable Sets — rate what goes wrong (wrong values with no error, or a failing query), and write corrected TML to fix them by hand. Use when someone mentions a BigQuery date format, says a 26.11 upgrade broke formulas, sees `to_string` returning the literal text 'yyyy-mm' or 'yyyymm' on every row, finds `to_date` queries failing on BigQuery, or asks to find formulas with date formats such as 'yyyy-mm' or 'mm' instead of '%Y-%m'. Also a pre-upgrade check on a cluster older than 26.11. Read-only — it changes nothing in ThoughtSpot.
+description: Find every ThoughtSpot formula whose date format breaks on BigQuery from ThoughtSpot 26.11 — Models, Worksheets, Views, saved Answers, Liveboard visualizations and reusable Sets — rate what goes wrong (wrong values with no error, or a failing query), and write corrected TML to fix them by hand. Use when someone mentions a BigQuery date format, says a 26.11 upgrade broke formulas, sees `to_string` returning the literal text 'yyyy-mm' or 'yyyymm' on every row, finds `to_date` queries failing on BigQuery, or asks to find formulas with date formats such as 'yyyy-mm' or 'mm' instead of '%Y-%m'. Also a pre-upgrade check on a cluster older than 26.10. Read-only — it changes nothing in ThoughtSpot.
 metadata:
   category: Platform & Governance
   summary: "Scan a cluster for formulas whose date format breaks on BigQuery from 26.11 (`to_string` wrong values, `to_date` failures); rated findings with links and corrected TML to fix by hand (read-only)"
@@ -136,8 +136,11 @@ The skill does not import anything. Give the user two ways to fix each object:
    links carry no Org. Open the link, edit the formula, and replace the old format with
    the replacement from the report.
 2. **Import the corrected TML**, through the UI (Import TML) or in the user's own
-   terminal with the commands below. Either way, import only a file from a re-check run
-   (step a), never an older one.
+   terminal. Either way, run steps a (re-check), b (back up), c (check the backup) and e
+   (check the undo) below in the terminal: without them there is no backup to undo with,
+   and no check that the undo would work. Only step d, the import itself, differs: in the
+   UI, Import TML with the re-check's file; in the terminal, step d's command. Never
+   import an older file than the re-check's.
 
    The object is in the Org the scan read: the summary's `org`. `ts tml export` and
    `ts tml import` have no `--org`; they use `TS_ORG`, or the profile's Org. Set
@@ -146,17 +149,19 @@ The skill does not import anything. Give the user two ways to fix each object:
    the objects are in before going on. In the UI, switch to that Org first.
 
    Tell the user to keep `PYTHONUTF8=1` on every `ts tml import` below, as written, until
-   BL-721 is fixed: `--file` is read in the locale's encoding, so on a non-UTF-8 locale an
-   object whose name has non-ASCII characters (an accent, an emoji) is renamed with no
-   error.
+   BL-721 is fixed: `--file` is read in the locale's encoding, so on a non-UTF-8 locale
+   every non-ASCII character in the file (an accent, an emoji), in formula text, column
+   names, descriptions and names alike, can be altered with no error.
 
-   Run the steps in order, each on its own, and stop at the first that fails; never chain
-   them so one runs after another failed.
+   Take one object at a time: its own re-check (step a), then its steps b to e. Never
+   re-check several objects first and import them later. Run the steps in order, each on
+   its own, and stop at the first that fails; never chain them so one runs after another
+   failed.
 
    **a. Re-check (required).** A corrected file is the object as exported when its scan
-   ran, so an edit made since then would be lost. Immediately before importing, rerun the
-   scan for the object into a new directory, with the same `--profile` and `--org` as the
-   scan (one `--guid` per object about to be imported):
+   ran, so an edit made since then would be lost. Just before this object's steps b to e,
+   rerun the scan for this object alone (one `--guid`) into a new directory, with the
+   same `--profile` and `--org` as the scan:
 
    ```bash
    ts formula date-formats --profile "{profile}" --guid {guid} --out "{dir}-recheck-{n}" [--org "{org}"]
@@ -192,7 +197,8 @@ The skill does not import anything. Give the user two ways to fix each object:
    nothing). It does not show a restore would succeed; step e does.
 
    **d. Import** the re-check's file, only when steps a to c succeeded and
-   `backup-{guid}.tml` is not empty:
+   `backup-{guid}.tml` is not empty. In the UI, Import TML with
+   `{dir}-recheck-{n}/tml/<kind>-<guid>.tml`, in the Org above. In the terminal:
 
    ```bash
    PYTHONUTF8=1 TS_ORG={org.id} ts tml import --file "{dir}-recheck-{n}/tml/<kind>-<guid>.tml" --policy ALL_OR_NONE --profile "{profile}"
@@ -204,8 +210,9 @@ The skill does not import anything. Give the user two ways to fix each object:
    tell the user at once: the undo would fail too, so put the old format back by hand in
    the UI, using the `.diff` beside the corrected file.
 
-   **To undo**, import the backup the same way; `--file` reads the TML text as written, and
-   it keeps `guid` at the root, so the import updates the object in place:
+   **To undo**, import the backup in the terminal, whichever way step d ran; `--file`
+   reads the TML text as written, and it keeps `guid` at the root, so the import updates
+   the object in place:
 
    ```bash
    PYTHONUTF8=1 TS_ORG={org.id} ts tml import --file "{dir}/backup-{guid}.tml" --policy ALL_OR_NONE --profile "{profile}"
