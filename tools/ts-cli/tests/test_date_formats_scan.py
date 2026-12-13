@@ -8,6 +8,7 @@ object, name and GUID is synthetic.
 from __future__ import annotations
 
 import json
+import re
 from pathlib import Path
 
 import pytest
@@ -1260,6 +1261,96 @@ def test_report_escapes_names():
     result["findings"][0]["name"] = "a | b ] [c"
     report = render_report(result)
     assert "a \\| b \\] \\[c" in report
+
+
+# A value read from the cluster, in every place report.md shows one. The backslashes would
+# undo an escape that left them alone (`\[x\](…)` -> `\\[x\\](…)`, a live link).
+EVIL = "[Click me](https://evil.example/b)"
+EVIL_VALUES = [EVIL, "\\[Click me\\](https://evil.example/b)",
+               "![Click me](https://evil.example/b)"]
+
+
+def _live_markdown(report: str) -> str:
+    """The report without its code spans, where Markdown makes no link."""
+    return re.sub(r"`[^`]*`", "", report)
+
+
+def _assert_no_link_but_ours(report: str) -> None:
+    text = _live_markdown(report)
+    assert "https://evil.example" in text                 # the values are there...
+    assert not re.search(r"(?<!\\)(?:\\\\)*\[Click", text)      # ...and open no link
+    assert not re.search(r"(?<!\\)(?:\\\\)*\]\(https://evil", text)
+
+
+def _poison(result: dict, value: str) -> dict:
+    result.update(cluster_version=value, version_note=value, notes=[value],
+                  gaps=[value], org={"id": value, "name": value},
+                  scope={"types": [value], "guids": [], "full_run": False},
+                  scanned={value: 1})
+    for key in ("findings", "information_only", "not_checkable"):
+        for row in result[key]:
+            row.update(name=value, formula_name=value, viz_name=value, cohort_name=value,
+                       warehouses=[value], url=None)
+    for entry in result["objects"].values():
+        entry.update(model_name=value, rewrite_error=None, validation=value)
+    first = next(iter(result["objects"].values()))
+    first.update(rewrite_error=value)
+    result["skipped"] = [{"kind": value, "name": value, "guid": value, "reason": value},
+                         {"kind": "SET", "set_listing": True, "name": value, "guid": value,
+                          "reason": value}]
+    result["system_unreadable"] = [dict(r) for r in result["skipped"]]
+    return result
+
+
+@pytest.mark.parametrize("value", EVIL_VALUES)
+def test_report_escapes_every_value_read_from_the_cluster(value):
+    _, result = _scan()
+    _assert_no_link_but_ours(render_report(_poison(result, value)))
+
+
+@pytest.mark.parametrize("value", EVIL_VALUES)
+def test_report_escapes_the_assumed_warehouse_of_a_complete_scan(value):
+    _, result = _scan(kinds=LOGICAL, assume_warehouse="BIGQUERY")
+    result["assumed_warehouse"] = value
+    report = render_report(result)
+    assert "- Complete: yes." in report
+    _assert_no_link_but_ours(report)
+
+
+def _md_links(report: str) -> list:
+    """Every link and image target a CommonMark parser (with GFM tables) finds."""
+    markdown_it = pytest.importorskip("markdown_it")    # installed with rich, via typer
+    found: list = []
+
+    def walk(tokens):
+        for tok in tokens:
+            if tok.type in ("link_open", "image"):
+                found.append(tok.attrGet("href") or tok.attrGet("src"))
+            walk(tok.children or [])
+
+    walk(markdown_it.MarkdownIt("commonmark").enable("table").parse(report))
+    return found
+
+
+@pytest.mark.parametrize("value", EVIL_VALUES + ["<https://evil.example/c>",
+                                                 "[a]: https://evil.example/d\n[a]"])
+def test_a_markdown_parser_finds_no_link_a_cluster_value_made(value):
+    _, result = _scan()
+    clean = _md_links(render_report(result))
+    assert clean and not any("evil" in link for link in clean)
+    assert _md_links(render_report(_poison(result, value))) == []   # url=None: none of ours
+
+
+def test_report_keeps_its_own_links():
+    _, result = _scan()
+    assert f"[Top Months]({BASE}/#/data/tables/{SALES})" in render_report(result)
+
+
+def test_report_shows_every_cluster_value_through_one_escape():
+    import inspect
+    import ts_cli.date_formats.report as report_module
+    calls = re.findall(r"\b_md\(", inspect.getsource(report_module))
+    assert len(calls) == 1      # inside `_text`, which every cluster value goes through
 
 
 # ---------------------------------------------------------------------------------

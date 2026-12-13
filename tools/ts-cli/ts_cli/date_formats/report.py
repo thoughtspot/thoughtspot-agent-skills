@@ -10,15 +10,17 @@ on other warehouses (information only), the objects it skipped, and ThoughtSpot'
 system objects it could not read (not a gap, as an accepted cost: system objects run on
 ThoughtSpot's own data; a sample Model, which users can edit, is the named exception).
 The last five always appear, "None." when empty, so a reader can see what a rerun
-reporting zero findings left unread. Every value from the cluster is escaped
-(sets.render's `_md`): a name cannot open a link, a column or raw HTML.
+reporting zero findings left unread. Every value read from the cluster goes through
+`_text` (sets.render's `_md`, with backslashes and brackets escaped too): a name cannot
+form a Markdown link or image of its own (`[text](url)`), a column break or raw HTML. A
+bare URL in a name still shows as itself, and some viewers make that clickable.
 """
 from __future__ import annotations
 
 from typing import Any, Dict, List, Optional
 
 from ts_cli.date_formats.rules import RATING_ORDER
-from ts_cli.sets.render import _md, _md_code
+from ts_cli.sets.render import _md, _md_code, _s
 
 _MEANING = {
     "wrong-values": "Returns wrong values with no error. From 26.11 (26.10 assumed too) "
@@ -54,9 +56,12 @@ def gap_count(result: dict) -> int:
             + len(result.get("gaps") or []))
 
 
-def _label(value: Any) -> str:
-    """Escaped text for a link label: `_md`, and brackets too."""
-    return _md(value).replace("[", "\\[").replace("]", "\\]")
+def _text(value: Any) -> str:
+    """A value read from the cluster, safe in Markdown text, a table cell or a link label:
+    `_md`, with each backslash escaped first (so it cannot undo an escape: `\\[` would
+    leave a live `[`) and brackets after, so it cannot open a link or an image."""
+    escaped = _md(_s(value).replace("\\", "\\\\"))
+    return escaped.replace("[", "\\[").replace("]", "\\]")
 
 
 def _code(value: Optional[str], quoted: bool = True) -> str:
@@ -67,32 +72,32 @@ def _code(value: Optional[str], quoted: bool = True) -> str:
 
 
 def _object(row: dict, objects: Dict[str, dict]) -> str:
-    label = _label(row.get("name") or row.get("guid"))
+    label = _text(row.get("name") or row.get("guid"))
     link = f"[{label}]({row['url']})" if row.get("url") else label
-    out = f"{_KIND_LABEL.get(row.get('kind'), _md(row.get('kind')))}: {link}"
+    out = f"{_KIND_LABEL.get(row.get('kind'), _text(row.get('kind')))}: {link}"
     entry = objects.get(row.get("guid")) or {}
     if row.get("kind") != "SET" or not entry.get("model_name"):
         return out
     parent = _KIND_LABEL.get(entry.get("model_kind"))
-    return f"{out} (on {parent + ' ' if parent else ''}{_md(entry['model_name'])})"
+    return f"{out} (on {parent + ' ' if parent else ''}{_text(entry['model_name'])})"
 
 
 def _formula(row: dict) -> str:
-    name = _md(row.get("formula_name"))
-    return f"{name} (in Set {_md(row['cohort_name'])})" if row.get("cohort_name") else name
+    name = _text(row.get("formula_name"))
+    return f"{name} (in Set {_text(row['cohort_name'])})" if row.get("cohort_name") else name
 
 
 def _tml(row: dict, objects: Dict[str, dict]) -> str:
     entry = objects.get(row.get("guid")) or {}
     if entry.get("rewrite_error"):
-        return f"not written: {_md(entry['rewrite_error'])}"
+        return f"not written: {_text(entry['rewrite_error'])}"
     if not entry.get("tml_path"):
         return ""
     cell = _code(entry["tml_path"], quoted=False)
     validation = entry.get("validation")
     if validation == "ok":
         return f"{cell} (validated)"
-    return f"{cell} (validation failed: {_md(validation)})" if validation else cell
+    return f"{cell} (validation failed: {_text(validation)})" if validation else cell
 
 
 def _table(headers: List[str], rows: List[List[str]]) -> List[str]:
@@ -105,7 +110,7 @@ def _table(headers: List[str], rows: List[List[str]]) -> List[str]:
 def _complete(result: dict) -> List[str]:
     if not gap_count(result):
         assumed = result.get("assumed_warehouse")
-        known = (f"every formula's warehouse was assumed to be {_md(assumed)}, not read"
+        known = (f"every formula's warehouse was assumed to be {_text(assumed)}, not read"
                  if assumed else "every formula's warehouse is known")
         return [f"- Complete: yes. Every object in scope was read and {known}."]
     skipped, unknown = len(result.get("skipped") or []), unknown_warehouse(result)
@@ -113,7 +118,7 @@ def _complete(result: dict) -> List[str]:
            if skipped else []) \
         + ([f"{unknown} formula{'' if unknown == 1 else 's'} on a warehouse the scan could "
             "not read in full"] if unknown else []) \
-        + [_md(g) for g in result.get("gaps") or []]
+        + [_text(g) for g in result.get("gaps") or []]
     return ["- Complete: no, so a total of 0 would not prove the clean-up is done:"] \
         + [f"  - {w}" for w in why]
 
@@ -121,8 +126,8 @@ def _complete(result: dict) -> List[str]:
 def _org(org: Optional[dict]) -> str:
     if not org:
         return "- Org: unknown (the session user did not name its Org)"
-    name = _md(org.get("name")) if org.get("name") else "unnamed"
-    return f"- Org: {name} (id {_md(org.get('id'))})"
+    name = _text(org.get("name")) if org.get("name") else "unnamed"
+    return f"- Org: {name} (id {_text(org.get('id'))})"
 
 
 def _counts(result: dict) -> str:
@@ -144,7 +149,7 @@ def _scope(result: dict) -> str:
         return "- Scope: unknown, so this run is not proof that the clean-up is done"
     if scope.get("full_run"):
         return "- Scope: a full run (every object type, no GUID given)"
-    types = ", ".join(_KIND_LABEL.get(k, _md(k)) for k in scope.get("types") or [])
+    types = ", ".join(_KIND_LABEL.get(k, _text(k)) for k in scope.get("types") or [])
     guids = len(scope.get("guids") or [])
     asked = (f"{guids} object{'' if guids == 1 else 's'} given by GUID, of type {types}"
              if guids else f"only the types {types}")
@@ -157,7 +162,7 @@ def _header(result: dict) -> List[str]:
     review = sum(f.get("status") == "review-by-hand" for f in findings)
     version = result.get("cluster_version") or "unknown"
     lines = ["# Formula date-format scan", "",
-             f"- Cluster version: {_md(version)}", _org(result.get("org")),
+             f"- Cluster version: {_text(version)}", _org(result.get("org")),
              f"- BigQuery findings: {len(findings)} ({len(findings) - review} with a "
              f"replacement, {review} to review by hand). Only these count toward the "
              f"total. {_PROOF}",
@@ -165,10 +170,11 @@ def _header(result: dict) -> List[str]:
     scanned = result.get("scanned") or {}
     if scanned:
         lines.append("- Objects scanned: " + ", ".join(
-            f"{n} {_KIND_LABEL.get(k, k)}{'' if n == 1 else 's'}" for k, n in scanned.items()))
+            f"{n} {_KIND_LABEL.get(k, _text(k))}{'' if n == 1 else 's'}"
+            for k, n in scanned.items()))
     notes = ([result["version_note"]] if result.get("version_note") else []) \
         + list(result.get("notes") or [])
-    return lines + [""] + [f"> Note: {_md(n)}" for n in notes] + ([""] if notes else [])
+    return lines + [""] + [f"> Note: {_text(n)}" for n in notes] + ([""] if notes else [])
 
 
 def _rating_sections(result: dict) -> List[str]:
@@ -182,7 +188,7 @@ def _rating_sections(result: dict) -> List[str]:
             lines += _table(
                 ["Object", "Formula", "Visualization", "Format", "Replacement",
                  "Corrected TML"],
-                [[_object(f, objects), _formula(f), _md(f.get("viz_name")),
+                [[_object(f, objects), _formula(f), _text(f.get("viz_name")),
                   _code(f.get("format")), _code(f.get("replacement")), _tml(f, objects)]
                  for f in rows])
     return lines
@@ -197,7 +203,7 @@ def _warehouse(row: dict) -> str:
     names = list(row.get("warehouses") or [])
     if row.get("warehouses_complete") is False or not names:
         names.append("unknown")
-    return _md(", ".join(names))
+    return _text(", ".join(names))
 
 
 def _other_sections(result: dict) -> List[str]:
@@ -213,14 +219,14 @@ def _other_sections(result: dict) -> List[str]:
         "`query-fails`, never `breaks-on-upgrade`. No replacement is proposed; the formula "
         "is left as it is in the corrected TML.",
         ["Object", "Formula", "Visualization", "Format", "Rating", "Corrected TML"],
-        [[_object(f, objects), _formula(f), _md(f.get("viz_name")), _code(f.get("format")),
-          _md(f.get("rating")), _tml(f, objects)] for f in review])
+        [[_object(f, objects), _formula(f), _text(f.get("viz_name")), _code(f.get("format")),
+          _text(f.get("rating")), _tml(f, objects)] for f in review])
     lines += _section(
         "Not checkable",
         "The format argument is not one string literal (a parameter, a column, an "
         "expression), so the scan cannot read it.",
         ["Object", "Formula", "Visualization", "Format argument", "Warehouse"],
-        [[_object(r, objects), _formula(r), _md(r.get("viz_name")),
+        [[_object(r, objects), _formula(r), _text(r.get("viz_name")),
           _code(r.get("format"), quoted=False), _warehouse(r)]
          for r in result.get("not_checkable") or []])
     lines += _section(
@@ -228,8 +234,8 @@ def _other_sections(result: dict) -> List[str]:
         "Findings on warehouses other than BigQuery, or on an unknown one. No replacement "
         "is proposed and none counts toward the total.",
         ["Object", "Formula", "Visualization", "Format", "Warehouse", "Rating"],
-        [[_object(r, objects), _formula(r), _md(r.get("viz_name")), _code(r.get("format")),
-          _warehouse(r), _md(r.get("rating"))] for r in result.get("information_only") or []])
+        [[_object(r, objects), _formula(r), _text(r.get("viz_name")), _code(r.get("format")),
+          _warehouse(r), _text(r.get("rating"))] for r in result.get("information_only") or []])
     lines += _section(
         "Skipped", "Objects the scan could not read; their formulas were not checked. A "
         "Set listing row names the object whose Sets could not be listed: none of the "
@@ -254,11 +260,11 @@ def _other_sections(result: dict) -> List[str]:
 def _unread_row(row: dict) -> List[str]:
     """A skipped or system row; a refused Set listing names the object the Sets are on."""
     if row.get("set_listing"):
-        kind, name = "Set listing", f"Sets on {_md(row.get('name') or row.get('guid'))}"
+        kind, name = "Set listing", f"Sets on {_text(row.get('name') or row.get('guid'))}"
     else:
-        kind = _md(_KIND_LABEL.get(row.get("kind"), row.get("kind")))
-        name = _md(row.get("name"))
-    return [kind, name, _md(row.get("guid")), _md(row.get("reason"))]
+        kind = _text(_KIND_LABEL.get(row.get("kind"), row.get("kind")))
+        name = _text(row.get("name"))
+    return [kind, name, _text(row.get("guid")), _text(row.get("reason"))]
 
 
 def render_report(result: dict) -> str:
