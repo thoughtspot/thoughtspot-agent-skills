@@ -18289,11 +18289,11 @@ the probe record (`docs/reviews/2026-10-06-formula-semantics-probes.md`): Though
 translates the strftime pattern for the warehouse, but passes `'yyyy-MM-dd'` through
 verbatim, which works on Snowflake only because its format elements are case-insensitive.
 
-
 **Update 2026-12-13.** From ThoughtSpot 26.11, BigQuery receives every format exactly as
 written (the date-format scan, `ts-object-formula-date-formats`). A converter emitting
 `'yyyy-MM-dd'` for a source on a BigQuery connection now produces literal text
 (`to_string`) or a failing query (`to_date`), not just a non-portable formula. Re-tier.
+
 **What.** The old form is still in doc/translator twins, which must change together:
 - Docs: `agents/shared/mappings/tableau/tableau-formula-translation.md` (line 236, "pass the
   format through unchanged"; line 341), `tableau-tml-rules.md` (lines 486–510),

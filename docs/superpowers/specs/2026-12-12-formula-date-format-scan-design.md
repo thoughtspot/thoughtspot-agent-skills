@@ -153,7 +153,12 @@ ts formula date-formats --profile <name> [--org <id>] [--type MODEL,WORKSHEET,VI
    The `guid` stays, so a manual import updates the object in place. A unified diff sits
    beside each file. Each corrected formula is checked with the validate-only path in
    `formula_translate/validate.py` (changes nothing on the cluster; `ts tml import` has no
-   validate-only policy); a failure is reported on the finding.
+   validate-only policy); a failure is reported on the finding. *(Amended 2026-12-13,
+   re-review: as step 6 says, corrected TML is written for each object with at least one
+   replaceable finding, its `review-by-hand` findings left as they are, not only for an
+   object whose findings all have a replacement. The check is a `VALIDATE_ONLY` import of
+   the corrected file, and `ts tml import --policy VALIDATE_ONLY` exists: the skill's
+   Step 4 uses it.)*
 8. **Output** to `--out` (refused if inside this repo's working tree):
    - `findings.json` — one row per formula, as in Goals;
    - `tml/<type>-<guid>.tml` and `tml/<type>-<guid>.diff`;
@@ -197,7 +202,9 @@ per-formula even though it sweeps the estate. Category: Platform & Governance.
   which may be flagged), rating, replacement, the `review-by-hand` case, and text-only
   TML rewriting (the diff touches only the format literals).
 - The output-directory guard.
-- A smoke test `tools/smoke-tests/smoke_ts-object-formula-date-formats.py`.
+- A smoke test `tools/smoke-tests/smoke_ts-object-formula-date-formats.py`. *(Amended
+  2026-12-13, re-review: the file is `smoke_ts_object_formula_date_formats.py`, with
+  underscores.)*
 
 ### Backlog item (filed with the PR)
 
