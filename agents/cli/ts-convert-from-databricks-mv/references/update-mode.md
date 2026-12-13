@@ -12,10 +12,11 @@ This page is the short form the skill works from.
 | Mode | Who wins | Use it when |
 |---|---|---|
 | **b** (default) | Databricks, for each property it supplies. Every other ThoughtSpot edit is kept | The Metric View is the truth for what it defines |
-| **a** | Databricks, for everything. ThoughtSpot's extras are removed | The Model should match the Metric View exactly |
+| **a** | Databricks, for everything it defines. Items it lacks are removed; values it cannot supply are cleared after the user confirms | The Model should match the Metric View exactly |
 | **c** | ThoughtSpot, where it has a value. Databricks fills the rest | ThoughtSpot edits come first |
 
-Mode a keeps one ThoughtSpot extra, and the report lists no row for it: a second column showing a Databricks formula.
+Mode a keeps what the merge does not compare, and the report lists no row for it: the Model's parameters, `properties.is_bypass_rls`, the Spotter setting and the Spotter instructions, and a second column showing a Databricks formula.
+The merge never reads reference questions, so no mode changes them.
 
 In mode b, the source's value wins for every property it supplies, even one it did not change.
 A ThoughtSpot edit it replaces is listed under "Needs a decision" with the ThoughtSpot text.

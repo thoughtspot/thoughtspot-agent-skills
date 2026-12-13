@@ -169,6 +169,17 @@ def _check_instructions_carried():
         in text, "update-mode.md does not say every mode keeps Spotter instructions"
 
 
+def _check_mode_a_described():
+    """PR #804 review, should-fix 5: four places said mode a removes ThoughtSpot's extras;
+    it keeps parameters, the RLS bypass, the Spotter settings and reference questions."""
+    assert "extras are removed" not in _procedure(), \
+        "SKILL.md still says mode a removes ThoughtSpot's extras"
+    text = _reference("update-mode.md")
+    assert "extras are removed" not in text, "update-mode.md still says mode a removes extras"
+    for needle in ("`properties.is_bypass_rls`", "parameters", "reference questions"):
+        assert needle in text, f"update-mode.md does not say mode a keeps {needle}"
+
+
 def _subsection(text: str, heading: str) -> str:
     """The text from a `#### {heading}` line to the next `#### `, `### ` or `## ` heading."""
     start = text.find(f"\n#### {heading}")
@@ -327,6 +338,8 @@ def run_offline_checks(r: SmokeTestResult) -> None:
            _check_stale_record_handled)
     r.step("update-mode.md: every mode keeps ThoughtSpot's Spotter instructions",
            _check_instructions_carried)
+    r.step("SKILL.md + update-mode.md: mode a is described as what it keeps and removes",
+           _check_mode_a_described)
     r.step("SKILL.md: a removal counts as checked only on a cascade-preview PREVIEW",
            _check_dependency_check_fails_closed)
     r.step("SKILL.md: every removal is checked, overrides included, before import",
