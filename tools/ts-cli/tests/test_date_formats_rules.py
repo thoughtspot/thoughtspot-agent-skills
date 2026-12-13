@@ -191,3 +191,20 @@ def test_rate_an_already_wrong_format_keeps_its_rating_on_any_release(fmt, versi
 def test_rate_an_already_wrong_format_off_bigquery_is_unchanged():
     assert rate("to_string", ["SNOWFLAKE"], (26, 9), "yyyy-MM") == "unverified"
     assert rate("to_date", ["DATABRICKS"], (26, 9), "%H:mm") == "unverified"
+
+
+def test_every_replacement_is_final_for_every_short_format():
+    # Every format of up to four characters over the letters and marks that matter: a
+    # replacement is clean on a rerun, maps to itself, and leaves no letter or lone `%`.
+    import itertools
+    import re
+    alphabet = "ymdHM%-"
+    for n in range(1, 5):
+        for fmt in map("".join, itertools.product(alphabet, repeat=n)):
+            replacement, status = propose(fmt)
+            if status != "replaceable":
+                continue
+            assert not needs_attention(replacement), fmt
+            assert propose(replacement) == (replacement, "replaceable"), fmt
+            bare = re.sub(r"%[%A-Za-z]", "", replacement)
+            assert "%" not in bare and not re.search("[A-Za-z]", bare), fmt
