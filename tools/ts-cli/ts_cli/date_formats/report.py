@@ -5,16 +5,16 @@ the run's scope (a full run or not: a scoped run is never proof), what a total o
 to be proof, whether the scan is complete: nothing skipped, no gap (scan.py), and every
 row's warehouses read in full (`gap_count`), and what no run reads (`_NEVER_READ`). Then
 a section per rating in `RATING_ORDER` holding the BigQuery findings that have a
-replacement, worst first; then
-the findings to review by hand, the format arguments the scan cannot check, the findings
-on other warehouses (information only), the objects it skipped, and ThoughtSpot's own
-system objects it could not read (not a gap, as an accepted cost: system objects run on
-ThoughtSpot's own data; a sample Model, which users can edit, is the named exception).
-The last five always appear, "None." when empty, so a reader can see what a rerun
-reporting zero findings left unread. Every value read from the cluster goes through
-`_text` (sets.render's `_md`, with backslashes and brackets escaped too): a name cannot
-form a Markdown link or image of its own (`[text](url)`), a column break or raw HTML. A
-bare URL in a name still shows as itself, and some viewers make that clickable.
+replacement, worst first; then the findings to review by hand, the format arguments the
+scan cannot check, the findings on other warehouses (information only), the objects it
+skipped, and ThoughtSpot's own system objects it could not read (not a gap, as an
+accepted cost: system objects run on ThoughtSpot's own data; a sample Model, which users
+can edit, is the named exception). The last five always appear, "None." when empty, so a
+reader can see what a rerun reporting zero findings left unread. Every value read from
+the cluster goes through `_text` (sets.render's `_md`, with backslashes and brackets
+escaped too): a name cannot form a Markdown link or image of its own (`[text](url)`), a
+column break or raw HTML. A bare URL in a name still shows as itself, and some viewers
+make that clickable.
 """
 from __future__ import annotations
 
