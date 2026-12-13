@@ -21446,5 +21446,13 @@ knows it can never close. Test with a Table TML that has no `connection`.
   `ts-snowflake-formula-translation.md` is next touched, add that a native form exists only
   for strftime formats.
 
+- `sets/render.py`'s `_md` and `_md_code` replace `\n` but not `\r`, so a carriage return
+  in a Set or Model name can split a row of the Sets report (the date-format report's `_text`
+  and `_code` replace both).
+- A lone `%` is rated wrong before the change, unprobed: how BigQuery formats a lone `%`
+  is not documented. Probe it on a BigQuery connection.
+- A format with no `yyyy`, `mm` or `dd` and plain letters (`to_string(d, 'Week')`) is rated
+  `wrong-values` on every version. Decide whether it is a finding at all.
+
 **Do.** Each line is independent; close them one PR at a time, with a test where one
 applies.

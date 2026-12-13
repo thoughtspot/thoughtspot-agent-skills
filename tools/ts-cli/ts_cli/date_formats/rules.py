@@ -40,8 +40,9 @@ Ratings, and the evidence for each:
                        either function on BigQuery, on a cluster older than 26.10, with a
                        review-by-hand format the old rewrite changed, whose leftover
                        letters may be literal text (`'FY yyyy'` became `'FY %Y'`): it
-                       breaks on upgrade, and is wrong today too only if its leftover
-                       letters were meant as date parts. The scan cannot tell which.
+                       breaks on upgrade, and is wrong today too if its leftover letters
+                       were meant as date parts, or if the old rewrite cut into a word
+                       (`'Summer'` became `'Su%mer'`). The scan cannot tell which.
     breaks-on-upgrade  either function on BigQuery, on a cluster older than 26.10, with a
                        format the old rewrite mapped exactly: the old replacements still
                        run there, so the formula keeps its current behaviour until the

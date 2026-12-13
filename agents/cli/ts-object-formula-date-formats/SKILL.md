@@ -114,7 +114,7 @@ hand" too.
 |---|---|
 | `wrong-values` | `to_string` on BigQuery: returns the format's own text on every row, no error. Fix these first: nothing warns the reader |
 | `query-fails` | `to_date` on BigQuery: the query errors |
-| `breaks-on-upgrade-maybe-wrong-today` | Either function on BigQuery, on a cluster older than 26.10, with a `review-by-hand` format whose leftover letters may be literal text (`'FY yyyy'`, which the old rewrite made `'FY %Y'`): breaks on upgrade; wrong today too only if its leftover letters were meant as date parts. The scan cannot tell which, so ask the user |
+| `breaks-on-upgrade-maybe-wrong-today` | Either function on BigQuery, on a cluster older than 26.10, with a `review-by-hand` format whose leftover letters may be literal text (`'FY yyyy'`, which the old rewrite made `'FY %Y'`): breaks on upgrade; wrong today too if its leftover letters were meant as date parts, or if the old rewrite cut into a word (`'Summer'` became `'Su%mer'`). The scan cannot tell which, so ask the user |
 | `breaks-on-upgrade` | Either function on BigQuery, on a cluster older than 26.10, with a format that has a replacement: fine today, breaks on upgrade |
 | `works-by-luck` | Not BigQuery: works only because the warehouse is forgiving (Snowflake reads `yyyy-MM-dd` case-insensitively). Information only |
 | `unverified` | Not BigQuery, and not observed. Information only, never called safe |

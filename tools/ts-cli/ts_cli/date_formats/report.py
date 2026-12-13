@@ -29,9 +29,9 @@ _MEANING = {
                     "format's own text (`yyyymm`) on every row.",
     "query-fails": "The query fails. From 26.11 (26.10 assumed too) BigQuery receives the "
                    "format as written, and `to_date` cannot parse with it.",
-    "breaks-on-upgrade-maybe-wrong-today": "Breaks on upgrade; wrong today too only if "
-                                           "its leftover letters were meant as date "
-                                           "parts.",
+    "breaks-on-upgrade-maybe-wrong-today": "Breaks on upgrade; wrong today too if its "
+                                           "leftover letters were meant as date parts, "
+                                           "or if the old rewrite cut into a word.",
     "breaks-on-upgrade": "Works on this cluster, which is older than 26.10, and breaks "
                          "when the cluster is upgraded.",
     "works-by-luck": "Works today only because the warehouse is forgiving.",
@@ -239,8 +239,9 @@ def _other_sections(result: dict) -> List[str]:
         "letters mean (a run such as `MM`, `HH` or `yy`, the `m` of `%%m`, a lone `%`, "
         "minutes made the month), or when the rewrite left it as it was. Otherwise its "
         "leftover letters may be literal text (`'FY yyyy'` became `'FY %Y'`), and it is "
-        "`breaks-on-upgrade-maybe-wrong-today`: breaks on upgrade; wrong today too only if "
-        "its leftover letters were meant as date parts.",
+        "`breaks-on-upgrade-maybe-wrong-today`: breaks on upgrade; wrong today too if its "
+        "leftover letters were meant as date parts, or if the old rewrite cut into a word "
+        "(`'Summer'` became `'Su%mer'`).",
         ["Object", "Formula", "Visualization", "Format", "Rating", "Corrected TML"],
         [[_object(f, objects), _formula(f), _text(f.get("viz_name")), _code(f.get("format")),
           _text(f.get("rating")), _tml(f, objects)] for f in review])

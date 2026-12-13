@@ -500,8 +500,8 @@ def test_an_older_cluster_says_a_format_with_literal_text_may_be_wrong_today(tmp
     report = (tmp_path / "out" / "report.md").read_text(encoding="utf-8")
     review = report[report.index("## Review by hand"):report.index("## Not checkable")]
     assert review.count("| breaks-on-upgrade-maybe-wrong-today |") == 2
-    assert ("breaks on upgrade; wrong today too only if its leftover letters were meant "
-            "as date parts") in " ".join(review.split())
+    assert ("breaks on upgrade; wrong today too if its leftover letters were meant "
+            "as date parts, or if the old rewrite cut into a word") in " ".join(review.split())
     assert "wrong today on any cluster version" not in report
     assert "## breaks-on-upgrade-maybe-wrong-today" not in report   # no replacement
     # the same formats from the change on: the rating says what goes wrong
