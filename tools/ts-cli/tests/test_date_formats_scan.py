@@ -898,6 +898,26 @@ def test_a_model_holding_a_plain_equals_is_scanned_and_corrected(tmp_path):
     assert result["objects"][SHIPPING]["validation"] == "ok"
 
 
+def _shipping_with(fmt: str) -> dict:
+    objects = dict(OBJECTS)
+    objects[SHIPPING] = OBJECTS[SHIPPING][:3] + (
+        SHIPPING_MODEL.replace("'yyyy-MM-dd'", f"'{fmt}'"), [SHIPMENTS])
+    return objects
+
+
+@pytest.mark.parametrize("fmt", ["%Y-%mm", "%Y-%%m", "dd/mm/yyyy %H:mm"])
+def test_a_format_the_old_rewrite_got_wrong_is_reviewed_and_never_corrected(fmt):
+    # `%Y-%mm` became `%Y-%%m` (a literal `%m`), and a rerun after importing that must
+    # still flag it; `%H:mm` became `%H:%m`, the month in the minutes slot.
+    _, result = _scan(FakeCluster(objects=_shipping_with(fmt)), kinds=LOGICAL,
+                      assume_warehouse="GOOGLE_BIGQUERY")
+    rows = [f for f in result["findings"] if f["guid"] == SHIPPING]
+    assert [(f["format"], f["status"], f["replacement"]) for f in rows] == \
+        [(fmt, "review-by-hand", None)]
+    assert SHIPPING not in result["corrected_tml"]
+    assert result["objects"][SHIPPING]["tml_path"] is None
+
+
 def test_a_given_guid_is_looked_up_when_its_export_fails():
     cluster = FakeCluster(authors={SHIPPING: "system"}, forbidden={SHIPPING, SALES})
     _, result = _scan(cluster, kinds=LOGICAL, guids=[SHIPPING, SALES, "not-a-real-guid"])

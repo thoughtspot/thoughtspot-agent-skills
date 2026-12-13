@@ -180,9 +180,11 @@ The skill does not import anything. Give the user two ways to fix each object:
    - do not import a file whose validation failed: `VALIDATE_ONLY` rejected it, or could
      not check it;
    - an object whose rewrite was refused has no corrected TML; fix it in the UI;
-   - a `review-by-hand` finding is left as it is in the corrected TML. A letter survived
-     the old rewrite (`MM`, `HH`, `yy`), so the formula was probably wrong before 26.11
-     too; the user decides what it should say.
+   - a `review-by-hand` finding is left as it is in the corrected TML. The old rewrite
+     did not map it exactly, so the formula was probably wrong before 26.11 too: a letter
+     survived it (`MM`, `HH`, `yy`, or the `m` of `%%m`, a literal `%` then `m`), a lone
+     `%` is left, or an `mm` follows an hour (`%H:mm`: minutes, which the rewrite made the
+     month). The user decides what it should say.
 
 **Rerun the scan until it is done.** A `--guid` rerun of the objects just fixed is a quick
 check, but only a full run confirms the clean-up. Give every rerun its own `--out`

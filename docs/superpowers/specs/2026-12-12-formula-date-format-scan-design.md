@@ -141,9 +141,12 @@ ts formula date-formats --profile <name> [--org <id>] [--type MODEL,WORKSHEET,VI
    before the upgrade, quirks included. If a letter is left after the replacement
    (`MM`, `HH`, `yy`, `YYYY`, …), the old translation passed it through too, so the formula
    was likely already wrong before the upgrade: the finding is marked `review-by-hand`
-   with no replacement. Corrected TML is written per object with every replaceable
-   finding fixed; `review-by-hand` findings in the same object are left as they are and
-   listed beside the file.
+   with no replacement. *(Amended 2026-12-13, branch review: a format is read as tokens,
+   `%%` being a literal `%`, so the `m` of `%%m`, the old rewrite's result for `%mm`, is a
+   letter left over; a lone `%`, and an `mm` after an hour, where it means minutes but the
+   rewrite made it the month, are `review-by-hand` too.)* Corrected TML is written per
+   object with every replaceable finding fixed; `review-by-hand` findings in the same
+   object are left as they are and listed beside the file.
 7. **Write corrected TML**: for each object whose findings all have a replacement, the
    exported TML text with each affected format literal replaced **in the text**, not by
    parsing and re-dumping YAML (so key order, quoting and everything else is unchanged).

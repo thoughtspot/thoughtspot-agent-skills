@@ -13,9 +13,14 @@ later such a format reaches BigQuery verbatim, and:
 
 `old_bigquery_rewrite` reproduces the old replacements with `%Y` in place of `%E4Y` (they
 agree on four-digit years), quirks included (`'mmm'` becomes `'%mm'`), so a replacement
-means what the formula meant before the upgrade. Where a letter survives outside a `%`
-code (`MM`, `HH`, `yy`, `YYYY`), the old translation passed it through too, so the formula
-was likely already wrong before the upgrade; `propose` leaves it for review by hand.
+means what the formula meant before the upgrade. A format is read as tokens: `%%` (a
+literal `%`), a `%` code (`%Y`), a lone `%`, or one other character; so `%%m` is a literal
+`%` and the letter `m`, never the code `%m`. `propose` leaves a format for review by hand
+when the old rewrite's result was already wrong before the upgrade, or cannot be mapped
+exactly: a letter survives outside a `%` code (`MM`, `HH`, `yy`, `YYYY`, or the `m` of
+`%%m`, which is what the old rewrite made of `%mm`), a lone `%` is left, or an `mm`
+follows an hour (`%H`, `%I`, `%k`, `%l`, `HH`, `hh`), where it means minutes but the old
+rewrite made it `%m`, the month.
 
 Ratings, and the evidence for each:
 
@@ -40,7 +45,7 @@ after the change rather than staying silent.
 from __future__ import annotations
 
 import re
-from typing import Iterable, Optional, Tuple
+from typing import Iterable, List, Optional, Tuple
 
 from ts_cli.audit.connection_facts import warehouse_type
 
@@ -63,7 +68,11 @@ _SNOWFLAKE_PROBED_TOKENS = frozenset({"yyyy", "MM", "dd"})
 _FORMATTING = frozenset({"to_string"})
 _PARSING = frozenset({"to_date"})
 
-_PERCENT_CODE = re.compile(r"%[A-Za-z]")
+# One token of a format, read left to right: `%%` (a literal `%`), a `%` code, a lone `%`
+# (neither a letter nor `%` after it), or one other character.
+_TOKEN = re.compile(r"%[%A-Za-z]?|[^%]")
+# An hour: a `%` code (BigQuery's `%H`, `%I`, `%k`, `%l`), or a letter of Java's `HH`/`hh`.
+_HOUR = frozenset({"%H", "%I", "%k", "%l", "H", "h"})
 _ASCII_LETTER = re.compile(r"[A-Za-z]")
 _LETTER_RUN = re.compile(r"([A-Za-z])\1*")
 _VERSION = re.compile(r"^(\d+)\.(\d+)(?:\.|$)")
@@ -74,18 +83,45 @@ def old_bigquery_rewrite(fmt: str) -> str:
     return fmt.replace("yyyy", "%Y").replace("mm", "%m").replace("dd", "%d")
 
 
+def _tokens(fmt: str) -> List[str]:
+    return _TOKEN.findall(fmt)
+
+
+def _is_letter(token: str) -> bool:
+    return len(token) == 1 and bool(_ASCII_LETTER.match(token))
+
+
+def _letter_after_literal_percent(fmt: str) -> bool:
+    """True when a `%%` is followed by a letter: it prints the code's text (`%%m` prints
+    `%m`), which is what the old rewrite made of `%mm`."""
+    tokens = _tokens(fmt)
+    return any(t == "%%" and _is_letter(n) for t, n in zip(tokens, tokens[1:]))
+
+
 def needs_attention(fmt: str) -> bool:
-    """True for a format with a letter and no `%`, or one the old rewrite would change."""
+    """True for a format with a letter and no `%`, one the old rewrite would change, or
+    one with a `%%` followed by a letter. A literal letter beside a `%` code (`'FY%Y'`)
+    is not flagged: it prints as written, before the change and after."""
     if "%" not in fmt and _ASCII_LETTER.search(fmt):
         return True
-    return old_bigquery_rewrite(fmt) != fmt
+    return old_bigquery_rewrite(fmt) != fmt or _letter_after_literal_percent(fmt)
+
+
+def _minutes_made_month(fmt: str) -> bool:
+    """True when the old rewrite turned an `mm` that follows an hour into `%m`. It
+    replaced `yyyy` first, then each `mm`, left to right, as `str.replace` does."""
+    text = fmt.replace("yyyy", "%Y")
+    return any(_HOUR.intersection(_tokens(text[:m.start()]))
+               for m in re.finditer("mm", text))
 
 
 def propose(fmt: str) -> Tuple[Optional[str], str]:
-    """`(replacement, "replaceable")`, or `(None, "review-by-hand")` when an ASCII letter
-    is left outside a `%<letter>` code after the old rewrite."""
+    """`(replacement, "replaceable")`, or `(None, "review-by-hand")` when the old
+    rewrite's result leaves a letter outside a `%` code or a lone `%`, or turned minutes
+    after an hour into the month (module docstring)."""
     rewritten = old_bigquery_rewrite(fmt)
-    if _ASCII_LETTER.search(_PERCENT_CODE.sub("", rewritten)):
+    if (any(t == "%" or _is_letter(t) for t in _tokens(rewritten))
+            or _minutes_made_month(fmt)):
         return None, "review-by-hand"
     return rewritten, "replaceable"
 
@@ -117,10 +153,13 @@ def _all_snowflake(warehouses: list[str]) -> bool:
 
 
 def _only_probed_snowflake_tokens(fmt: str) -> bool:
-    """True when the format has at least one letter and each maximal run of one letter
-    is exactly `yyyy`, `MM` or `dd` (case-sensitive), the tokens of the one probed
+    """True when the format has at least one letter, no `%`, and each maximal run of one
+    letter is exactly `yyyy`, `MM` or `dd` (case-sensitive), the tokens of the one probed
     Snowflake form. `MMMM` (month name), `yyyyyyyy` or `dMMd` are other elements, never
-    probed. A format with no letter is False: nothing about it was probed."""
+    probed, and the probed form held no `%` (`'%dd-MM-yyyy'` is the code `%d` and a
+    letter). A format with no letter is False: nothing about it was probed."""
+    if "%" in fmt:
+        return False
     runs = [m.group(0) for m in _LETTER_RUN.finditer(fmt)]
     return bool(runs) and all(run in _SNOWFLAKE_PROBED_TOKENS for run in runs)
 

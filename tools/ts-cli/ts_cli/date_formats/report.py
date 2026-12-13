@@ -205,9 +205,11 @@ def _other_sections(result: dict) -> List[str]:
     review = [f for f in result.get("findings") or [] if f.get("status") == "review-by-hand"]
     lines = _section(
         "Review by hand",
-        "A letter is left outside a `%` code after the old BigQuery rewrite, so the formula "
-        "was likely wrong before 26.11 too. No replacement is proposed; the formula is left "
-        "as it is in the corrected TML.",
+        "The old BigQuery rewrite did not map the format exactly, so the formula was likely "
+        "wrong before 26.11 too: a letter is left outside a `%` code (`MM`, `HH`, or the "
+        "`m` of `%%m`, a literal `%` then `m`), a lone `%` is left, or an `mm` follows an "
+        "hour, where it means minutes but the rewrite made it the month. No replacement is "
+        "proposed; the formula is left as it is in the corrected TML.",
         ["Object", "Formula", "Visualization", "Format", "Rating", "Corrected TML"],
         [[_object(f, objects), _formula(f), _md(f.get("viz_name")), _code(f.get("format")),
           _md(f.get("rating")), _tml(f, objects)] for f in review])

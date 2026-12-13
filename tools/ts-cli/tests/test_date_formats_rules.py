@@ -69,6 +69,7 @@ def test_rate_others():
     ("MMMM yyyy", "unverified"), ("yyyyyyyy", "unverified"), ("MyyyyM", "unverified"),
     ("dMMd", "unverified"), ("dd MMMM yyyy", "unverified"), ("dddd", "unverified"),
     ("-", "unverified"),   # no letter: nothing probed
+    ("%dd-MM-yyyy", "unverified"), ("yyyy-MM-dd%", "unverified"),   # a `%`: not the form
 ])
 def test_rate_snowflake_only_probed_tokens(fmt, want):
     assert rate("to_date", ["SNOWFLAKE"], (26, 11), fmt) == want
@@ -113,3 +114,49 @@ def test_rating_order_covers_every_rating():
 def test_rate_generator_of_warehouses_does_not_fail_open():
     gen = (w for w in ["DATABRICKS", "TERADATA"])
     assert rate("to_date", gen, (26, 11), "yyyy-MM-dd") == "unverified"
+
+
+# `%%` is one token, a literal `%`. The old rewrite turned `%mm` into `%%m`, which prints
+# the text `%m` on BigQuery: already wrong before 26.11, so no exact replacement.
+@pytest.mark.parametrize("fmt", ["%Y-%mm", "%mm/%dd/%yyyy", "%dd", "%yyyy"])
+def test_propose_a_letter_after_a_literal_percent_is_review(fmt):
+    assert propose(fmt) == (None, "review-by-hand")
+
+
+def test_propose_reads_a_literal_percent_as_one_token():
+    assert propose("%%yyyy") == ("%%%Y", "replaceable")     # `%%` then `%Y`: `%2026`
+    assert propose("yyyy%%") == ("%Y%%", "replaceable")
+    assert propose("%%mm") == ("%%%m", "replaceable")       # `%%` then `%m`, as before
+
+
+# A `%` with neither a letter nor a `%` after it is no code BigQuery documents.
+@pytest.mark.parametrize("fmt", ["yyyy%", "%-yyyy", "yyyy-mm %"])
+def test_propose_a_lone_percent_is_review(fmt):
+    assert propose(fmt) == (None, "review-by-hand")
+
+
+# After an hour, `mm` means minutes, but the old rewrite made it `%m`, the month.
+@pytest.mark.parametrize("fmt", ["dd/mm/yyyy %H:mm", "%I:mm", "%k.mm", "%l mm", "%H:%mm",
+                                 "HH:mm", "hh:mm", "yyyy-mm-dd %H mm"])
+def test_propose_mm_after_an_hour_is_review(fmt):
+    assert propose(fmt) == (None, "review-by-hand")
+
+
+def test_propose_mm_before_an_hour_is_the_month():
+    assert propose("mm/dd/yyyy %H") == ("%m/%d/%Y %H", "replaceable")
+    assert propose("yyyy-mm-dd %H:%M") == ("%Y-%m-%d %H:%M", "replaceable")
+
+
+# A format the old rewrite left unchanged is skipped unless it can only be wrong; `%%`
+# then a letter prints the code's text (`%%m` prints `%m`), so a rerun still flags it.
+@pytest.mark.parametrize("fmt,want", [("%Y-%%m", True), ("%%d", True), ("%%Y", True),
+                                      ("%%%m", False), ("100%%", False), ("FY%Y", False),
+                                      ("%Y-%m", False)])
+def test_needs_attention_reads_a_literal_percent_as_one_token(fmt, want):
+    assert needs_attention(fmt) is want
+
+
+def test_every_replacement_is_clean_on_a_rerun():
+    for fmt in ("yyyymm", "%Y-mm", "%%yyyy", "dd.mm.yyyy", "mm/dd/yyyy %H", "yyyy%%"):
+        replacement, status = propose(fmt)
+        assert status == "replaceable" and not needs_attention(replacement), fmt

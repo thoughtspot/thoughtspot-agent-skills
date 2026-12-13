@@ -6158,7 +6158,7 @@ that read's failure, and the scan goes on.
 | `total` | BigQuery findings; only these count |
 | `by_rating` | BigQuery findings (`total`) per rating: `wrong-values`, `query-fails`, `breaks-on-upgrade` (the cluster is older than 26.11). Its `works-by-luck` and `unverified` keys are always 0, since those ratings go only to rows on other warehouses, under `information_only` |
 | `by_kind` | Findings per object type (types with none are left out) |
-| `review_by_hand` | Findings with no replacement proposed: a letter outside a `%` code after the old rewrite |
+| `review_by_hand` | Findings with no replacement proposed, since the old rewrite did not map the format exactly: a letter is left outside a `%` code (`%%` is a literal `%`, so `%%m` leaves the letter `m`), a lone `%` is left, or an `mm` follows an hour (`%H`, `%I`, `%k`, `%l`, `HH`, `hh`), where it means minutes but the rewrite made it the month |
 | `information_only` | Findings on another warehouse, or an unknown one; none counts toward `total` |
 | `not_checkable` | Format arguments that are not one string literal (a parameter, a column, an expression) |
 | `skipped` | Objects the scan could not list or export, an object whose TML is not a type the scan reads, an object given by `--guid` whose type was not asked for, and Models whose Sets could not be listed (kind `SET`, marked `set_listing`: the row names the object, and none of the Sets on it was scanned); each with its reason. A system object whose export failed, and a failed Set listing on such an object, are not here: see `system_unreadable` |
