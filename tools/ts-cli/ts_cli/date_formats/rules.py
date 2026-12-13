@@ -22,11 +22,15 @@ exactly: a letter survives outside a `%` code (`MM`, `HH`, `yy`, `YYYY`, or the 
 follows an hour (`%H`, `%I`, `%k`, `%l`, `HH`, `hh`), where it means minutes but the old
 rewrite made it `%m`, the month.
 
+Which release made the change is known only to lie between 26.9 and 26.11: the evidence
+is one 26.9 -> 26.11 upgrade. So a 26.10 cluster is rated as if it had the change, the
+worse case, and `boundary_note` says so (the result's `version_note`).
+
 Ratings, and the evidence for each:
 
-    wrong-values       to_string on BigQuery, 26.11 or later: the incident above.
-    query-fails        to_date on BigQuery, 26.11 or later: the incident above.
-    breaks-on-upgrade  either function on BigQuery, on a cluster older than 26.11: the
+    wrong-values       to_string on BigQuery, 26.10 or later: the incident above.
+    query-fails        to_date on BigQuery, 26.10 or later: the incident above.
+    breaks-on-upgrade  either function on BigQuery, on a cluster older than 26.10: the
                        old replacements still run there, so the formula keeps its current
                        behaviour until the cluster is upgraded.
     works-by-luck      to_date on an object whose every warehouse is Snowflake, with a
@@ -52,8 +56,12 @@ from ts_cli.audit.connection_facts import warehouse_type
 RATING_ORDER = ("wrong-values", "query-fails", "breaks-on-upgrade", "works-by-luck",
                 "unverified")
 
-# The release whose BigQuery translation stopped rewriting formats (SCAL-328128).
-PASS_THROUGH_FROM = (26, 11)
+# SCAL-328128 stopped BigQuery's translation rewriting formats. It was seen only on one
+# 26.9 -> 26.11 upgrade: 26.9 rewrote, 26.11 did not. A release between them is rated as
+# if it had the change (PASS_THROUGH_FROM), the worse case, with a note.
+LAST_SEEN_REWRITING = (26, 9)
+FIRST_SEEN_PASS_THROUGH = (26, 11)
+PASS_THROUGH_FROM = (26, 10)
 
 # BigQuery as warehouse_type() returns it: `BIGQUERY`; a connection's
 # `data_warehouse_type` (`GOOGLE_BIGQUERY`, the connection/search REST spec); a Table
@@ -139,6 +147,17 @@ def parse_version(release: Optional[str]) -> Optional[Tuple[int, int]]:
     if not match:
         return None
     return int(match.group(1)), int(match.group(2))
+
+
+def boundary_note(version: Optional[Tuple[int, int]]) -> Optional[str]:
+    """The note for a release between the last seen rewriting formats and the first seen
+    passing them through (26.10), which is rated as if it had the change; else None."""
+    if version is None or not LAST_SEEN_REWRITING < version < FIRST_SEEN_PASS_THROUGH:
+        return None
+    seen = "%d.%d and %d.%d" % (LAST_SEEN_REWRITING + FIRST_SEEN_PASS_THROUGH)
+    return (f"the BigQuery change was seen between {seen} (one upgrade), so which release "
+            f"made it is not known; {version[0]}.{version[1]} is assumed affected and rated "
+            "as 26.11 or later")
 
 
 def is_bigquery(warehouses: Iterable[Optional[str]]) -> bool:

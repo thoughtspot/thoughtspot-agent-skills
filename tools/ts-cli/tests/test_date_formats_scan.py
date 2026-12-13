@@ -443,6 +443,20 @@ def test_system_403_gives_no_version_and_ratings_as_for_26_11():
     assert not any("administrator" in gap for gap in result["gaps"])
 
 
+def test_a_26_10_cluster_is_rated_as_26_11_and_says_why():
+    _, result = _scan(FakeCluster(release="26.10.0.cl-3"))
+    assert result["cluster_version"] == "26.10.0.cl-3"
+    assert "between 26.9 and 26.11" in result["version_note"]
+    assert {_key(f) for f in result["findings"]} == EXPECTED_FINDINGS
+    assert summarize(result, Path("/nowhere"))["version_note"] == result["version_note"]
+    assert f"> Note: {result['version_note']}" in render_report(result)
+
+
+def test_a_26_9_cluster_has_no_version_note():
+    _, result = _scan(FakeCluster(release="26.9.0.cl-40"))
+    assert result["version_note"] is None
+
+
 def test_an_older_cluster_rates_bigquery_findings_breaks_on_upgrade():
     _, result = _scan(FakeCluster(release="26.9.0.cl-40"))
     assert {f["rating"] for f in result["findings"]} == {"breaks-on-upgrade"}

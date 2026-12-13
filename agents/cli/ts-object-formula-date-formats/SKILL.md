@@ -21,6 +21,9 @@ date format (`yyyy`, `mm`, `dd`) into BigQuery's `%` codes, so a format such as
   Months merge, joins on the value collapse, and measures sum across the whole window.
 - `to_date ( text , 'yyyy-mm' )` makes BigQuery fail the query.
 
+Which release made the change is not known: it was seen on one 26.9 → 26.11 upgrade.
+The scan rates a 26.10 cluster as if it had the change, and says so in `version_note`.
+
 The fix is the `%` form (`'%Y%m'`), which ThoughtSpot translates for every warehouse.
 The scan proposes the old rewrite's own result, with `%Y` where the old rewrite emitted
 `%E4Y`. For `to_string` that prints the same text as before the upgrade for years 1000 to
@@ -87,8 +90,9 @@ large cluster: the scan reports its time per Model.
 
 Start with the summary keys:
 
-- `org` and `cluster_version` (with `version_note` when the version could not be read:
-  ratings then assume 26.11 or later). `assumed_warehouse` must be null for a real scan.
+- `org` and `cluster_version` (with `version_note` when the version could not be read, or
+  is 26.10: ratings then assume 26.11 or later). `assumed_warehouse` must be null for a
+  real scan.
 - `total`: the BigQuery findings. Only these count.
 - `scope`: when `scope.full_run` is false (a `--guid` run, or a `--type` run that left
   out a type), say plainly that this run is not proof the clean-up is done, whatever
@@ -109,7 +113,7 @@ covers the `wrong-values` rows in "Review by hand" too.
 |---|---|
 | `wrong-values` | `to_string` on BigQuery: returns the format's own text on every row, no error. Fix these first: nothing warns the reader |
 | `query-fails` | `to_date` on BigQuery: the query errors |
-| `breaks-on-upgrade` | Either function on BigQuery, on a cluster older than 26.11: fine today, breaks on upgrade |
+| `breaks-on-upgrade` | Either function on BigQuery, on a cluster older than 26.10: fine today, breaks on upgrade |
 | `works-by-luck` | Not BigQuery: works only because the warehouse is forgiving (Snowflake reads `yyyy-MM-dd` case-insensitively). Information only |
 | `unverified` | Not BigQuery, and not observed. Information only, never called safe |
 

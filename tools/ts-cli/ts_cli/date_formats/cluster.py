@@ -105,8 +105,9 @@ def text(value: Any) -> Optional[str]:
 
 def cluster_version(client: Any) -> Tuple[Optional[str], Optional[str]]:
     """`(release_version, note)` from `GET /api/rest/2.0/system`; `(None, note)` when it
-    cannot be read. A release `rules.parse_version` cannot compare is kept, with a note."""
-    from ts_cli.date_formats.rules import parse_version
+    cannot be read. A release `rules.parse_version` cannot compare is kept, with a note;
+    so is one rated as 26.11 without being known to be (`rules.boundary_note`: 26.10)."""
+    from ts_cli.date_formats.rules import boundary_note, parse_version
     data, reason, status = call(client, "GET", SYSTEM)
     if status == 403:
         return None, (f"GET {SYSTEM} answered 403: reading the cluster version needs an "
@@ -116,10 +117,11 @@ def cluster_version(client: Any) -> Tuple[Optional[str], Optional[str]]:
     release = data.get("release_version") if isinstance(data, dict) else None
     if not isinstance(release, str) or not release.strip():
         return None, f"GET {SYSTEM} gave no release_version, so {_ASSUME_26_11}"
-    if parse_version(release) is None:
+    version = parse_version(release)
+    if version is None:
         return release, (f"release {release!r} cannot be compared with 26.11, so "
                          f"{_ASSUME_26_11}")
-    return release, None
+    return release, boundary_note(version)
 
 
 def session_facts(client: Any) -> Tuple[Optional[str], Optional[dict], Optional[str]]:

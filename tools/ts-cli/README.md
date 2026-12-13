@@ -6148,7 +6148,7 @@ that read's failure, and the scan goes on.
 
 | Key | Meaning |
 |---|---|
-| `cluster_version`, `version_note` | `release_version` from `GET /api/rest/2.0/system` (null when unreadable; ratings then assume 26.11 or later), and why it is missing or not comparable |
+| `cluster_version`, `version_note` | `release_version` from `GET /api/rest/2.0/system` (null when unreadable; ratings then assume 26.11 or later), and why it is missing or not comparable. A 26.10 release is rated as 26.11 too, with a note: the change was seen on one 26.9 → 26.11 upgrade, so which release made it is not known |
 | `org` | The Org scanned, `{id, name}` from the session user's `current_org`; null when the session does not name one |
 | `assumed_warehouse` | The `--assume-warehouse` type, else null |
 | `scope` | What the run was asked for: `{types, guids, full_run}`. `types` lists the object types asked for, `guids` the GUIDs given (empty for a listed run), and `full_run` is true only for every type (no `--type`, or all six) with no `--guid`. Also in `findings.json` and the report's header; a run that is not a full one says so there, since it is never proof |
@@ -6156,7 +6156,7 @@ that read's failure, and the scan goes on.
 | `complete` | True only with no gap, nothing skipped, and every row's warehouses known (or assumed) |
 | `unknown_warehouse` | Rows whose warehouses are unknown or read only in part |
 | `total` | BigQuery findings; only these count |
-| `by_rating` | BigQuery findings (`total`) per rating: `wrong-values`, `query-fails`, `breaks-on-upgrade` (the cluster is older than 26.11). Its `works-by-luck` and `unverified` keys are always 0, since those ratings go only to rows on other warehouses, under `information_only` |
+| `by_rating` | BigQuery findings (`total`) per rating: `wrong-values`, `query-fails`, `breaks-on-upgrade` (the cluster is older than 26.10). Its `works-by-luck` and `unverified` keys are always 0, since those ratings go only to rows on other warehouses, under `information_only` |
 | `by_kind` | Findings per object type (types with none are left out) |
 | `review_by_hand` | Findings with no replacement proposed, since the old rewrite did not map the format exactly: a letter is left outside a `%` code (`%%` is a literal `%`, so `%%m` leaves the letter `m`), a lone `%` is left, or an `mm` follows an hour (`%H`, `%I`, `%k`, `%l`, `HH`, `hh`), where it means minutes but the rewrite made it the month |
 | `information_only` | Findings on another warehouse, or an unknown one; none counts toward `total` |

@@ -21,12 +21,12 @@ from ts_cli.date_formats.rules import RATING_ORDER
 from ts_cli.sets.render import _md, _md_code
 
 _MEANING = {
-    "wrong-values": "Returns wrong values with no error. From 26.11 BigQuery receives the "
-                    "format as written, and `to_string` returns the format's own text "
-                    "(`yyyymm`) on every row.",
-    "query-fails": "The query fails. From 26.11 BigQuery receives the format as written, "
-                   "and `to_date` cannot parse with it.",
-    "breaks-on-upgrade": "Works on this cluster, which is older than 26.11, and breaks "
+    "wrong-values": "Returns wrong values with no error. From 26.11 (26.10 assumed too) "
+                    "BigQuery receives the format as written, and `to_string` returns the "
+                    "format's own text (`yyyymm`) on every row.",
+    "query-fails": "The query fails. From 26.11 (26.10 assumed too) BigQuery receives the "
+                   "format as written, and `to_date` cannot parse with it.",
+    "breaks-on-upgrade": "Works on this cluster, which is older than 26.10, and breaks "
                          "when the cluster is upgraded.",
     "works-by-luck": "Works today only because the warehouse is forgiving.",
     "unverified": "Not observed on this warehouse, so not called safe.",

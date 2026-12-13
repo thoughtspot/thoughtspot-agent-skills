@@ -38,7 +38,8 @@ Flow (cluster.py and resolve.py do the reading):
 1. Whether the user is an administrator, and the Org the session is in
    (`GET /api/rest/2.0/auth/session/user`); a scan asked for one Org (`org_id`) stops
    unless the session is shown to be in it. The cluster version
-   (`GET /api/rest/2.0/system`); unreadable means "26.11 or later".
+   (`GET /api/rest/2.0/system`); unreadable means "26.11 or later", and so does 26.10
+   (rules.py: the change was seen between 26.9 and 26.11), each with a `version_note`.
 2. The warehouse type of every connection, unless `assume_warehouse` replaces them all.
 3. The objects: listed by type and exported (Models, Worksheets and Views with their
    associated Tables), or exactly the GUIDs given; Sets through each listed Model.

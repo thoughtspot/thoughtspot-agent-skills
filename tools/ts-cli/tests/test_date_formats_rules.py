@@ -5,8 +5,8 @@ from __future__ import annotations
 import pytest
 
 from ts_cli.date_formats.rules import (
-    RATING_ORDER, is_bigquery, needs_attention, old_bigquery_rewrite, parse_version,
-    propose, rate,
+    RATING_ORDER, boundary_note, is_bigquery, needs_attention, old_bigquery_rewrite,
+    parse_version, propose, rate,
 )
 
 
@@ -50,7 +50,7 @@ def test_rate_bigquery():
     assert rate("to_date", ["BIGQUERY"], None, "yyyy-mm") == "query-fails"
     assert rate("to_string", ["BIGQUERY"], (26, 9), "yyyymm") == "breaks-on-upgrade"
     assert rate("to_date", ["SNOWFLAKE", "BIGQUERY"], (26, 11), "yyyy-mm") == "query-fails"
-    assert rate("to_string", ["GOOGLE_BIGQUERY"], (26, 10), "yyyymm") == "breaks-on-upgrade"
+    assert rate("to_string", ["GOOGLE_BIGQUERY"], (25, 12), "yyyymm") == "breaks-on-upgrade"
 
 
 def test_rate_others():
@@ -160,3 +160,19 @@ def test_every_replacement_is_clean_on_a_rerun():
     for fmt in ("yyyymm", "%Y-mm", "%%yyyy", "dd.mm.yyyy", "mm/dd/yyyy %H", "yyyy%%"):
         replacement, status = propose(fmt)
         assert status == "replaceable" and not needs_attention(replacement), fmt
+
+
+# The change was seen on one 26.9 -> 26.11 upgrade, so 26.10 may have it: it is rated as
+# if it did, the worse case, and the scan says so.
+def test_rate_26_10_as_if_the_change_were_in_it():
+    assert rate("to_string", ["GOOGLE_BIGQUERY"], (26, 10), "yyyymm") == "wrong-values"
+    assert rate("to_date", ["BIGQUERY"], (26, 10), "yyyy-mm") == "query-fails"
+    assert rate("to_string", ["BIGQUERY"], (26, 9), "yyyymm") == "breaks-on-upgrade"
+    assert rate("to_string", ["BIGQUERY"], (27, 1), "yyyymm") == "wrong-values"
+
+
+def test_boundary_note_only_for_a_release_between_the_two_seen():
+    note = boundary_note((26, 10))
+    assert "between 26.9 and 26.11" in note and "26.10 is assumed affected" in note
+    assert all(boundary_note(v) is None for v in [(26, 9), (26, 11), (25, 12), (27, 0),
+                                                  None])

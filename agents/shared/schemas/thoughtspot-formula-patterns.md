@@ -439,8 +439,9 @@ an INT64 column with a format is rejected; DATETIME and TIME were not probed.
 VALIDATE_ONLY does not read the format itself: `to_string ( [date] , 'yyyymm' )` imports.
 ([open item OI-3](../../cli/ts-object-formula-date-formats/references/open-items.md))
 
-**BigQuery from 26.11:** every format reaches BigQuery as written. Up to 26.9 the
-BigQuery translation rewrote `yyyy` → `%E4Y`, `mm` → `%m`, `dd` → `%d` (case-sensitive, in
+**BigQuery from 26.11** (26.10 not known: the change was seen on a 26.9 → 26.11
+upgrade): every format reaches BigQuery as written. Up to 26.9 the BigQuery translation
+rewrote `yyyy` → `%E4Y`, `mm` → `%m`, `dd` → `%d` (case-sensitive, in
 that order), so `'yyyy-mm'` worked by accident, and so did a mixed `'%Y-mm'`, which breaks
 from 26.11 too. From 26.11 `to_string ( d , 'yyyymm' )`
 returns the text `yyyymm` on every row with no error, and `to_date ( t , 'yyyy-mm' )` fails

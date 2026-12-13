@@ -27,9 +27,9 @@ evidence. (Deferred 2026-12-13: no BigQuery connection is available to us.)
 `wrong-values` (`to_string`) and `query-fails` (`to_date`) describe what one 26.9 → 26.11
 upgrade on a BigQuery connection produced: `to_string ( date , 'yyyymm' )` returned the
 text `yyyymm` on every row, and `to_date ( text , 'yyyy-mm' )` failed the query. The cause
-is the 26.11 change to ThoughtSpot's BigQuery translation (SCAL-328128): the three
-replacements `yyyy` → `%E4Y`, `mm` → `%m`, `dd` → `%d` were removed, so a format reaches
-BigQuery as written.
+is the change to ThoughtSpot's BigQuery translation that 26.11 carries (SCAL-328128):
+the three replacements `yyyy` → `%E4Y`, `mm` → `%m`, `dd` → `%d` were removed, so a
+format reaches BigQuery as written.
 
 No BigQuery connection is available to us, so neither rating was reproduced here, and the
 `%` replacement the scan proposes was not run on BigQuery. What would close it: on a 26.11
@@ -38,6 +38,16 @@ or later cluster with a BigQuery connection, run one formula of each direction w
 run settles the parsing question OI-3 leaves open: whether `PARSE_DATETIME` reads the same
 input with `%Y` (the scan's replacement) as with `%E4Y` (what the old rewrite emitted), so
 a `to_date` replacement parses as it did before 26.11.
+
+**Which release made the change is not known.** The incident is the only evidence, and it
+was an upgrade from 26.9 straight to 26.11: 26.9 rewrote the format, 26.11 passed it
+through, and no 26.10 cluster was seen either way. So the scan rates a 26.10 cluster as if
+it had the change (`rules.PASS_THROUGH_FROM` is 26.10: `wrong-values` / `query-fails`,
+never `breaks-on-upgrade`), the worse case, and its `version_note` says the change was
+seen between 26.9 and 26.11 and 26.10 is assumed affected (`rules.boundary_note`). If
+26.10 still rewrites, a 26.10 scan overstates: its findings work today and break on the
+upgrade. What would close it: the same before-and-after check on a 26.10 cluster with a
+BigQuery connection, or SCAL-328128's fix version.
 
 `works-by-luck` rests on the Snowflake probe of 2026-10-06
 (`docs/reviews/2026-10-06-formula-semantics-probes.md`): `to_date ( '2001-03-31' ,

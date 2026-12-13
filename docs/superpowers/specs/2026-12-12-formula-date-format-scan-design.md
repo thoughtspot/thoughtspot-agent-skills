@@ -3,9 +3,9 @@
 **Date:** 2026-12-12 · **Status:** approved by the user 2026-12-12
 
 **Calls made by the designer, not the user:** the skill name and category; the
-`not-checkable` list; rating `breaks-on-upgrade` on clusters older than 26.11; `%Y` in
-place of the old `%E4Y`; the corrected-TML-per-object rule with `review-by-hand` findings
-left in place.
+`not-checkable` list; rating `breaks-on-upgrade` on clusters older than 26.11 (amended to
+26.10, see step 8); `%Y` in place of the old `%E4Y`; the corrected-TML-per-object rule
+with `review-by-hand` findings left in place.
 
 ## Why
 
@@ -162,7 +162,10 @@ ts formula date-formats --profile <name> [--org <id>] [--type MODEL,WORKSHEET,VI
 
    Ratings describe 26.11 and later. On an older cluster, a BigQuery finding is rated
    `breaks-on-upgrade` instead, so the scan also works as a pre-upgrade check. The rating
-   is chosen by the version the cluster reports.
+   is chosen by the version the cluster reports. *(Amended 2026-12-13, branch review: the
+   only evidence is a 26.9 → 26.11 upgrade, so a 26.10 cluster is rated as 26.11, the
+   worse case, with a `version_note` saying so; `breaks-on-upgrade` means older than
+   26.10.)*
 
 ### Skill
 
