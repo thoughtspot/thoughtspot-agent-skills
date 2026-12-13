@@ -455,7 +455,9 @@ class TestDatabricksInliningAndFilter:
         from ts_cli.databricks.mv_translate import WEEK_START_KIND, translate_filter
         f = translate_filter("DATE_TRUNC('WEEK', dt) = DATE '2026-01-05'", {"source": "T"})
         assert [a["kind"] for a in f["annotations"]] == [WEEK_START_KIND]
-        assert translate_filter("status = 'x'", {"source": "T"})["annotations"] == []
+        # no week note; the string comparison carries its own note (task 8b, trap 6)
+        assert [a["kind"] for a in translate_filter(
+            "status = 'x'", {"source": "T"})["annotations"]] == ["string_case_approximate"]
 
 
 # ================================================== re-review fixes (PR #582)

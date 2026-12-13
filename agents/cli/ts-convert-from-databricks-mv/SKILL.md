@@ -47,6 +47,7 @@ target database, then schema, then table). Batch **independent** questions when 
 | [../../shared/worked-examples/databricks/ts-from-databricks-sql-view.md](../../shared/worked-examples/databricks/ts-from-databricks-sql-view.md) | Subquery source path: SQL View TML + Model on top |
 | [references/concept-mapping.md](references/concept-mapping.md) | Full Concept Mapping table — Databricks MV YAML construct → ThoughtSpot Model, row by row |
 | [references/console-templates.md](references/console-templates.md) | Console/report templates for Steps 8A (table plan), 10 (review checkpoint), 10-FILE (file-only report), and 12 (summary report + test questions) |
+| [references/update-mode.md](references/update-mode.md) | Update mode: the master modes a, b and c, what Databricks supplies, the merge report and its overrides |
 
 ---
 
@@ -69,9 +70,15 @@ covering `source:`, dimensions, measures, windows, joins, and `filter:`):
   are silently dropped on import. v0.1 MVs only have `name` and `expr`.
 - LOD dimensions (with `AGG() OVER (PARTITION BY ...)`) map to ThoughtSpot
   `group_aggregate()` formulas — always 3 arguments: `group_aggregate(expr, {query}, query_filters())`.
-- Cross-measure references (`MEASURE(name)`, `ANY_VALUE(dim)`) must be **inlined** as
-  full expressions during TML import — `[name]` cross-references fail during import
+- Cross-measure references (`MEASURE(name)`, `ANY_VALUE(dim)`) are **inlined** as
+  full expressions — `[name]` cross-references fail during import
   (invariant **I9**, `../../shared/schemas/ts-model-conversion-invariants.md`). After import, users can simplify formulas in the ThoughtSpot UI.
+  `ANY_VALUE(dim)`, and `MEASURE(dim)` of a dimension, is inlined only when the dimension's
+  value is constant per group: an LOD dimension, or one computed from LOD dimensions and
+  literals alone. Of any other dimension it is refused, with the reason in `skipped[]`
+  (coverage matrix L19). An LOD dimension is constant only within its own partition: in
+  an Answer grouped more coarsely, ThoughtSpot sums the partition values where Databricks
+  returns one of them (BL-712 item 2, not yet refused).
 - **Duplicate column_id:** when the same physical column appears as both an ATTRIBUTE
   dimension and a MEASURE (e.g., `COUNT(col)`), convert the measure to a formula to
   avoid the "unique column_id" import error (invariant **I8**,
@@ -114,23 +121,26 @@ Steps:
   1.   Authenticate (ThoughtSpot + Databricks) .............. auto
   2.   List Metric Views in the catalog ..................... auto
   3.   Select a Metric View ................................. you choose
+  3.5. Create or update? (update: pick master mode a, b or c) you choose
   4.   Fetch the Metric View definition ..................... auto
   5.   Parse the YAML (dimensions, measures, filter) ........ auto
   6.   Map to ThoughtSpot columns + translate expressions .... auto
   7.   Table registration question (reuse or create) ........ you choose
   8.   Discover / create ThoughtSpot Table objects ........... auto (may ask for clarification)
   9.   Build Table + Model TML — ts databricks build-model .... auto
-  9.5. Confirm Spotter enablement (re-run build-model + flag) . you choose
+  9.5. Confirm Spotter enablement (create only) ............. you choose
  10.   Review checkpoint — inspect TML before import ......... you confirm
- 11.   Import Model TML — ts databricks build-model --profile . auto
- 11b.  Verify the import ..................................... auto
+ 10U.  Update: merge with ts semantic merge, review the report you decide
+ 11.   Import the Model (create: build-model --profile;
+       update: ts tml import of the merged Model) ............ auto
+ 11b.  Verify the import, record the sync .................... auto
  11c.  Compare the numbers — ts databricks verify ............ auto (needs warehouse access)
  12.   Produce the summary report ............................ auto
 
 File-only mode: at Step 10, choose FILE to write TML files for manual import.
 YAML files instead of a workspace: see "Starting from Metric View YAML files" below.
 
-Confirmation required: Steps 3, 7, 9.5, 10
+Confirmation required: Steps 3, 3.5, 7, 9.5 (create), 10 (create), 10U (update)
 Auto-executed: all others
 
 Ready to start? [Y / N]
@@ -153,9 +163,18 @@ work on copies in a working directory.
    that is YAML already is copied as is. `parse-mv` reads LF and CRLF alike and expects
    UTF-8, so re-save a UTF-16 export as UTF-8. A `.sql` file with several CREATE
    statements gives one YAML file per view.
-3. Run Steps 5 to 12 once per view, each in its own `<work>/<view>/` directory
-   (`parsed.json`, `translated.json`, output TML), not one shared `parsed.json`.
-4. Tell the user what cannot be checked without the workspace, before the Step 10 review:
+3. For each view, run Step 3.5 before anything else:
+   - Set `{work}` to that view's `<work>/<view>/` folder.
+   - Its export then goes to `<work>/<view>/current.json`, so views never share one.
+   - It needs only the ThoughtSpot profile and the view name from step 2.
+   - It sets `{org}`, which Step 11b's record needs on both paths.
+   - On **update**, the view goes through Step 10U and imports the merged Model in place.
+     A resync from files then updates the Model rather than adding one.
+   - With no ThoughtSpot profile there is no update: use FILE at Step 10.
+4. Run Steps 5 to 12 once per view, each in its own `<work>/<view>/` directory
+   (`parsed.json`, `translated.json`, `<work>/<view>/current.json`, output TML), not one
+   shared `parsed.json`. On update, Step 7 reuses the Model's Tables, so Step 8B is not needed for them.
+5. Tell the user what cannot be checked without the workspace, before the Step 10 or 10U review:
    - Step 5's MV-on-MV check. With all the views' files at hand, compare each `source:`
      and join source with the other views' names; that catches the chained case among
      them, not a Metric View outside the set;
@@ -163,7 +182,7 @@ work on copies in a working directory.
    - column data types, which Step 8B reads with `DESCRIBE TABLE` (BL-636);
    - that the source tables exist under the names the YAML uses.
    - the numbers: Step 11c compares the Model with the Metric View on the warehouse.
-5. Tables and import, by what is available:
+6. Tables and import, by what is available:
    - **A ThoughtSpot profile and existing Tables** for the sources: Step 8A as usual, then
      Steps 9 to 11. Step 8C (adding missing columns) needs `DESCRIBE TABLE`, so a missing
      column goes to the user instead.
@@ -282,6 +301,62 @@ Otherwise, ask the user to select from the list displayed in Step 2 (enter a num
 or type a fully qualified `catalog.schema.view_name` directly).
 
 Store the selected `{catalog}`, `{schema}`, and `{view_name}` for subsequent steps.
+
+---
+
+### Step 3.5: Create or update?
+
+Ask whether this Metric View already has a ThoughtSpot Model:
+
+```
+Does {catalog}.{schema}.{view_name} already have a ThoughtSpot Model?
+  create — no, build a new Model
+  update — yes: give its GUID, or a name to search for
+```
+
+**The view's folder, both paths:** `{work}` is this Metric View's own working folder,
+outside the repository and the user's files: `<work>/{view_name}/` (the scratchpad, or a
+folder the user names). Each view gets its own, so two views never share a
+`{work}/current.json`. Step 11c writes its report there too. Create it now:
+
+```bash
+mkdir -p "{work}"
+```
+
+**Update:** take the Model's GUID from the user. Or search by name with
+`ts metadata search --subtype WORKSHEET --name "%{name}%" --profile {profile}`, and let the user pick.
+A Model is never matched by name automatically: the user confirms the GUID.
+Store it as `{guid}`.
+Then ask the master mode, one line each:
+
+```
+Who wins where the Metric View and ThoughtSpot differ?
+  b — Databricks, for what it defines; every other ThoughtSpot edit is kept (default)
+  a — Databricks, for all it defines; items it lacks are removed, and AI context,
+      hidden, format and index type cleared after you confirm. All else stays
+  c — ThoughtSpot, where it has a value; Databricks fills the rest
+```
+
+- **b** is the default.
+- **a** and **c** are explicit choices.
+
+Store it as `{mode}`. The rules per mode: [references/update-mode.md](references/update-mode.md).
+
+**Update: export the Model as it is now**, into the view's folder:
+
+```bash
+ts tml export {guid} --fqn --associated --parse --profile {profile} > "{work}/current.json"
+```
+
+Step 7 reads the Model's Tables from this export. It does not feed the merge: 10U.1
+exports again before each merge.
+
+**The Org:** `{org}` is the Model's Org id, `current_org.id` in `ts auth whoami --profile {profile}`.
+When `current_org` is absent or null (a cluster without Orgs), `{org}` is `0`.
+It is part of the last-sync store's path, so use the same value on every sync of this Model.
+Ask it on both paths: the create path records the sync too (Step 11b).
+
+An update runs Steps 4 to 9 as usual, then Step 10U in place of Steps 9.5 and 10.
 
 ---
 
@@ -484,10 +559,10 @@ review both.
   (BL-638) writes the source table's name and the MV filter into the formula as
   text: tell the user to edit both per environment, and that lineage does not
   see them. These feed the Step 10 `⚠ WINDOW` markers. Also surface
-  every `week_start_assumption` — the Monday-week-start advisory (`formula_week.week_start_note`, BL-334 item 2): a formula calling `start_of_week`, `day_number_of_week`, `week_number_of_*` or `diff_weeks` is built on a Monday week, and the note says what each function rests on (on Databricks `start_of_week` compiles to `date_trunc('WEEK')`, fixed to Monday, so it is exact under a Monday-start Model calendar; whether a non-default Model calendar changes any of them is unverified). No calendar argument is emitted — the Model's calendar applies. It is advisory: the formula's status does not change.
+  every `week_start_assumption` — the Monday-week-start advisory (`formula_week.week_start_note`, BL-334 item 2): a formula calling `start_of_week`, `day_number_of_week`, `week_number_of_*` or `diff_weeks` is built on a Monday week, and the note says what each function rests on (on Databricks `start_of_week` compiles to `date_trunc('WEEK')`, fixed to Monday, so it is exact under a Monday-start Model calendar; whether a non-default Model calendar changes any of them is unverified). No calendar argument is emitted — the Model's calendar applies. It is advisory: the formula's status does not change. Also surface every `string_case_approximate`: the formula compares strings (`=`, `!=`, `in { }`, `<`/`>`, `contains`, `strpos`, or `STARTSWITH`/`ENDSWITH` as `strpos`/`substr`), which ThoughtSpot does ignoring case, so it can match more rows on mixed-case data (BL-333). Advisory too; a comparison of two columns is not detected.
 - The `filter` entry (when present) becomes the model-level filter in Step 9. Surface its
-  `annotations[]` too (a week-dependent filter carries `week_start_assumption`; the CLI
-  also prints it as `NOTE: MV Filter:`).
+  `annotations[]` too (a week-dependent filter carries `week_start_assumption`, a string
+  comparison `string_case_approximate`; the CLI also prints it as `NOTE: MV Filter:`).
 
 **Semantic caveats (live-verified):**
 
@@ -564,6 +639,15 @@ and ask the same question for each.
 - **N** → skip search, go to Step 8B (create)
 - **?** → go to Step 8A (search + verify)
 
+**Update path:** do not ask about a table the Model already uses. Find it in
+`{work}/current.json` by location, never by name alone: the Table TML whose `db`, `schema`
+and `db_table` equal the source's catalog, schema and table (case ignored), with its GUID
+in a `model_tables[]` entry's `fqn`. Answer **Y** and reuse that Table, under its `name`,
+in Step 8A; never send it to Step 8B, which would create a second Table object. A Model
+table with the source's name at another location is no match: the source moved. Route it
+as a new table; the merge lists the move as a decision
+([update-mode.md](references/update-mode.md#a-source-table-that-moved)).
+
 ---
 
 ### Step 8A: Discover and verify existing ThoughtSpot Table objects (Y and ? paths)
@@ -606,7 +690,9 @@ Filter the JSON to match the MV source table by table name (`metadata_name`).
 `metadata_header.dataSourceName` here: the flag casefolds and a hand comparison does not, so
 re-applying it drops every row the flag kept (finding 11.1, 2026-08-26). Use
 `metadata_header.database_stripes` / `metadata_header.schema_stripes` to disambiguate
-same-named tables. Build a map: `physical_table_name -> {metadata_id, metadata_name}`.
+same-named tables. **Update path:** a Table whose exported `db`, `schema` or `db_table`
+differs from the source's (case ignored) is no match, as in Step 7: the table is not
+found, so go to Step 8B. The merge refuses a Table kept at another location (exit 3). Build a map: `physical_table_name -> {metadata_id, metadata_name}`.
 
 > Only fall back to `--all` (fetch every table) when no usable name pattern can be
 > formed (e.g. the name is too generic). Tell the user that cost before running it.
@@ -736,7 +822,7 @@ prefix — see [../../shared/schemas/ts-model-conversion-invariants.md](../../sh
 ts databricks build-model \
   --parsed parsed.json --translated translated.json --tables tables.json \
   --connection "{connection_name}" --model-name "{model_name}" \
-  --mv-fqn "{catalog}.{schema}.{view_name}" --output-dir ./tml_out
+  --mv-fqn "{catalog}.{schema}.{view_name}" --output-dir ./tml_out > summary.json
 ```
 
 The command assembles the Model TML (columns, formulas, joins, the model-level
@@ -746,7 +832,16 @@ TML for any `create: true` entries, validates the hard TML invariants
 `guid:` at document root, formula/column `formula_id` pairing, no
 `aggregation:` in `formulas[]`) and runs the `ts tml lint` checks (I1/I2/I4/
 I5/I8) — exit 1 names the specific field on any finding. It prints a summary
-JSON on stdout; keep it for Step 10.
+JSON on stdout; keep it as `summary.json` for Step 10. Its `source_identity` names the
+Metric View entry each formula came from; Step 10U and Step 11b read it.
+
+An MV dimension or measure named `__filter__` stops the build (exit 1): that name is
+reserved for the MV's filter formula. Ask the user to rename it in the Metric View.
+
+**Update (Step 3.5 chose update):** run the `build-model` command above as written:
+**without** `--profile` and without `--existing-guid`, so nothing is imported and no GUID
+is stamped. Keep its `summary.json`. The build is the proposed Model; Step 10U merges it
+into a fresh export of the live Model (10U.1).
 
 **Filter handling** is automatic: the MV `filter:` becomes an `MV Filter`
 ATTRIBUTE formula plus a model-level `filters:` block (`oper: in`,
@@ -777,7 +872,7 @@ LOD/window dimensions, a source-side asymmetry, not a ThoughtSpot gap.
 
 ### Step 9.5: Spotter enablement
 
-Ask whether Spotter (AI search) should be enabled. Default is **yes**.
+**Create path.** Ask whether Spotter (AI search) should be enabled. Default is **yes**.
 
 ```
 Enable Spotter (AI search) for this model? [Y / n] (default: Y)
@@ -785,16 +880,17 @@ Enable Spotter (AI search) for this model? [Y / n] (default: Y)
 
 Re-run the Step 9 `build-model` command appending `--spotter-enabled` (or
 `--no-spotter-enabled`) — assembly is deterministic and cheap; the flag adds
-`properties.spotter_config.is_spotter_enabled` to the model TML. When
-**updating** an existing model (`--existing-guid`) and the user does not
-explicitly answer: export the existing model first (`ts tml export {guid}
---profile {profile} --parse`), read its current
-`properties.spotter_config.is_spotter_enabled`, and pass the matching flag —
-never overwrite a live setting with a default.
+`properties.spotter_config.is_spotter_enabled` to the model TML.
+
+**Update path: skip this step.** The merge carries the Spotter setting from the export
+10U.1 reads ([update-mode.md](references/update-mode.md#the-spotter-setting)). To change
+Spotter, change it in ThoughtSpot after the import, or before the 10U.1 export.
 
 ---
 
 ### Step 10: Review checkpoint
+
+**Update path:** go to [Step 10U](#step-10u-update-merge-with-ts-semantic-merge) instead.
 
 > **R1 — approve any change of meaning.** If a converted formula was edited by hand during this
 > run to get past an import error, a lint finding or a number mismatch, and its meaning now differs
@@ -814,6 +910,172 @@ as the assumption line), and Spotter from `spotter_enabled`. Console template:
 Wait for user confirmation before proceeding.
 
 If the user selects **file**, skip to [Step 10-FILE](#step-10-file-output-tml-files-file-only-mode).
+
+---
+
+### Step 10U: Update merge with `ts semantic merge`
+
+Update path only. The merge keeps or replaces ThoughtSpot's edits by `{mode}`. It runs
+offline and imports nothing. Rules, report layout and overrides:
+[references/update-mode.md](references/update-mode.md).
+
+#### 10U.1 Merge
+
+Before every run of 10U.1, the first and each rerun, export the live Model again:
+
+```bash
+ts tml export {guid} --fqn --associated --parse --profile {profile} > "{work}/current.json"
+```
+
+The import starts from this export, so an older one would undo what changed since. I.e.
+edits made in ThoughtSpot during Steps 4 to 9, or a column `/ts-dependency-manager`
+removed in 10U.4. Check that the export's Model entry (`type: model`) has a `guid` that
+equals `{guid}`; stop if not. The merge takes the Model's GUID from this file, not from
+`{guid}`.
+
+```bash
+ts semantic merge --proposed ./tml_out/{model_name}.model.tml --identity summary.json \
+  --current "{work}/current.json" --source databricks --mode {mode} \
+  --profile {profile} --org {org} --output-dir ./merged
+```
+
+- `--profile` and `--org` find the last sync's base in the local store. The command does
+  not read `TS_PROFILE`, so pass `--profile` every time.
+- The report JSON goes to stdout and to `./merged/merge-report.json`. The console
+  report goes to stderr.
+
+#### 10U.2 Read the exit code
+
+Import only after exit 0.
+
+| Exit | Meaning | Next |
+|---|---|---|
+| 0 | Merged | Continue |
+| 1 | Failed; nothing is written to `./merged` | Show the one-line cause on stderr; fix it and rerun |
+| 2 | Usage error; the command never ran | Fix the command. An earlier run's files may still be in `./merged`: do not import them |
+| 3 | Every file written, but the report's `errors` is not empty (i.e. a dangling `[formula_x]` reference, or a Table at another location than the source's) | Show each error. The user overrides or fixes it first (a location: Step 8, then build again); then rerun |
+
+#### 10U.3 Show the report
+
+Use the console template in
+[references/console-templates.md](references/console-templates.md) "Step 10U — Update
+merge review". "Needs a decision" comes first.
+
+- **Warnings** (`warnings` is not empty): the last sync's record was ignored, so the
+  merge is two-way. Usually an import ran without `ts semantic record` after it;
+  show each warning first ([update-mode.md](references/update-mode.md#the-base-and-a-first-resync-without-one)).
+- **No base** (`has_base` is false): the merge is two-way, and each row reads "unknown
+  origin". In mode b, "Needs a decision" lists every ThoughtSpot value Databricks
+  overwrites. Tell the user they can rerun with mode c to keep those values.
+- **No base, an item not in ThoughtSpot:** it comes back in every mode, mode c
+  included, under "Needs a decision". It may be new, or deleted in ThoughtSpot on purpose.
+- To keep such an item out, override its `item` row with `take: current`, i.e.
+  `{"item_key": "column:CUSTOMERS::NAME", "property": "item", "take": "current"}`.
+- **A `table:{key}` `fqn` row:** the source table moved; every column on it reads the
+  Table the row keeps ([update-mode.md](references/update-mode.md#a-source-table-that-moved)).
+  When the old Table carries RLS rules or column security, the row keeps it and is an
+  error until overridden: recreate them on the new Table before taking it.
+- **A column moved to a new item:** a `name` row plus a `properties.aggregation`
+  or `properties.column_type` row on one `column:` key, listed as plain changes.
+- That happens when the Metric View adds an item on a column another item uses.
+  Answers on the column follow it, so their numbers change. Warn the user before
+  import ([update-mode.md](references/update-mode.md#a-column-can-move-to-a-new-measure-or-dimension), BL-718).
+- **R1:** each `expr` row in "Needs a decision" changes what a formula means, or keeps
+  a meaning that differs from the Metric View. Show base, current and proposed, and the
+  difference in one line ([R1](../../shared/schemas/ts-model-conversion-invariants.md#r1--a-formula-whose-meaning-differs-from-the-source-is-approved-before-import)).
+- **Formulas skipped at translate time** (`translated.json`'s `skipped[]`) are listed too.
+
+#### 10U.4 Check each removal for dependants
+
+The check asks what depends on the Model column the merge removes. It runs on each
+column and formula entry in `removals` not checked yet, here and after each rerun in
+10U.6. Keep a list of the entries checked and their result.
+
+- A `table:{key}` entry needs no check: mode a drops only a Table nothing in the merged
+  Model uses.
+- A `join:` entry is not checked: nothing reports what uses a join. Mode a removes
+  joins, and so does an override in mode b or c.
+- List each `join:` entry in the report as "not checked". An Answer that used the
+  join's path can fail after import.
+- The user keeps such a join with `take: current` on its `item` row, or accepts that
+  risk.
+- Find the Model column's display name in `{work}/current.json`:
+  - `column:{TABLE}::{COL}`: the `columns[]` entry with that `column_id`;
+  - `formula:{id}`: the `columns[]` entry with that `formula_id`;
+  - `formula_column:{id}:{name}`: `{name}`, a second column showing the formula.
+- Preview the delete of that Model column. Administrators only; it changes nothing.
+
+  ```bash
+  ts dependency cascade-preview {guid} --column "{column display name}" --profile {profile}
+  ```
+
+**Read the result.** A removal counts as checked only on exit 0 with `"status": "PREVIEW"`:
+
+| Outcome | Result | Next |
+|---|---|---|
+| Exit 0, `"status": "PREVIEW"`, `objects` empty | Checked: no dependants | The removal may be imported |
+| Exit 0, `"status": "PREVIEW"`, `objects` not empty | Checked: dependants | Stop (below) |
+| `"status": "BLOCKED"` | Checked: Sets or Spotter feedback in `attached` would go too | Stop (below) |
+| Anything else | Not checked | Keep the item (below), and tell the user why |
+
+"Anything else" covers:
+
+- `"status": "REFUSED"`, i.e. "Deleting columns linked to filters is not allowed";
+- `"status": "PREVIEW_FAILED"`;
+- `"status": "NOT_AVAILABLE"`: cascade delete is switched off on the cluster;
+- an HTTP failure, or a display name that matches 0 or 2 columns;
+- the refusal to a user who is not an administrator.
+
+The last two lines print one line on stderr and no JSON. Show the status and its
+`details`, or the stderr line.
+
+**Stop on dependants.** Show them, and do not import the removal. The user either keeps
+the item or deals with the dependants first with `/ts-dependency-manager`.
+
+After that detour, delete that item's override from `./merged-overrides.json`, if it has
+one. In modes b and c it has: the `take: proposed` that made the removal. The detour
+removed the item in ThoughtSpot, so the fresh export lacks it. Left in, the override
+names no row of the rerun's report, and the merge stops with exit 1. Then rerun 10U.1,
+which exports the changed Model first, and check again.
+
+**Keep an item** with an override in 10U.6: `take: current` on the entry's `item` row,
+i.e. `{"item_key": "column:ORDERS::AMOUNT", "property": "item", "take": "current"}`. A
+`formula_column:` entry is the exception: an override on its row stops the merge
+(exit 1, "names no row"). To keep it, keep its formula with an override on `formula:{id}`,
+which keeps the formula and every column showing it. Do not drop that `formula:{id}` override
+and import the removal instead. (This is not the detour above, where the item is already
+gone from ThoughtSpot and its override has to go.)
+
+#### 10U.5 Mode a: confirm the clears
+
+`pending_clears` lists the values mode a clears only
+with `--confirm-clear`. Before the user confirms, tell them that confirming clears any
+table scope ThoughtSpot set on the Metric View filter, so the filter applies to every
+query, unless they override that row with `take: current`. Then add `--confirm-clear` to
+the merge command. The Spotter setting is not on the list
+([update-mode.md](references/update-mode.md#the-spotter-setting)).
+
+#### 10U.6 Collect overrides
+
+The user can override any row: `take: current` keeps
+ThoughtSpot's value, `take: proposed` takes Databricks'. Write them to
+`./merged-overrides.json`, outside `./merged`, as a JSON list:
+
+```json
+[{"item_key": "column:ORDERS::AMOUNT", "property": "description", "take": "current"}]
+```
+
+Rerun 10U.1 with `--overrides ./merged-overrides.json` (and `--confirm-clear`, if
+confirmed). Show the new report. An override can add a removal: in modes b and c, every
+removal comes from one (i.e. `take: proposed` on a "removed from the source" row). So after
+each rerun, run 10U.4 on every `removals` entry not checked yet. Repeat until the user
+types `done`, with exit 0.
+
+Then go to [Step 11](#step-11-import-the-model). If the user wants files only, keep
+`./merged/` and `{work}/current.json`, and go to Step 12 (no record: nothing was
+imported). Tell the user to import it only by `./merged/import-steps.md`: re-export,
+`ts semantic backup --fresh` (stop on exit 3), lint, import with `--no-create-new
+--policy ALL_OR_NONE`, then `ts semantic record`.
 
 ---
 
@@ -849,38 +1111,87 @@ update-vs-create `guid` and import-policy rules. Do not import until
 
 > **R1:** a fix that changes a formula's meaning needs the user's approval before this import, listed with the difference ([invariant R1](../../shared/schemas/ts-model-conversion-invariants.md#r1--a-formula-whose-meaning-differs-from-the-source-is-approved-before-import)).
 
-**IMPORTANT — Updating vs creating:** without `--existing-guid`, ThoughtSpot
-always creates a **new** object, even when a model with the same name exists.
-To update in place, pass the existing model's GUID — `build-model` stamps it
-as a top-level `guid:` alongside `model:` (a `guid:` nested inside `model:` is
-silently ignored). On first import omit it; record the returned GUID.
+**Create path.** A TML with no `guid:` creates a **new** object, even when a model
+with the same name exists. That is what a first import wants.
 
 ```bash
-# First import (new model):
 ts databricks build-model \
   --parsed parsed.json --translated translated.json --tables tables.json \
   --connection "{connection_name}" --model-name "{model_name}" \
   --mv-fqn "{catalog}.{schema}.{view_name}" --output-dir ./tml_out \
-  {--spotter-enabled|--no-spotter-enabled} --profile {profile}
-
-# Update an existing model in place:
-#   ... same command plus: --existing-guid {existing_model_guid}
+  {--spotter-enabled|--no-spotter-enabled} --profile {profile} > summary.json
 ```
 
 With `--profile`, the command imports the model TML via
 `ts tml import --policy PARTIAL` after a clean lint, and reports
 `import_status` and `model_guid` in the summary JSON. **Save the GUID** —
-required for any future update import. On `import_status: "failed"` read
-`import_error` and consult the common error table.
+Step 11b records the sync under it, and a later update needs it. On
+`import_status: "failed"` read `import_error` and consult the common error table.
+
+**Update path.** Import the merged Model, never a rebuild. It carries the existing
+Model's `guid:` at the document root, so the import updates it in place.
+
+1. **R1 gate:** every `expr` row in the merge report's "Needs a decision" has the
+   user's approval (Step 10U.3).
+2. **Every removal checked:** each `column:`, `formula:` and `formula_column:` entry in
+   the last report's `removals` was checked in 10U.4 with no dependants. Otherwise go back
+   to 10U.4. A `join:` entry has no check; the user saw it listed as "not checked".
+3. **Lint:** `ts tml lint --file ./merged/merged.model.tml`. Do not import until it
+   reports `"clean": true`.
+4. **Re-check and back up:** export the Model again, then compare it with the export the
+   merge read and keep that one as the backup:
+
+   ```bash
+   ts tml export {guid} --fqn --associated --parse --profile {profile} > "{work}/pre-import.json"
+   ts semantic backup --export "{work}/current.json" --fresh "{work}/pre-import.json" \
+     --model-guid {guid} --profile {profile} --org {org} --backup-dir "{work}/backups"
+   ```
+
+   Exit 3: the Model changed in ThoughtSpot since 10U.1, and its `differences` say where.
+   Import nothing; show them and run 10U again from 10U.1. Exit 1: stop and show the
+   stderr line. Exit 0 also marks the sync record "import attempted", until 11b. Exit 0: show `backup.model_tml` with the Step 11 backup template in
+   [references/console-templates.md](references/console-templates.md).
+5. **Import:**
+
+   ```bash
+   ts tml import --file ./merged/merged.model.tml --no-create-new --policy ALL_OR_NONE \
+     --profile {profile}
+   ```
+
+   Check that the response's status is OK and its GUID is `{guid}`. To undo an import, see
+   [references/update-mode.md#undo-an-update-import](references/update-mode.md#undo-an-update-import).
 
 **Common import errors:** see
 [`ts-tml-import-gate.md` § 4](../../shared/schemas/ts-tml-import-gate.md#4-common-import-errors).
 
 ---
 
-### Step 11b: Verify Import
+### Step 11b: Verify Import and record the sync
 
 Follow [`ts-tml-import-gate.md` § 5](../../shared/schemas/ts-tml-import-gate.md#5-post-import-verification).
+
+Then record what Databricks proposed, so the next update has a base. Run it only if the
+import succeeded. It reads local files; there is no re-export.
+
+```bash
+# Update path:
+ts semantic record --next-base ./merged/next-base.json --model-guid {guid} \
+  --profile {profile} --org {org} --source-name {catalog}.{schema}.{view_name}
+
+# Create path, after the first import:
+ts semantic record --proposed ./tml_out/{model_name}.model.tml --identity summary.json \
+  --model-guid {model_guid} --profile {profile} --org {org} \
+  --source-name {catalog}.{schema}.{view_name}
+```
+
+It writes `~/.claude/semantic-sync/{profile}/{org}/{guid}.json` on this machine and
+prints its path. On the create path it refuses an identity that misses a formula;
+build-model's summary names each formula it writes. A missing record does not block a
+sync. If the record fails, say so in the Step 12 report, and run it again once the cause
+is fixed. Until then the last record keeps the mark Step 11's backup set, and the next
+update merges two-way with a warning.
+The record is on this machine only. Another machine's next update merges two-way; after
+one, delete this machine's record before syncing from here again (update-mode.md).
 
 ---
 
@@ -919,14 +1230,20 @@ ts databricks verify \
 
 - `--translated` is Step 6's output, so a measure the converter skipped is reported, not
   failed.
-- `--model-tml` is the file Step 11 wrote; `--model-guid` is the GUID it returned. The
+- `--model-tml` is the file Step 11 imported; `--model-guid` is the Model's GUID. The
   command plans from the imported Model's export and fails if it differs from the file.
+  On the update path pass `./merged/merged.model.tml` and `{guid}`. A column renamed in
+  ThoughtSpot that the merge kept is reported `missing`: the check matches by display name.
 - `--dbx-profile` is the profile's `name` in `~/.claude/databricks-profiles.json` (Step 1),
   not its `dbx_profile` field.
 - `--cluster-tz` is the ThoughtSpot cluster's time zone; ask the user if it is not known
   (default `UTC`). AgentQL returns a DATE at midnight in that zone. A wrong zone moves each
   date by a day: monthly rows show on one side only, daily rows as value mismatches
   between neighbouring days. Run again with the right zone.
+- A dimension Databricks returns as a TIMESTAMP, i.e. `DATE_TRUNC('MONTH', d)`, is
+  converted to the cluster's zone, while the Model's date formula is not. On a cluster
+  not on UTC, its rows then show on one side only, hours apart, in either zone (BL-714).
+  Compare that shape period by period before reporting a mismatch.
 - `{work}` is a working folder outside the repository and the user's files (the
   scratchpad, or a folder the user names). The report holds warehouse values.
 
@@ -994,6 +1311,7 @@ unless the user explicitly requests a logout.
 After completing Step 12 for one view, ask:
 "Convert another Metric View?" If yes: return to Step 2. Reuse the already-confirmed
 ThoughtSpot and Databricks profiles. Do not re-authenticate between views.
+Each view gets its own `{work}` folder (Step 3.5), and its own `{work}/current.json`.
 
 ---
 
@@ -1011,12 +1329,13 @@ BIGINT arithmetic near the limits. See `agents/shared/mappings/ts-databricks/ts-
 
 ### String comparisons become case-insensitive (BL-333)
 
-ThoughtSpot lowercases both sides of every string comparison (`=`, `!=`, `in { }`, `<`/`>`, `contains`, `strpos`; live-probed 2026-10-06/07). A source comparison that is case-sensitive (Databricks' default `UTF8_BINARY` collation) therefore matches more rows after conversion: `'abc'` now equals `'ABC'`, and ordering comparisons can change. This is an accepted, documented trade-off. Where exact case matters for a specific formula, hand-edit it to `sql_bool_op ( "{0} = {1}" , [col] , 'x' )` (or `CONTAINS({0}, {1})`). See `agents/shared/schemas/thoughtspot-formula-patterns.md` → "String comparison is case-insensitive".
+ThoughtSpot lowercases both sides of every string comparison (`=`, `!=`, `in { }`, `<`/`>`, `contains`, `strpos`; live-probed 2026-10-06/07). A source comparison that is case-sensitive (Databricks' default `UTF8_BINARY` collation) therefore matches more rows after conversion: `'abc'` now equals `'ABC'`, and ordering comparisons can change. This is an accepted, documented trade-off. Where exact case matters for a specific formula, hand-edit it to `sql_bool_op ( "{0} = {1}" , [col] , 'x' )` (or `CONTAINS({0}, {1})`). See `agents/shared/schemas/thoughtspot-formula-patterns.md` → "String comparison is case-insensitive". `ts databricks translate-formulas` annotates each formula and filter that compares a string with a literal or a text expression (`string_case_approximate`).
 
 ## Changelog
 
 | Version | Date | Summary |
 |---|---|---|
+| 1.23.0 | 2026-12-10 | **Update mode merges instead of rebuilding (ts-cli v0.232.0, semantic sync phase 1).** A resync of a Model this skill built no longer replaces it. Step 3.5 asks for a master mode: b (Databricks, for what it defines; the default), a (Databricks, for all it defines: items it lacks are removed, and `ai_context`, hidden, format and index type cleared after the user confirms; it compares nothing else, so every other column and Model property stays, parameters, `is_bypass_rls` and Spotter settings included) or c (ThoughtSpot, where it has a value). Step 10U merges the new build into a fresh export with `ts semantic merge`, shows the report ("Needs a decision" first) and imports onto the same GUID with `--policy ALL_OR_NONE`, after `ts semantic backup` checks the Model is unchanged since the merge read it and keeps that export as a dated backup (restore: `references/update-mode.md`, with the same checks; a live dry-run is open-items #3); a files-only exit gets `./merged/import-steps.md`, the same checks for a later import; the backup also marks the last record "import attempted", so until Step 11b records the sync with `ts semantic record`, the next merge is two-way, with a warning. Step 7 finds the Model's Tables by `db`, `schema` and `db_table`, and a source table that moved under the same name is a decision; Step 8A takes only a Table at the source's location, and the merge refuses one kept at another (exit 3). When the old Table carries RLS rules or column security, or the export lacks it, no mode takes the new Table until an override says so. `ai_context`, synonyms, formulas and a filter's table scope made in ThoughtSpot survive modes b and c. The merge carries the Spotter setting and the Spotter instructions from ThoughtSpot, unchanged, in every mode; it ignores the source's values and lists no row. `{org}` is `0` on a cluster without Orgs. The translator now refuses, with the reason in `skipped[]`: a cast to a timestamp; a cast to text over an aggregate or a number literal, which gave `to_string` or the bare number (1.20.1); a row-level pass-through over an aggregate; and `ANY_VALUE` of a dimension that is not constant per group. `DATE_ADD` and `ADD_MONTHS` over a TIMESTAMP cut the time of day with `date ( )`. A comparison of a string with a literal or a text expression gets a `string_case_approximate` annotation, since ThoughtSpot compares strings ignoring case. Step 11c says how to read a TIMESTAMP dimension on a cluster not on UTC (BL-714). Run live end to end on 2026-12-10: open-items #2 |
 | 1.22.2 | 2026-12-04 | **A literal counted under an LOD condition is skipped (ts-cli v0.230.3, BL-676).** A measure that counts or sums a literal under a condition on a partitioned LOD dimension, such as `COUNT(1) FILTER (WHERE region_total > 100)`, `COUNT(*)` or `SUM(5)` with that filter, or `SUM`/`COUNT`/`AVG(CASE WHEN region_total > 100 THEN 1 …)`, was translated with the LOD as its only column input, so ThoughtSpot would count groups where Databricks counts rows (inferred from the derived-table probe; not live-probed, BL-699). It is now skipped with the reason, unless the aggregate also reads a column of the source table other than that LOD's own partition keys. A joined table's column, a string literal and a running or moving aggregate's sort column do not count, so the windowed forms are skipped too. A measure that translates only on such a read carries a `pending_verification` annotation, which Step 6 surfaces. `MAX(x) FILTER (…)`, `MIN` and `COUNT(DISTINCT)` over a partitioned LOD now translate in their `FILTER` form too, as they already did without it. A measure that uses a partitioned LOD is skipped when a name it reads holds `[` or `]` (`Amount [USD]`): how ThoughtSpot escapes a bracket inside a reference is unverified (BL-699). A name holding a lone `]` followed by a quote, a parenthesis or another reference (`` `p]'x` ``, `Owner]'s flag`) is not yet caught and still passes as on main (BL-699 item 6). |
 | 1.22.1 | 2026-12-02 | **A dimension named by another dimension or an aggregate (ts-cli v0.228.1, BL-629).** A direct dimension that is only another dimension's name (`status_code: status`) becomes a formula referencing that dimension, and `SUM`/`AVG`/`MIN`/`MAX`/`COUNT(DISTINCT)` over a dimension aggregates it. Both read the same-named source column before, so a measure filtered on the alias returned 0 in ThoughtSpot while Databricks counted correctly. A name matching a dimension the converter skipped is now refused rather than read as the column, and an additive aggregate over a partitioned LOD dimension is skipped (its grain differs). Re-converting into an existing Model (`--existing-guid`) turns such aliases and aggregates, which were table columns, into formulas of the same name. Still open: a window `order:` through an alias (BL-629). |
 | 1.22.0 | 2026-11-27 | **Verify the numbers (BL-639, ts-cli v0.228.0).** A new Step 11c runs `ts databricks verify` after import when the warehouse is reachable. It runs the same query shapes on the Metric View (`MEASURE()`) and the imported Model (AgentQL) and compares every cell by its Databricks type: counts and integers exactly, DECIMAL at its scale, text exactly, only DOUBLE within a tolerance. Default shapes: the total, each dimension, each boolean flag filtered `= true` and `= false`, and a search filter on one dimension value (a string, else an integer, else a date), which puts a filter beside every LOD column. When no value qualifies and no flag filter compared data, the run is `incomplete`, not a match. An MV entry the Model lacks fails the run unless translate-formulas skipped it, as does one on a column of the wrong type, or an imported Model that differs from the TML file. `--cluster-tz` decodes DATE keys, which AgentQL returns at midnight in the cluster's zone. Before running, the step checks the data can show a difference: a latest period that is not the current one, NULL or unmatched keys, several periods per semi-additive measure, and values that differ only in case. A mismatch is reported, never fixed by changing a formula's meaning (R1). Step 12 reports the result in a new Numbers verified section. |
@@ -1048,22 +1367,5 @@ ThoughtSpot lowercases both sides of every string comparison (`=`, `!=`, `in { }
 | 1.10.2 | 2026-07-29 | **BL-170 — six string functions corrected to pass-throughs/compositions (docs only; CLI fix is BL-171).** Live verification on se-thoughtspot 2026-07-29 proved `trim`, `ltrim`, `rtrim`, `replace`, `starts_with` and `ends_with` are **all** absent from the ThoughtSpot formula parser. `ts-databricks-formula-translation.md` now maps `TRIM`/`LTRIM`/`RTRIM`/`REPLACE` to `sql_string_op` pass-throughs and `STARTSWITH`/`ENDSWITH` to the `strpos ( ) = 1` / `substr`-`strlen` compositions; `references/coverage-matrix.md` #40/#41 were split, with the corrected mappings in new rows #75/#76. **Caveat: `ts_cli/databricks/mv_sql.py`'s `_RENAME` still emits the bare `trim`/`ltrim`/`rtrim`/`replace`/`starts_with`, so those formulas fail at import until BL-171 lands (`ENDSWITH` has no `_RENAME` entry and is simply unmapped).** |
 | 1.10.1 | 2026-07-28 | Extract reference-heavy detail into references/ step files (BL-128) — no logic change; SKILL.md context cost ~13.7k → ~11.4k est. tokens. |
 | 1.10.0 | 2026-07-24 | Duplicate `column_id` → formula promotion (ts-cli v0.92.0, BL-132): an MV that references one physical column both as a raw measure and as an aggregate metric (e.g. `F_TIME_TO_RESOLVE` + `AVG(TIMETORESOLVE__C)`) previously emitted two `columns[]` entries with an identical `TABLE::col`, failing `ts tml lint` I8 on import. `ts databricks build-model` now keeps the first occurrence as a `column_id` entry and re-expresses the rest as `fn ( [TABLE::col] )` aggregation formulas (shared `formula_common.promote_duplicate_column_ids` helper, so from-Snowflake behaves identically). A duplicate that is not a re-expressible aggregate is left in place for `ts tml lint` I8 to surface. |
-| 1.9.0 | 2026-07-23 | Role-playing (aliased) dimension support (ts-cli v0.91.0): an MV that joins one physical table under multiple aliases (role-play) now converts to distinct ThoughtSpot role-play tables — `resolve_parts` gives each reused-physical alias path its own node identity, and `build_model_tables` emits `alias:` + alias-referencing joins instead of collapsing to ambiguous duplicate tables. Single-use tables/renames unchanged. Verified via TS→MV→TS round-trip on SUPPORT_CASE (ACCOUNT×2, SUPPORT_PRODUCT__C×2). |
-| 1.8.5 | 2026-07-23 | Data Type Mapping fix: `timestamp`/`timestamp_ntz` → ThoughtSpot `DATE_TIME` (was invalid `DATETIME` — a live `VALIDATE_ONLY` import confirmed ThoughtSpot rejects `DATETIME`). Fixed in `ts-from-databricks-rules.md` (§Data Type Mapping) and `mv_tml.py`'s `map_dbx_type`/`ts_type_to_dbx` together (BL-X4). |
-| 1.8.4 | 2026-07-22 | Import error table + post-import verification extracted to shared `ts-tml-import-gate.md` §4/§5 (BL-063 phase 1c) |
-| 1.8.3 | 2026-07-15 | JSON path access: ThoughtSpot's formula parser rejects Databricks colon-path syntax (`col:field.subfield`) in `sql_*_op` pass-throughs. Emit `get_json_object({0}, '$.field.subfield')` — bracket notation on `parse_json` FAILS on Databricks (`VARIANT` is not a complex type). Live-verified on Databricks 2026-07-15. |
-| 1.8.2 | 2026-07-11 | Databricks MV schema: `parameters:` GA + tiered runtime requirement (16.4/17.3/18.1/18.2) documented (audit 13.1/13.10). |
-| 1.8.1 | 2026-07-10 | Pre-import lint gate extracted to shared `ts-tml-import-gate.md` (BL-063 PR5) — content unchanged, now linked. |
-| 1.8.0 | 2026-07-10 | Steps 5/6/9/9.5/10/11 rewired onto ts databricks parse-mv / translate-formulas / build-model; tables.json v2 |
-| 1.7.0 | 2026-07-09 | Dimension/metric semantic deep-dive (BL-063 PR1.5, `docs/audit/2026-07-09-dbx-semantic-claim-matrix.md`). **New capability (A3, the MINOR):** `group_aggregate`'s `{}` filter argument, paired with a model-level `filters:` block mirroring the source MV's `filter:`, reproduces BOTH halves of the A1/A2 DBX composite (MV-`filter:`-aware AND query-time-`WHERE`-blind) in a single ThoughtSpot construct — corrects A1/A2's "no TS analogue" conclusion. `query_filters()` remains the default LOD mapping; `{}` + a mirrored model filter is the new option for reproducing a DBX consumer's ad hoc query-time-`WHERE`-blind LOD. Subtraction form `query_filters() - {col}` tested and found not to exclude a filter pinned on a derived boolean formula — recorded, not adopted. **Corrections/caveats:** LOD `query_filters()` dimension confirmed filter-aware on TS under both filter kinds, with the caveat that the equivalence holds for a Databricks MV's own global `filter:` only, not for a consumer's ad hoc query-time `WHERE` (A1/A2, refined by A3 above); cross-measure ratio inlining confirmed grain-safe at every grain, no caveat needed (B1); global `filter:` × window ordering confirmed filter-before-window on both platforms, with a new frame-semantics caveat — Databricks `trailing`/`leading` windows are date-interval framed while `moving_sum` is row-positional, so results diverge on sparse/gapped data (C1, same root cause as E1); semi-additive `last`/`first_value` under a date-range filter confirmed cross-platform (D1). |
-| 1.6.0 | 2026-07-09 | Window semantics live-verified against a Databricks fixture + ThoughtSpot number-match (`docs/audit/2026-07-08-dbx-window-claim-matrix.md`, C1–C7/C6a); resolves the previously-PENDING `leading`/`all` cases — new capability, not just a correction. **CORRECTED:** `range: trailing N day` (default/exclusive) — was `moving_sum([m], N, 0, [date])` (actually reproduces `trailing (N+1) day inclusive`), now `moving_sum([m], N, -1, [date])` (C1); `range: current` + `offset: -N <unit>` — was wall-clock `sum_if(diff_months/quarters/years([date], today())=N, [m])`, now row-relative `moving_sum([m], N, -N, [date])` LAG idiom, valid only with one row per period (C6/C6a; quarter/year grains and N>1 Deferred per C8). **RESOLVED (was PENDING):** `range: leading N day` (default/exclusive) → `moving_sum([m], -1, N, [date])` (C3); `range: all` → `group_aggregate(sum([m]), {partition dims}, query_filters())` (C4); `inclusive`/`exclusive` anchor modifier default confirmed `exclusive` (C2). **CONFIRMED unchanged:** `range: cumulative` → `cumulative_sum([m], [date])` (C5); `semiadditive: last`/`first` → `last_value`/`first_value(...)` (C7). Adds `trailing`/`leading` `inclusive` variants (`moving_sum([m], N-1, 0, [date])` / `moving_sum([m], 0, N-1, [date])`). |
-| 1.5.4 | 2026-07-03 | Product-currency fixes (audit 2026-07-03, findings 13.5/13.6/13.7): widen `source:` detection to catch the bare (unparenthesized) SQL form, not just `(SELECT ...)`; add MV-on-MV fail-loud detection for `source:`/`joins[].source`; fix the join-walk snippet to handle `using: [COL, ...]` (previously assumed every join had `"on"`, which would `KeyError`) and the spec's `many_to_one` default when neither `rely:` nor `cardinality:` is present; recognise (but flag PENDING LIVE VERIFICATION) the `range: leading`/`range: all` window values and the `inclusive`/`exclusive` anchor modifier. |
-| 1.5.3 | 2026-06-17 | Connection step: add explicit **"no suitable connection → stop & instruct"** guidance — a connection only sees catalogs its credentials are granted; if none fits, table creation fails with *"Database does not exist in connection"*. Creating a Databricks connection is out of scope (PAT/OAuth, not key-pair — no `ts connections create` path; tracked as BL-036): direct the user to the ThoughtSpot UI, then resume and select it. Don't trial-and-error connections. (Sibling to the Snowflake/Tableau create-connection change.) |
-| 1.5.2 | 2026-06-17 | Replace the hand-written pre-import grep gate with `ts tml lint` (parser-based; now also catches **I8** duplicate `column_id`). From the full audit sweep (codification, angle 11). |
-| 1.5.1 | 2026-06-16 | **Extend the N/F/L connection prompt into the Step 8A connection-scoped search path.** The 8A "C — within a connection" path now explicitly presents the Step 8B N (name it) / F (filter by substring) / L (list all) prompt to identify the connection — it must NOT run `ts connections list` and dump every connection by default. Mirrors the same fix in ts-convert-from-tableau and ts-convert-from-snowflake-sv. |
-| 1.5.0 | 2026-06-16 | Connection selection (Step 8B): add a **how-to-identify-the-connection prompt** (N name it / F filter by partial string / L list all) before dumping the full connection list. Fetch once via `ts connections list --type DATABRICKS`, then use the typed name directly, show a filtered subset, or show the full numbered list. Single connection still auto-selects. Mirrors the same prompt added to ts-convert-from-tableau and ts-convert-from-snowflake-sv. |
-| 1.4.0 | 2026-06-16 | Step 8A table discovery: add a **connection-scoped vs instance-wide search choice** and search by `--name "%table%"` pattern instead of `--all`-then-filter. Connection scope filters results on `metadata_header.dataSourceName` (verified field). Avoids slow whole-instance scans on large instances. Mirrors the ts-convert-from-tableau Step 4c change. |
-| 1.3.0 | 2026-06-12 | Adopt PT1 pass-through policy (scalar reliable; flag aggregate pass-through for review). |
-| 1.2.0 | 2026-06-12 | Add pre-import validation gate (I1/I2/I4/I5) before model TML import (BL-001). |
-| 1.1.0 | 2026-06-11 | Preserve existing Spotter setting on in-place model updates (don't reset to default). Drop `TEST_MV_` prefix — model name uses the bare MV name (N1); cite canonical conversion invariants doc. |
-| 1.0.0 | 2026-05-22 | Initial release — single conversion mode (Mode A) |
+
+**Older entries:** [references/changelog-archive.md](references/changelog-archive.md); the procedure above already reflects them.

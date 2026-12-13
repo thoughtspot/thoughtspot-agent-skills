@@ -14,6 +14,9 @@ from ts_cli.databricks.mv_translate import (  # noqa: F401 — display_title re-
 from ts_cli.formula_common import (add_formula_prefix, fix_double_aggregation,
                                    promote_duplicate_column_ids,
                                    resolve_name_collisions)
+from ts_cli.semantic_sync.bundle import table_key
+
+FILTER_SOURCE_NAME = "__filter__"  # source_identity's name for the MV filter, which has none
 
 
 def _currency_type(entry: dict) -> dict | None:
@@ -74,8 +77,10 @@ def _column_props(entry: dict, *, is_formula: bool) -> dict:
 
 
 def build_columns_and_formulas(
-    translated: list[dict], filter_entry: dict | None
+    translated: list[dict], filter_entry: dict | None, sources: dict | None = None
 ) -> tuple[list[dict], list[dict], dict[str, str]]:
+    # `sources` (build-model's source_identity) gets {formula id: MV name} under `formulas` and
+    # {physical column name: MV name} under `columns`, recorded where each one is emitted.
     # 1. candidates, titled — plain dicts so resolve_name_collisions can
     #    operate BEFORE formula ids / paired columns exist. Each candidate
     #    carries the MV `name` (distinct from its display "name"/title) so
@@ -139,7 +144,7 @@ def build_columns_and_formulas(
     columns = []
 
     def _emit(candidate: dict, *, is_formula: bool) -> None:
-        entry = candidate["entry"]
+        entry, name = candidate["entry"], candidate["name"]
         if is_formula:
             formula = {"id": formula_id(candidate["name"]),
                       "name": candidate["name"], "expr": candidate["expr"]}
@@ -154,6 +159,10 @@ def build_columns_and_formulas(
                 {"name": candidate["name"],
                  "column_id": f"{entry['table']}::{entry['column']}"},
                 entry, _column_props(entry, is_formula=False)))
+        if sources is not None:
+            kind, key = ("formulas", formulas[-1]["id"]) if is_formula else ("columns", name)
+            mv_name = candidate["mv_name"]
+            sources[kind][key] = FILTER_SOURCE_NAME if mv_name is None else mv_name
 
     for entry in translated:
         mv_name = entry["name"]
@@ -388,6 +397,22 @@ def build_model_tables(parsed: dict, tables: dict) -> list[dict]:
     return [by_path["source"]] + [by_path[p] for p, _, _ in triples]
 
 
+def source_locations(parsed: dict, model_tables: list[dict]) -> dict[str, list[str]]:
+    """{table key: [catalog, schema, table]} for each `model_tables` entry whose Metric
+    View source is a three-part table name; source_identity's `tables`, which `ts semantic
+    merge` compares with the Table object the build kept (PR #804 re-review, item 3). A SQL
+    source (Step 5T's SQL View) or a shorter name has no location, so no entry.
+    `build_model_tables` lists the entries in this same order: the source, then each join
+    in `flatten_join_aliases` order."""
+    sources = [parsed.get("source")] + [
+        node.get("source") for _, _, node in flatten_join_aliases(parsed.get("joins") or [])]
+    out: dict[str, list[str]] = {}
+    for entry, src in zip(model_tables, sources):
+        if isinstance(src, dict) and src.get("kind") == "table_fqn" and src.get("parts"):
+            out[table_key(entry)] = [str(p) for p in src["parts"]]
+    return out
+
+
 def build_description(comment: str | None, mv_fqn: str | None, has_filter: bool) -> str:
     parts = []
     if comment:
@@ -417,6 +442,16 @@ def _check_no_column_formula_clash(physical: list[dict],
             f"display_name values in the MV")
 
 
+def _check_no_reserved_source_name(translated: list[dict]) -> None:
+    """Refuse an MV entry named like source_identity's filter name, with or without a
+    filter: it would share that name with the filter, or a later sync's filter would take
+    over its ThoughtSpot id once the entry is gone."""
+    if any(e["name"] == FILTER_SOURCE_NAME for e in translated):
+        raise ValueError(
+            f"the Metric View has a dimension or measure named {FILTER_SOURCE_NAME!r}, "
+            f"the name the build gives the MV filter; rename that MV entry")
+
+
 def _check_no_duplicate_display_names(columns: list[dict]) -> None:
     """Fail loud on display-title collisions across ALL columns[] entries.
 
@@ -444,15 +479,19 @@ def build_model_tml_dbx(*, model_name: str, parsed: dict, translated_doc: dict,
                         spotter_enabled: bool | None = None,
                         existing_guid: str | None = None) -> tuple[dict, dict]:
     filter_entry = translated_doc.get("filter")
+    _check_no_reserved_source_name(translated_doc["translated"])
+    identity: dict = {"source": "databricks", "formulas": {}, "columns": {}}
     columns, formulas, rename_map = build_columns_and_formulas(
-        translated_doc["translated"], filter_entry)
+        translated_doc["translated"], filter_entry, identity)
     _check_no_duplicate_display_names(columns)
 
+    model_tables = build_model_tables(parsed, tables)
+    identity["tables"] = source_locations(parsed, model_tables)
     model: dict = {
         "name": model_name,
         "description": build_description(parsed.get("comment"), mv_fqn,
                                          filter_entry is not None),
-        "model_tables": build_model_tables(parsed, tables),
+        "model_tables": model_tables,
         "formulas": formulas,
         "columns": columns,
     }
@@ -483,6 +522,7 @@ def build_model_tml_dbx(*, model_name: str, parsed: dict, translated_doc: dict,
         "measures": [c["name"] for c in columns
                      if c["properties"]["column_type"] == "MEASURE"],
         "formula_count": len(formulas),
+        "source_identity": identity,
     }
     doc = {"model": model}
     if existing_guid:

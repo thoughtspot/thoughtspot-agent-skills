@@ -1,0 +1,322 @@
+# Update mode: merge a resync into the existing Model
+
+A resync of a Metric View into a Model that already exists merges the new build into the Model.
+It does not rebuild it.
+Edits made in ThoughtSpot are kept or replaced by the master mode the user picks at Step 3.5.
+The rules are in the design spec,
+[Master modes](../../../../docs/superpowers/specs/2026-12-04-semantic-sync-design.md#master-modes).
+This page is the short form the skill works from.
+
+## The three modes
+
+| Mode | Who wins | Use it when |
+|---|---|---|
+| **b** (default) | Databricks, for each property it supplies. Every other ThoughtSpot edit is kept | The Metric View is the truth for what it defines |
+| **a** | Databricks, for everything it defines. Items it lacks are removed; `ai_context`, hidden, format and index type are cleared after the user confirms | The Model should match the Metric View exactly |
+| **c** | ThoughtSpot, where it has a value. Databricks fills the rest | ThoughtSpot edits come first |
+
+Mode a compares only what [What Databricks supplies](#what-databricks-supplies) lists, plus `ai_context`, hidden, format and index type.
+Every other column and Model property stays as ThoughtSpot has it, in every mode, and the report lists no row for it.
+I.e. a column's `calendar`, `geo_config` or `custom_order`, the Model's parameters, `properties.is_bypass_rls`, the Spotter setting and the Spotter instructions.
+A second column showing a Databricks formula is kept as it is.
+The merge never reads reference questions, so no mode changes them.
+
+In mode b, the source's value wins for every property it supplies, even one it did not change.
+A ThoughtSpot edit it replaces is listed under "Needs a decision" with the ThoughtSpot text.
+Mode c keeps that edit.
+
+## A property Databricks supplies
+
+| Case | a | b | c |
+|---|---|---|---|
+| Databricks has a value | Databricks | Databricks; a ThoughtSpot edit it replaces needs a decision | ThoughtSpot, if it has a value; else Databricks |
+| Databricks has no value | Cleared | ThoughtSpot | ThoughtSpot |
+| With a base: ThoughtSpot still holds the last-synced value | Databricks | Databricks | Databricks |
+| With a base: Databricks had a value last time and now has none | Cleared | Cleared if ThoughtSpot still holds the last-synced value; else ThoughtSpot | As b |
+| Without a base | As above | As above | ThoughtSpot wins every difference |
+
+## Items, and properties Databricks does not supply
+
+| Case | a | b | c |
+|---|---|---|---|
+| Item only in ThoughtSpot (i.e. an added formula) | Removed; a column or formula after the dependency check | Kept | Kept |
+| Item new in the Metric View | Added | Added | Added |
+| Item removed from the Metric View | Removed; a column or formula after the dependency check | Flagged, kept | Flagged, kept |
+| `ai_context`, hidden, format, a column's index type | Cleared, after the user confirms the list | Kept | Kept |
+| Any other property | Kept | Kept | Kept |
+
+The merge compares none of the other properties, the Spotter setting and the Spotter instructions included: every mode keeps ThoughtSpot's.
+
+## What Databricks supplies
+
+- **Columns and formulas:** display name, description, synonyms, column type, aggregation, currency.
+- **Formulas only:** the expression, and the index type on formula measures.
+- **Joins:** `on`, type and cardinality.
+- **The Model:** description, the Model `filters` (the Metric View's `filter:`), and `join_progressive`.
+
+The merge also compares `ai_context`, hidden, format and a column's index type, which Databricks does not supply.
+Modes b and c keep ThoughtSpot's; mode a clears them after the user confirms the list.
+It compares nothing else: every other column and Model property stays as ThoughtSpot has it in every mode, with no row (`ITEM_PROPERTIES` in `semantic_sync/supplies.py` is the list).
+Spotter instructions and reference questions stay ThoughtSpot's in every mode.
+A table scope ThoughtSpot set on a filter (`apply_on_tables`) is kept in modes b and c.
+Any change to the Model `filters` needs a decision, whoever made it.
+
+## The Spotter setting
+
+The merge carries the Spotter setting from the export it read, unchanged, in every mode.
+It ignores the source's value and lists no row.
+So the merged TML holds `properties.spotter_config` as 10U.1's export had it, or none if that export had none.
+
+A Spotter change made in ThoughtSpot after the 10U.1 export is not undone: Step 11's re-check finds the changed Model and stops (exit 3), and the merge runs again from a new export.
+A files-only sync imported later runs the same re-check (`import-steps.md`, [Step 10U.6](../SKILL.md#10u6-collect-overrides)).
+To change Spotter, change it in ThoughtSpot after the import, or before the 10U.1 export.
+Decided 2026-12-10: an import without `spotter_config` turns Spotter on, so the merge never clears it.
+
+## Spotter instructions
+
+The merge carries the Spotter instructions it is given as ThoughtSpot's (`--instructions-current`) into `merged-instructions.json`, unchanged, in every mode.
+It lists no row for them, mode a included, so `--confirm-clear` does not clear them, and an override naming them names no row.
+Databricks cannot supply them; `--instructions-proposed` only goes into `next-base.json`.
+
+## What counts as no value
+
+A value is missing when it is null, an empty or blank string, an empty list, or an absent key.
+Zero and `false` are values.
+A property with a platform default (aggregation, index type, hidden) is compared with the default filled in.
+
+"No value" is not "not supplied".
+"Not supplied" means Databricks cannot express the property; the list above decides it.
+"No value" means Databricks can express it but left it empty.
+In modes b and c, an empty Databricks value means "no opinion", not "clear it".
+The one exception needs a base: see the fourth row of the first table.
+Synonyms take the union in modes b and c.
+
+## A column can move to a new measure or dimension
+
+The Metric View can add a measure or dimension on a column another item already uses.
+The new item can then take the Model column: the merge re-points it.
+The column keeps its `column_id`, and takes the new item's name, aggregation or column type.
+The old item usually comes back as a new formula under its old name.
+Answers and Liveboards that use the column follow it, so their numbers change.
+
+The report lists this as plain changes, with no decision.
+To spot it, look for a `name` row plus a `properties.aggregation` or `properties.column_type` row on one `column:` key.
+I.e. `column:SFCASE::TTR` renamed "Time To Resolve" → "Max Time To Resolve", with aggregation SUM → MAX.
+Warn the user before import. BL-718 tracks the fix.
+
+## A source table that moved
+
+A Metric View's source can move to another catalog or schema and keep its table name.
+Step 7 then finds no Table at the new location among the Model's Tables, since it matches on `db`, `schema` and `db_table`, not on the name.
+On the update path Step 8A takes only a Table at the source's location, as Step 7 does; finding none, Step 8B creates one.
+The build names that Table object in the table's `fqn`.
+A build that kept the old Table anyway is a report error (exit 3): build-model's summary says where each source table is (`source_identity.tables`), and the merge compares it with the `db`, `schema` and `db_table` of the Table the merged Model keeps, case ignored.
+Find or create the Table at the source's location (Step 8), then build and merge again.
+A SQL View source (Step 5T) has no location, so nothing is compared. Step 5T imports a new SQL View on each run, so the merge lists a `fqn` row for it: `take: proposed` moves the Model to the new SQL View, `take: current` keeps the old one.
+
+The merge matches the table by its key (`id`, else `alias`, else `name`), so it sees the same table on another Table object.
+It lists a `table:{key}` row with the property `fqn` under "Needs a decision", in every mode.
+`current` is ThoughtSpot's Table object, with its `db.schema.db_table` in `why` when the export carries it; `proposed` is the build's.
+Modes a and b take the build's Table. Mode c takes it too when ThoughtSpot still holds the last-synced one; without a base, mode c keeps ThoughtSpot's.
+Every column on the table then reads the Table the row keeps, so the numbers can change.
+
+RLS rules and column security live on the Table object, not on the Model, and Step 8B creates the new Table with neither.
+Taking it would show every user the rows and columns the old Table restricted.
+So when the old Table carries RLS rules, or column security rules the export carries, no mode takes the new Table: the row keeps the old one, its `why` names what the old Table carries, and the report lists an error (exit 3) until an override decides the row.
+The same holds when the export lacks the old Table's TML, since its security cannot be read.
+Recreate the RLS rules and column security on the new Table before taking it.
+The skill's export (`ts tml export --associated`) carries no column security rules, so check the old Table with `ts security column-rules get {TABLE} --profile {profile}` before any `take: proposed` on this row.
+
+Override the row like any other: `take: current` keeps the old Table, `take: proposed` takes the new one.
+
+```json
+{"item_key": "table:ORDERS", "property": "fqn", "take": "proposed"}
+```
+
+A table's `item` row, a Table mode a dropped, cannot be overridden.
+A build that names no Table object for a table (no `fqn`) leaves ThoughtSpot's in place, with no row.
+
+## Undo an update import
+
+Before the import, Step 11 checks that the Model is unchanged since 10U.1's export, and keeps that export in `{work}/backups/`.
+`ts semantic backup` writes two files there, named by the Model's guid and the time in UTC:
+
+- `{guid}-{stamp}.export.json`: the whole `--associated` export, as the merge read it.
+- `{guid}-{stamp}.model.tml`: its Model alone, with the guid at the root.
+
+A restore is an update import too: it replaces the Model as it is now, edits made since the import included.
+So it gets Step 11's guards, in this order:
+
+1. **Back up the Model the restore replaces.** Export it again and keep that export:
+
+   ```bash
+   ts tml export {guid} --fqn --associated --parse --profile {profile} > "{work}/pre-restore.json"
+   ts semantic backup --export "{work}/pre-restore.json" --model-guid {guid} --profile {profile} \
+     --org {org} --backup-dir "{work}/backups"
+   ```
+
+   Exit 1: stop and show the stderr line. Show the user what they lose: the edits since the import are in `pre-restore.json`, not in the backup.
+2. **Check each column the restore removes.** These are the columns the update added: a `columns[]` entry in `pre-restore.json`'s Model whose `column_id` or `formula_id` the backup's `.model.tml` lacks, and a second column showing a formula the backup lacks.
+   Run [10U.4](../SKILL.md#10u4-check-each-removal-for-dependants)'s `ts dependency cascade-preview` on each, and read the result with its table.
+   Restore only when each is checked with no dependants, or the user accepts what depends on it.
+3. **Lint:** `ts tml lint --file "{work}/backups/{guid}-{stamp}.model.tml"`. Do not import until it reports `"clean": true`.
+4. **Import** the backup in place, all or nothing:
+
+   ```bash
+   ts tml import --file "{work}/backups/{guid}-{stamp}.model.tml" --no-create-new \
+     --policy ALL_OR_NONE --profile {profile}
+   ```
+
+5. **If ThoughtSpot refuses the restore, never edit the backup to make it import.** Stop and show the error.
+   An edited backup is no longer the Model being put back, and a formula changed to import changes what it means ([R1](../../../shared/schemas/ts-model-conversion-invariants.md#r1--a-formula-whose-meaning-differs-from-the-source-is-approved-before-import)).
+
+Step 1 also marks the sync record "import attempted", so the next merge is two-way, even if `ts semantic record` ran after the import being undone; no record needs deleting.
+
+An export with no `.model.tml` beside it, i.e. one taken by hand with `ts tml export {guid} --fqn --associated --parse`, holds the Model inside a JSON array.
+Write it out first: `--fresh` left out, the command checks nothing and writes both files (and marks the record).
+
+```bash
+ts semantic backup --export "{that export}" --model-guid {guid} --profile {profile} --org {org} \
+  --backup-dir "{work}/backups"
+```
+
+A restore puts back the Model only.
+A Table Step 8 created stays, and so does a change `/ts-dependency-manager` made in 10U.4; that skill keeps its own backup.
+
+## The base, and a first resync without one
+
+After each import, `ts semantic record` saves what Databricks proposed as the base.
+The next merge compares against it to tell a ThoughtSpot edit from a source change.
+It lives at `~/.claude/semantic-sync/{profile}/{org}/{model_guid}.json`, on this machine only.
+
+With no base the merge is two-way, and the report says "unknown origin" on each row.
+This happens on the first resync of a Model built before update mode, or on another machine.
+A lost base does not block a sync.
+
+A record older than the Model would be worse than none: the next merge would read the last import as ThoughtSpot's own edits.
+So `ts semantic backup`, which Step 11 runs just before every update import, marks the record "import attempted", and `ts semantic record`, after a successful import, writes a new record without the mark.
+A marked record is never the base, whatever the Model looks like now: an import that changed nothing, or a Model put back to its old TML afterwards, cannot be told from no import.
+The merge then ignores the record, merges two-way, and lists why under `warnings`, naming the fix: run `ts semantic record` after each successful import.
+The merge marks nothing, so every path without an update import keeps the base: a rerun of 10U.1 after an override, the 10U.4 detour, Step 11's exit 3, a sync stopped after the report, and the files-only exit until its import.
+An import ThoughtSpot refused leaves the mark, so the next merge is two-way.
+A backup that cannot write the mark exits 1 and removes its files: do not import; fix the cause, or delete the record.
+
+Another machine is not detected.
+The record and its mark live in this machine's store, and nothing tells it that another machine synced the Model.
+Machine B has no record, so its merge is two-way, but machine A's record then predates B's import, and A's next merge reads that import as ThoughtSpot's edits, with no warning.
+Sync each Model from one machine. After a sync from another, delete this machine's record before syncing from here: `~/.claude/semantic-sync/{profile}/{org}/{model_guid}.json`, the path `ts semantic record` printed.
+In mode b, "Needs a decision" then lists every ThoughtSpot value Databricks overwrites.
+Tell the user they can rerun with mode c to keep those values.
+
+An item in the Metric View but not in ThoughtSpot comes back in every mode, mode c included.
+It may be new in the Metric View, or deleted in ThoughtSpot on purpose.
+I.e. a column deleted from the Model to hide it.
+So it is listed under "Needs a decision".
+To keep it out, override its `item` row with `take: current`:
+
+```json
+{"item_key": "column:CUSTOMERS::NAME", "property": "item", "take": "current"}
+```
+
+## The merge report
+
+`ts semantic merge` prints the report JSON on stdout and this layout on stderr.
+It opens with "Needs a decision", then the other changes, removals and errors.
+Each row shows the base, ThoughtSpot's value (current), the Databricks value (proposed) and the result.
+A row about a whole item has the property `item`, with the values `present` or `absent`.
+
+```
+Semantic merge: mode b, no base: who changed what cannot be told, so differences read "unknown origin"
+
+Needs a decision (2)
+  Amount  [column:ORDERS::AMOUNT]
+    description  (unknown origin)
+      base:      (none)
+      current:   "Order amount in USD"
+      proposed:  "Order amount, USD, net of returns"
+      result:    "Order amount, USD, net of returns"
+      why:       b: the source has a value
+  Big Orders  [formula:formula_Big Orders]
+    item  (unknown origin)
+      base:      (none)
+      current:   present
+      proposed:  absent
+      result:    present
+      why:       b: not in the source; it may have been removed there or added in ThoughtSpot (no base); kept
+
+Changes (0)
+  none
+
+Removals (0)
+  none
+
+Errors (0)
+  none
+```
+
+The JSON on stdout holds `mode`, `has_base`, `needs_decision`, `changes`, `removals`,
+`pending_clears`, `summary`, `errors` and `warnings`.
+
+A row whose result equals `current` changes nothing in ThoughtSpot.
+Such rows come back on every sync while ThoughtSpot holds a value that differs from Databricks.
+I.e. a synonym added in ThoughtSpot, a description or Model filter that mode c keeps, or a column deleted in ThoughtSpot (live 2026-12-10).
+
+- `removals` lists the item keys the merge drops. A `table:{key}` entry is a Table mode a dropped.
+- A `table:{key}` row with the property `fqn` is a table on another Table object: see [A source table that moved](#a-source-table-that-moved).
+- `pending_clears` lists the values mode a clears only with `--confirm-clear`.
+- `errors` lists what to fix before import: a `[formula_x]` reference to a formula the merged Model lacks, which the import would reject; a table kept on a Table at another location than the source's; or a moved table whose old Table carries RLS or column security, until its `fqn` row is overridden.
+- `warnings` lists what the merge did not use and why, i.e. a last-sync record it ignored, so the merge was two-way ([The base](#the-base-and-a-first-resync-without-one)). The console shows them first.
+
+## Overriding a row
+
+An override takes ThoughtSpot's value (`current`) or the Databricks value (`proposed`) for one row.
+Write the overrides as a JSON list and pass the file with `--overrides`:
+
+```json
+[{"item_key": "formula:formula_Big Orders", "property": "item", "take": "current"},
+ {"item_key": "column:ORDERS::AMOUNT", "property": "description", "take": "current"}]
+```
+
+`item_key` and `property` are copied from the report row.
+An override naming no row stops the merge (exit 1).
+
+A `formula_column:` row is the exception: an override on it names no row, so it stops the merge.
+That entry is a second column showing a formula.
+To keep it, keep its formula with an override on `formula:{id}`.
+I.e. `formula_column:formula_Margin:Margin Copy` is kept by `{"item_key": "formula:formula_Margin", "property": "item", "take": "current"}`.
+Do not drop that `formula:{id}` override and import the removal instead.
+
+## Removals and the dependency check
+
+A column or formula removal is checked before import: what depends on the Model column it removes?
+SKILL.md Step 10U.4 runs `ts dependency cascade-preview` on that column.
+A removal counts as checked only on exit 0 with `"status": "PREVIEW"`.
+Dependants, or `"status": "BLOCKED"`, stop it.
+Any other outcome means "not checked", and the item is kept with `take: current`.
+An override can add a removal, so the check runs again after each rerun.
+
+A join removal (`join:`) is not checked: nothing reports what uses a join.
+Mode a removes a join, and so does an override in mode b or c.
+The report lists it as "not checked", since an Answer that used the join's path can fail after import.
+The user keeps the join with `take: current` on its `item` row, or accepts that risk.
+
+A Table removal (`table:`) needs no check.
+Mode a drops only a Table that no column, formula or join of the merged Model uses.
+
+The user can deal with the dependants first, i.e. with `/ts-dependency-manager`.
+That removes the item in ThoughtSpot, so the next export lacks it.
+Before the rerun, delete that item's override from the overrides file, if it has one.
+In modes b and c it has: the `take: proposed` that made the removal.
+Left in, it names no row, and the merge stops with exit 1.
+This is not the `formula_column:` case above, where the item is still in ThoughtSpot.
+
+## Exit codes
+
+| Code | Meaning | Next |
+|---|---|---|
+| 0 | Merged | Review, then import |
+| 1 | Failed; nothing written to `--output-dir` | Fix the cause the stderr line names |
+| 2 | Usage error; the command never ran | Fix the command. Files from an earlier run may still be in the directory, so do not import them |
+| 3 | Every file written, but `errors` is not empty | Override or fix each error, and merge again |
+
+The skill imports only after exit 0.
