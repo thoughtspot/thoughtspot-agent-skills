@@ -3,8 +3,9 @@
 The header names the Org scanned (its session's `current_org`, or says it is unknown),
 the run's scope (a full run or not: a scoped run is never proof), what a total of 0 needs
 to be proof, whether the scan is complete: nothing skipped, no gap (scan.py), and every
-row's warehouses read in full (`gap_count`), and what no run reads (`_NEVER_READ`). Then a section per rating in
-`RATING_ORDER` holding the BigQuery findings that have a replacement, worst first; then
+row's warehouses read in full (`gap_count`), and what no run reads (`_NEVER_READ`). Then
+a section per rating in `RATING_ORDER` holding the BigQuery findings that have a
+replacement, worst first; then
 the findings to review by hand, the format arguments the scan cannot check, the findings
 on other warehouses (information only), the objects it skipped, and ThoughtSpot's own
 system objects it could not read (not a gap, as an accepted cost: system objects run on
