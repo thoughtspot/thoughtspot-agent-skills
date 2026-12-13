@@ -60,18 +60,26 @@ def gap_count(result: dict) -> int:
             + len(result.get("gaps") or []))
 
 
+def _one_line(value: Any) -> str:
+    """The value as text on one line. `_md` and `_md_code` replace `\\n` only, and
+    CommonMark also ends a line at `\\r` and `\\r\\n`, so a carriage return in a value
+    would split a table row or start a heading of its own."""
+    return _s(value).replace("\r\n", " ").replace("\r", " ")
+
+
 def _text(value: Any) -> str:
     """A value read from the cluster, safe in Markdown text, a table cell or a link label:
-    `_md`, with each backslash escaped first (so it cannot undo an escape: `\\[` would
-    leave a live `[`) and brackets after, so it cannot open a link or an image."""
-    escaped = _md(_s(value).replace("\\", "\\\\"))
+    on one line (`_one_line`), then `_md`, with each backslash escaped first (so it cannot
+    undo an escape: `\\[` would leave a live `[`) and brackets after, so it cannot open a
+    link or an image."""
+    escaped = _md(_one_line(value).replace("\\", "\\\\"))
     return escaped.replace("[", "\\[").replace("]", "\\]")
 
 
 def _code(value: Optional[str], quoted: bool = True) -> str:
     if value is None:
         return ""
-    text = _md_code(value).replace("|", "\\|")
+    text = _md_code(_one_line(value)).replace("|", "\\|")
     return f"`'{text}'`" if quoted else f"`{text}`"
 
 

@@ -1382,6 +1382,49 @@ def test_a_markdown_parser_finds_no_link_a_cluster_value_made(value):
     assert _md_links(render_report(_poison(result, value))) == []   # url=None: none of ours
 
 
+def _md_blocks(report: str) -> list:
+    """The block structure a CommonMark parser (with GFM tables) finds: each heading's
+    text, and each table row's cell count."""
+    markdown_it = pytest.importorskip("markdown_it")    # installed with rich, via typer
+    tokens = markdown_it.MarkdownIt("commonmark").enable("table").parse(report)
+    blocks, cells = [], None
+    for i, tok in enumerate(tokens):
+        if tok.type == "heading_open":
+            blocks.append(("heading", tokens[i + 1].content))
+        elif tok.type == "tr_open":
+            cells = 0
+        elif tok.type in ("th_open", "td_open"):
+            cells += 1
+        elif tok.type == "tr_close":
+            blocks.append(("row", cells))
+    return blocks
+
+
+# CommonMark ends a line at `\r` and `\r\n` as well as `\n`: a carriage return in a
+# cluster value would split a table row, or start a heading or a row of its own.
+@pytest.mark.parametrize("value", [
+    "x\r## Forged heading", "x\r\n## Forged heading", "x\r| forged | row |",
+    "a\rb\r\nc\nd", "x\r[a]: https://evil.example/e\r[a]",
+])
+def test_a_carriage_return_in_a_cluster_value_cannot_split_a_line(value):
+    flat = value.replace("\r\n", " ").replace("\r", " ").replace("\n", " ")
+    _, poisoned = _scan()
+    _, plain = _scan()
+    for result in (poisoned, plain):
+        for key in ("findings", "information_only", "not_checkable"):
+            for row in result[key]:
+                row["format"] = value if result is poisoned else flat
+    report = render_report(_poison(poisoned, value))
+    expected = render_report(_poison(plain, flat))
+    assert "\r" not in report
+    assert report == expected
+    blocks = _md_blocks(report)
+    assert not any(kind == "heading" and "Forged" in text for kind, text in blocks
+                   if isinstance(text, str))
+    assert _md_blocks(report) == _md_blocks(expected)
+    assert _md_links(report) == []
+
+
 @pytest.mark.parametrize("kinds", [ALL, LOGICAL])
 def test_report_header_names_what_the_scan_never_reads(kinds):
     _, result = _scan(kinds=kinds)
