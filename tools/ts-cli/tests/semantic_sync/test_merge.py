@@ -1218,6 +1218,8 @@ def test_a_moved_source_table_is_a_decision_in_every_mode(mode, with_base, confi
     assert report.to_json()["summary"]["needs_decision"] >= 1
     # the current Table's location is named, from the export's Table TML
     assert "ACME.SALES.ORDERS" in row.why
+    # its Table TML carries no RLS rules and the export no column security: no error
+    assert report.errors == [] and "RLS" not in row.why
 
 
 def test_a_moved_table_row_reads_ts_origin_when_thoughtspot_repointed_it():
@@ -1268,14 +1270,112 @@ def test_an_fqn_override_on_a_table_with_no_row_names_no_row():
                       source=SOURCE, overrides=overrides)
 
 
-def test_a_moved_table_without_its_table_tml_names_no_location():
-    # an export without --associated carries no Table TML: the row still comes, unlocated
+def test_a_moved_table_without_its_table_tml_names_no_location_and_stays():
+    # an export without --associated carries no Table TML: the row still comes, unlocated,
+    # and since the old Table's security cannot be read, it keeps the old Table (item 4)
     current = bundle_from_export(export_items(model_doc()))
     proposed = _source(_on_table(model_doc(guid=None), "ORDERS", MOVED_FQN))
     _, report, _ = merge_bundles(proposed=proposed, current=current, base=None, mode="b",
                                  source=SOURCE)
     row = _row(report, ORDERS_TABLE, "fqn")
     assert row.needs_decision and "ACME" not in row.why
+    assert row.result == ORDERS_FQN and "cannot be checked" in report.errors[0]
+
+
+# --- a moved table whose old Table carries security (PR #804 re-review, item 4; W11) ------
+# Taking the build's Table re-points every column on the table. RLS rules and column
+# security live on the Table object, and Step 8B creates the new one with neither, so rows
+# and columns the old Table restricted would become visible through the Model. No mode
+# takes the new Table by default then: the row keeps the old one and is a report error
+# until an override decides it.
+
+RLS = {"tables": [{"name": "ORDERS"}],
+       "table_paths": [{"id": "ORDERS_1", "table": "ORDERS", "column": ["REGION"]}],
+       "rules": [{"name": "region", "expr": "[ORDERS_1::REGION] = ts_groups"}]}
+
+
+def _csr(table: str, rules=True) -> dict:
+    body = {"table": {"name": table}, "rules": [
+        {"column_name": "AMOUNT", "accessible_groups": {"group_name": ["finance"]}}]
+        if rules else []}
+    return {"type": "column_security_rules", "guid": "", "info": {},
+            "tml": {"column_security_rules": body}}
+
+
+def _secured(*security) -> Bundle:
+    orders = table_doc("ORDERS")
+    if "rls" in security:
+        orders["table"]["rls_rules"] = copy.deepcopy(RLS)
+    tables = (table_doc("CUSTOMERS"),) if "no table tml" in security else (
+        orders, table_doc("CUSTOMERS"))
+    items = export_items(model_doc(), tables)
+    if "csr" in security:
+        items.append(_csr("ORDERS"))
+    return bundle_from_export(items)
+
+
+_GUARD_WORDS = {"rls": "RLS rules", "csr": "column security rules",
+                "no table tml": "cannot be checked"}
+
+
+def _moved_onto(current, mode, *, base=None, overrides=None):
+    proposed = _source(_on_table(model_doc(guid=None), "ORDERS", MOVED_FQN))
+    return merge_bundles(proposed=proposed, current=current, base=base, mode=mode,
+                         source=SOURCE, confirm_clear=True, overrides=overrides)
+
+
+@pytest.mark.parametrize("security", tuple(_GUARD_WORDS))
+@pytest.mark.parametrize("with_base", (True, False))
+@pytest.mark.parametrize("mode", MODES)
+def test_a_secured_table_is_never_left_by_default(mode, with_base, security):
+    merged, report, _ = _moved_onto(_secured(security), mode,
+                                    base=_source() if with_base else None)
+    row = _row(report, ORDERS_TABLE, "fqn")
+    assert row.needs_decision and row.result == ORDERS_FQN
+    assert _table_fqn(merged, "ORDERS") == ORDERS_FQN
+    assert _GUARD_WORDS[security] in row.why and "take proposed" in row.why
+    assert len(report.errors) == 1 and report.errors[0].startswith(f"{ORDERS_TABLE}:")
+    assert _GUARD_WORDS[security] in report.errors[0]
+
+
+def test_rls_and_column_security_are_both_named():
+    _, report, _ = _moved_onto(_secured("rls", "csr"), "b")
+    assert "RLS rules and column security rules" in _row(report, ORDERS_TABLE, "fqn").why
+
+
+@pytest.mark.parametrize("take, expected", (("current", ORDERS_FQN), ("proposed", MOVED_FQN)))
+@pytest.mark.parametrize("security", tuple(_GUARD_WORDS))
+@pytest.mark.parametrize("mode", MODES)
+def test_an_override_decides_a_secured_table(mode, security, take, expected):
+    overrides = [{"item_key": ORDERS_TABLE, "property": "fqn", "take": take}]
+    merged, report, _ = _moved_onto(_secured(security), mode, overrides=overrides)
+    row = _row(report, ORDERS_TABLE, "fqn")
+    assert row.result == expected and not row.needs_decision
+    assert _table_fqn(merged, "ORDERS") == expected
+    assert report.errors == []
+
+
+@pytest.mark.parametrize("csr", (_csr("CUSTOMERS"), _csr("ORDERS", rules=False)),
+                         ids=("another table's rules", "no rules"))
+def test_column_security_on_no_rule_or_another_table_is_not_counted(csr):
+    items = export_items(model_doc(), (table_doc("ORDERS"), table_doc("CUSTOMERS"))) + [csr]
+    _, report, _ = _moved_onto(bundle_from_export(items), "b")
+    assert _row(report, ORDERS_TABLE, "fqn").result == MOVED_FQN and report.errors == []
+
+
+def test_an_empty_rls_block_is_no_security():
+    orders = table_doc("ORDERS")
+    orders["table"]["rls_rules"] = {}
+    current = bundle_from_export(export_items(model_doc(), (orders, table_doc("CUSTOMERS"))))
+    _, report, _ = _moved_onto(current, "a")
+    assert _row(report, ORDERS_TABLE, "fqn").result == MOVED_FQN and report.errors == []
+
+
+def test_the_export_keeps_its_other_documents():
+    bundle = _secured("csr")
+    assert [doc["column_security_rules"]["table"]["name"] for doc in bundle.associated] == [
+        "ORDERS"]
+    assert {doc["table"]["name"] for doc in bundle.tables} == {"ORDERS", "CUSTOMERS"}
 
 
 # --- a Table object kept at another location (PR #804 re-review, item 3) -----------------

@@ -29,11 +29,13 @@ last sync, its formula ids already those ThoughtSpot holds, so base items match 
    Table object (`fqn`) is compared: when the proposed table names one and it differs
    from current's, a `table:{key}` / `fqn` row resolves it like a supplied property and
    always needs a decision, since every column on the table then reads another Table
-   (review blocker: a moved source table was kept silently). A proposed table with no
-   `fqn` names no Table object, so current's stays, with no row. When the source says
-   where a table is (the identity's `tables`), a table with no such row whose Table
-   object, per the export, reads another location is a report error: the build kept the
-   old Table of a moved source (`table_objects.py`).
+   (review blocker: a moved source table was kept silently). When the old Table carries
+   RLS rules or column security, or the export lacks it, no mode takes the new Table: the
+   row keeps current's and is a report error until an override decides it (W11). A
+   proposed table with no `fqn` names no Table object, so current's stays, with no row.
+   When the source says where a table is (the identity's `tables`), a table with no such
+   row whose Table object, per the export, reads another location is a report error: the
+   build kept the old Table of a moved source (`table_objects.py`).
 5. **Needs a decision:** removals, items only on one side when there is no base,
    "deleted in ThoughtSpot" rows, formula `expr` rows (R1), every change to the Model's
    `filters` whatever its origin (rule B), a table's Table object, overwritten
@@ -64,7 +66,7 @@ from .rebuild import (
 from .report import ABSENT, ITEM, PRESENT, Report, Row
 from .resolve import MODES, Resolution, resolve_property, resolve_synonyms
 from .supplies import ITEM_PROPERTIES, SUPPLIES
-from .table_objects import location, same_location
+from .table_objects import location, same_location, security_problem
 
 # MergeError and rewrite_formula_ids live in rebuild.py and formula_ids.py; callers import
 # them from here.
@@ -102,6 +104,9 @@ class _Ctx:
     # `table:{key}` -> {"current", "proposed"}: the two Table objects of a table whose
     # `fqn` differs; and table key -> the `fqn` the merge chose for it
     table_sides: dict[str, dict] = field(default_factory=dict)
+    # `table:{key}` -> the report error a moved table's row raises until an override
+    # decides it: its old Table carries security the new one will not have
+    table_errors: dict[str, str] = field(default_factory=dict)
     fqns: dict[str, object] = field(default_factory=dict)
 
 
@@ -284,14 +289,23 @@ def _table_fqn_rows(ctx: _Ctx, current: Bundle, proposed: Bundle,
         res = resolve_property(FQN, mode=ctx.mode, supplied=True, base=old, current=cur,
                                proposed=prop, has_base=ctx.has_base)
         where = _location(current, cur)
-        why = (f"the source's build names another Table object for this table than "
-               f"ThoughtSpot's{f' ({where})' if where else ''}: it may have moved to "
-               f"another db or schema; {res.why}")
+        moved = (f"the source's build names another Table object for this table than "
+                 f"ThoughtSpot's{f' ({where})' if where else ''}: it may have moved to "
+                 f"another db or schema")
         row_key = f"{TABLE_PREFIX}{key}"
+        value, why = res.value, f"{moved}; {res.why}"
+        guard = security_problem([*current.tables, *current.associated], cur)
+        if guard:  # W11: never a default take, in any mode
+            value = cur
+            why = (f"{moved}. {guard[0].upper()}{guard[1:]}: no mode takes the new Table "
+                   "by default. Recreate the old Table's RLS rules and column security on "
+                   "the new Table, then override with take proposed; or take current")
+            ctx.table_errors[row_key] = (
+                f"{row_key}: {guard}. Decide its fqn row with an override before importing")
         ctx.rows.append(Row(row_key, str(table.get("name") or key), FQN, old, cur, prop,
-                            res.value, res.origin, why, needs_decision=True))
+                            value, res.origin, why, needs_decision=True))
         ctx.table_sides[row_key] = {"current": cur, "proposed": prop}
-        ctx.fqns[key] = res.value
+        ctx.fqns[key] = value
 
 
 def _location_errors(ctx: _Ctx, current: Bundle, locations: dict | None) -> list[str]:
@@ -353,6 +367,7 @@ def _apply_overrides(ctx: _Ctx, entries: dict, overrides: list[dict] | None) -> 
         if key in ctx.table_sides:  # a table's Table object
             value = ctx.table_sides[key][take]
             ctx.fqns[key[len(TABLE_PREFIX):]] = row.result = value
+            ctx.table_errors.pop(key, None)
             row.why = f"{row.why}; override: took the {take} value"
             row.needs_decision = False
             continue
@@ -464,6 +479,7 @@ def merge_bundles(*, proposed: Bundle, current: Bundle, base: Bundle | None, mod
     removals = [key for key in current.items if entries[key].raw is None]
     removals += _table_rows(ctx, dropped, proposed, base)
     errors = _location_errors(ctx, current, (identity or {}).get("tables"))
+    errors += list(ctx.table_errors.values())
     report = Report(mode, ctx.has_base, ctx.rows, removals=removals,
                     errors=errors + dangling_refs(merged))
     names = (identity or {}).get("formulas") or {}

@@ -341,8 +341,18 @@ def _check_tables_matched_by_location():
     template = _reference("console-templates.md")
     assert "{TABLE_NAME} ({db}.{schema})" in template, \
         "the Step 8A plan line does not show each Table's db.schema"
-    assert "## A source table that moved" in _reference("update-mode.md"), \
+    moved = _reference("update-mode.md")
+    assert "## A source table that moved" in moved, \
         "update-mode.md does not say what the merge does with a moved table"
+    # PR #804 re-review, item 4 (W11): RLS and column security stay on the old Table
+    for needle in ("no mode takes the new Table",
+                   "Recreate the RLS rules and column security on the new Table",
+                   "ts security column-rules get"):
+        assert needle in moved, f"update-mode.md's moved-table section does not say {needle!r}"
+    step = _procedure()
+    report = step[step.find("#### 10U.3"):step.find("#### 10U.4")]
+    assert "recreate them on the new Table before taking it" in report, \
+        "10U.3's moved-table bullet does not name RLS"
 
 
 def run_offline_checks(r: SmokeTestResult) -> None:

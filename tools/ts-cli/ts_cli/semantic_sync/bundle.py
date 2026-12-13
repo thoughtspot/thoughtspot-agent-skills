@@ -30,7 +30,7 @@ column, and formulas no column surfaces after the last column. Joins, then `mode
 from __future__ import annotations
 
 import copy
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 
 from ts_cli.semantic_sync.missing import MISSING, is_missing
 from ts_cli.semantic_sync.supplies import ITEM_PROPERTIES
@@ -64,6 +64,9 @@ class Bundle:
     instructions: list[str] | None
     items: dict[str, Item]
     guid: str | None
+    # every other document an export carries (a `sql_view`, a `column_security_rules`):
+    # read for the security on a Table object a moved table leaves (table_objects.py)
+    associated: list[dict] = field(default_factory=list)
 
 
 def get_path(raw: dict, path: str):
@@ -150,7 +153,7 @@ def _check_unsurfaced(raw: dict, entry: dict) -> None:
 
 def bundle_from_export(items: list[dict], instructions: list[str] | None = None) -> Bundle:
     """A bundle from `ts tml export --parse` output: the one item whose `type` is `model`,
-    plus every `table` item. Other object types are ignored."""
+    plus every `table` item, and every other item's TML as `associated`."""
     models = [it for it in items if it.get("type") == "model"]
     if len(models) != 1:
         found = sorted({str(it.get("type")) for it in items}) or ["nothing"]
@@ -160,7 +163,11 @@ def bundle_from_export(items: list[dict], instructions: list[str] | None = None)
     doc = models[0]["tml"]
     tables = [copy.deepcopy(it["tml"]) for it in items if it.get("type") == "table"]
     guid = models[0].get("guid") or doc.get("guid") or None
-    return build_bundle(doc, tables, instructions, guid)
+    bundle = build_bundle(doc, tables, instructions, guid)
+    bundle.associated = [copy.deepcopy(it["tml"]) for it in items
+                         if it.get("type") not in ("model", "table")
+                         and isinstance(it.get("tml"), dict)]
+    return bundle
 
 
 def bundle_from_tml(doc: dict, identity: dict | None = None) -> Bundle:

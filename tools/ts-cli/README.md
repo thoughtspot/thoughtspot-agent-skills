@@ -4079,7 +4079,11 @@ mode a dropped. `pending_clears` lists the `{"item_key", "property"}` mode a kee
 A table is matched by its key (`id`, else `alias`, else `name`). When the build names
 another Table object (`fqn`) for a table ThoughtSpot holds, i.e. the source table moved to
 another db or schema under the same name, a `table:{key}` row with the property `fqn`
-lists both under "Needs a decision", in every mode; an override on it picks the Table. A
+lists both under "Needs a decision", in every mode; an override on it picks the Table.
+When the old Table carries RLS rules (its `rls_rules`) or column security rules (a
+`column_security_rules` document in the export naming it), or the export lacks its Table
+TML, no mode takes the new Table: the row keeps the old one, its `why` says what the old
+Table carries, and the report lists an error until an override decides the row. A
 build that names no `fqn` for a table, or the same one, leaves ThoughtSpot's, with no row.
 Then, when `--identity` says where the table's source is (`tables`) and the export's Table
 TML puts ThoughtSpot's Table elsewhere (`db`, `schema`, `db_table`, case ignored), the
@@ -4098,7 +4102,7 @@ export does not carry is not checked.
   - a join from a table the merged Model does not have;
   - a merged Model that is not valid.
 - `2`: a usage error, such as a missing option. Nothing is printed on stdout.
-- `3`: every file written and the report printed, but `errors` is not empty: a formula references a formula id the merged Model lacks, or a table stays on a Table object at another location than the source's. Override or fix it before importing.
+- `3`: every file written and the report printed, but `errors` is not empty: a formula references a formula id the merged Model lacks, a table stays on a Table object at another location than the source's, or a moved table's old Table carries RLS or column security and its `fqn` row has no override. Override or fix it before importing.
 
 ### `ts semantic backup`
 

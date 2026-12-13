@@ -115,6 +115,13 @@ It lists a `table:{key}` row with the property `fqn` under "Needs a decision", i
 Modes a and b take the build's Table. Mode c takes it too when ThoughtSpot still holds the last-synced one; without a base, mode c keeps ThoughtSpot's.
 Every column on the table then reads the Table the row keeps, so the numbers can change.
 
+RLS rules and column security live on the Table object, not on the Model, and Step 8B creates the new Table with neither.
+Taking it would show every user the rows and columns the old Table restricted.
+So when the old Table carries RLS rules, or column security rules the export carries, no mode takes the new Table: the row keeps the old one, its `why` names what the old Table carries, and the report lists an error (exit 3) until an override decides the row.
+The same holds when the export lacks the old Table's TML, since its security cannot be read.
+Recreate the RLS rules and column security on the new Table before taking it.
+The skill's export (`ts tml export --associated`) carries no column security rules, so check the old Table with `ts security column-rules get {TABLE} --profile {profile}` before any `take: proposed` on this row.
+
 Override the row like any other: `take: current` keeps the old Table, `take: proposed` takes the new one.
 
 ```json

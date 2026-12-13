@@ -137,15 +137,17 @@ def _tml(path: Path, doc: dict) -> Path:
 
 def _merge(tmp: Path, proposed: dict, current: dict, *extra, identity=None, mode="b",
            out="merged", run=runner, summary=True, tables=("ORDERS", "CUSTOMERS")):
-    """Run `ts semantic merge` on these documents; the result and the output directory."""
+    """Run `ts semantic merge` on these documents; the result and the output directory.
+    `tables` names the Table TMLs the export carries, or gives the documents themselves."""
     identity = _identity() if identity is None else identity
+    tables = [table_doc(t) if isinstance(t, str) else t for t in tables]
     inputs = tmp / f"{out}-in"
     args = ["semantic", "merge",
             "--proposed", str(_tml(inputs / "ACME_SALES.model.tml", proposed)),
             "--identity", str(_json(inputs / "summary.json",
                                     _summary(identity) if summary else identity)),
             "--current", str(_json(inputs / "current.json",
-                                   export_items(current, [table_doc(t) for t in tables]))),
+                                   export_items(current, tables))),
             "--source", "databricks", "--mode", mode, "--output-dir", str(tmp / out), *extra]
     return run.invoke(app, args), tmp / out
 
@@ -792,6 +794,34 @@ def test_merge_exits_3_on_a_table_kept_at_another_location(tmp_path):
     assert len(report["errors"]) == 1 and "acme_new.sales.orders" in report["errors"][0]
     assert "error(s) to fix before importing" in result.output
     assert "**Do not import" in _steps(out)
+
+
+@pytest.mark.parametrize("tables, guard", ((("ORDERS", "CUSTOMERS"), "RLS rules"),
+                                           (("CUSTOMERS",), "cannot be checked")),
+                         ids=("RLS on the old Table", "old Table not exported"))
+def test_merge_exits_3_until_a_secured_moved_table_is_decided(tmp_path, tables, guard):
+    # PR #804 re-review, item 4 (W11): the build names another Table for ORDERS, and the
+    # old one carries RLS rules (or the export lacks it): no mode takes the new Table
+    orders = table_doc("ORDERS")
+    orders["table"]["rls_rules"] = {"rules": [{"name": "r", "expr": "[o::REGION] = ts_groups"}]}
+    tables = [orders if t == "ORDERS" else t for t in tables]
+    moved = _source_doc()
+    next(t for t in moved["model"]["model_tables"] if t["name"] == "ORDERS")["fqn"] = (
+        "00000000-0000-4000-8000-00000000b0ff")
+    for mode in ("a", "b", "c"):
+        result, out = _merge(tmp_path, moved, _imported(_source_doc()), mode=mode,
+                             tables=tables, out=f"m{mode}", run=msg_runner)
+        assert result.exit_code == 3, result.output
+        report = _read(out, "merge-report.json")
+        assert len(report["errors"]) == 1 and guard in report["errors"][0]
+        assert "**Do not import" in _steps(out)
+    overrides = _json(tmp_path / "decide.json",
+                      [{"item_key": "table:ORDERS", "property": "fqn", "take": "proposed"}])
+    result, out = _merge(tmp_path, moved, _imported(_source_doc()), "--overrides",
+                         str(overrides), tables=tables, out="decided", run=msg_runner)
+    assert result.exit_code == 0, result.output
+    assert _read(out, "merge-report.json")["errors"] == []
+    assert "**Do not import" not in _steps(out)
 
 
 @pytest.mark.parametrize("tables", ({"ORDERS": "a.b.c"}, {"ORDERS": ["a", "b"]},
