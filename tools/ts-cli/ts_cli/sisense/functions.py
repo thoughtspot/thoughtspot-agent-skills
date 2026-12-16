@@ -171,13 +171,14 @@ def _apply_downgrade(coverage: str, notes: list, level: str, note: str = "") -> 
 
 
 def _resolve_placeholder(raw_key: str, frag, source: str, out: str,
-                         coverage: str, notes: list) -> tuple:
+                         coverage: str, notes: list, scope=None) -> tuple:
     """Resolve one `[key]` context placeholder within ``out``.
 
     Returns (out, coverage, terminal) where ``terminal`` is either None (continue) or a
     finished ``(None, status, note)`` result that aborts the whole translation. A `{dim, agg}`
     fragment becomes a bare column ref when the expression already wraps it in an aggregation,
-    or ``agg([Column])`` when it appears bare; a nested ``formula`` fragment recurses.
+    or ``agg([Column])`` when it appears bare; a nested ``formula`` fragment recurses with the
+    widget's ``scope``, so a measured value inside it is grouped like one at the top level.
     """
     key = _normalize_key(raw_key)
     token = "[" + key + "]"
@@ -185,7 +186,7 @@ def _resolve_placeholder(raw_key: str, frag, source: str, out: str,
 
     if frag.get("formula"):  # nested calc -> recurse
         sub_expr, sub_status, sub_note = translate_jaql(str(frag["formula"]),
-                                                        frag.get("context") or {})
+                                                        frag.get("context") or {}, scope)
         if sub_status == "NEEDS REVIEW" or sub_expr is None:
             return out, coverage, (None, "NEEDS REVIEW",
                                    sub_note or f"unsupported nested formula for '{key}'")
@@ -361,7 +362,58 @@ def _rewrite_round(expr: str, start: int = 0) -> tuple:
     return _rewrite_round(expr, open_idx + 1)
 
 
-def translate_jaql(expr, context: dict | None = None) -> tuple:
+def _measured_value(inner: str, keys: list, context: dict, scope) -> tuple:
+    """One measured value ``(inner, [k1], …)`` -> (ThoughtSpot text | None, status, note).
+
+    The value's own filters become a condition on every aggregate inside it, and the
+    columns they filter are dropped from the query filters (``group_aggregate``), because
+    in Sisense a measured value's filter replaces any dashboard or widget filter on the
+    same column (verified on a live cube). See ``scope.py``."""
+    from ts_cli.sisense.scope import Scope, and_conds, filter_condition, measured_expression
+    scope = scope or Scope()
+    sub, status, note = translate_jaql(inner, context, scope)
+    if sub is None:
+        return None, status, note
+    conds, cols = [], []
+    for k in keys:
+        frag = context.get(k) or context.get("[" + k + "]") or {}
+        col = _column_from_dim(frag.get("dim"))
+        if col is None:
+            return None, "NEEDS REVIEW", f"measured value filter '{k}' has no dimension"
+        raw = frag.get("filter")
+        if not isinstance(raw, dict) or not raw:   # absent is not "all": no meaning to guess
+            return None, "NEEDS REVIEW", (f"measured value filter on {col} has no filter "
+                                          "in the bundle")
+        cond, err = filter_condition(col, raw, frag.get("datatype") or "")
+        if err:
+            return None, "NEEDS REVIEW", f"measured value: {err}"
+        cols.append(col)
+        conds.append(cond)
+    text = measured_expression(sub, scope, and_conds(conds), cols)
+    mv_note = ("measured value: filter on " + ", ".join(cols) + " applied as a condition, "
+               "query filters on it dropped (group_aggregate), as Sisense does")
+    return text, status, "; ".join(n for n in (note, mv_note) if n)
+
+
+def _translate_measured_values(source: str, context: dict, scope, coverage: str,
+                               notes: list) -> tuple:
+    """-> (source with sentinels, {sentinel: text}, coverage, terminal | None)."""
+    from ts_cli.sisense.scope import extract_measured_values
+    source, mvs = extract_measured_values(source)
+    mv_text: dict = {}
+    for key, inner, keys in mvs:
+        text, st, note = _measured_value(inner, keys, context, scope)
+        if text is None:
+            return source, mv_text, coverage, (None, "NEEDS REVIEW", note)
+        if st == "Approximated":
+            coverage = _apply_downgrade(coverage, notes, _PARTIAL)
+        if note and note not in notes:
+            notes.append(note)
+        mv_text[key] = text
+    return source, mv_text, coverage, None
+
+
+def translate_jaql(expr, context: dict | None = None, scope=None) -> tuple:
     """Translate a Sisense JAQL formula + context into a TML formula expression.
 
     Steps (per the standalone converter):
@@ -380,6 +432,13 @@ def translate_jaql(expr, context: dict | None = None) -> tuple:
     context = context or {}
     coverage = _AUTO
     notes: list = []
+
+    # 0. Measured values `(agg, [Dim])` -> sentinels, each translated on its own (they used
+    #    to pass through verbatim as a tuple ThoughtSpot cannot parse).
+    source, mv_text, coverage, terminal = _translate_measured_values(source, context, scope,
+                                                                    coverage, notes)
+    if terminal is not None:
+        return terminal
 
     # 1. Validate every function call in the ORIGINAL source (unsupported/unknown/case -> abort).
     coverage, terminal = _inspect_functions(source, coverage, notes)
@@ -405,7 +464,7 @@ def translate_jaql(expr, context: dict | None = None) -> tuple:
     #    when bare; a nested `formula` fragment recurses (returns fully-translated text).
     for raw_key, frag in context.items():
         out, coverage, terminal = _resolve_placeholder(raw_key, frag, source, out,
-                                                        coverage, notes)
+                                                        coverage, notes, scope)
         if terminal is not None:
             return terminal
 
@@ -417,5 +476,9 @@ def translate_jaql(expr, context: dict | None = None) -> tuple:
     # Literals into ThoughtSpot's exact form (read SQL-standard: '' is one quote, a
     # backslash is literal); `a * b / c` bracketed (BL-365)
     out = ts_finalize_formula(out)
+
+    # 6. The measured values, each already scoped (``scope.py``).
+    for key, text in mv_text.items():
+        out = out.replace("[" + key + "]", text)
 
     return out, _STATUS[coverage], "; ".join(notes)

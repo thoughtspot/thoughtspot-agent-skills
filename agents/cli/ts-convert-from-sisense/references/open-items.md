@@ -155,6 +155,32 @@ carried custom obj_ids. The `--target-model` path is unaffected (it uses the exp
 derived path (`--model-fqn`, every converter) may still mis-bind a name with other punctuation.
 Fix by sampling server-generated obj_ids for those characters.
 
+## #9 — Widget measures, measured values, KPI tiles, pivots — VERIFIED 2026-11-26
+
+`build-liveboard` emits widget measures as Answer formulas, measured values as
+`group_aggregate` over a conditional aggregate, KPI tiles with a y axis, and flattened pivots
+as `TABLE_MODE` grids. Verified on **ps-internal** (a test Org) over a single-table
+Databricks dataset shaped like a recruiting pipeline (synthetic rows): the model and a
+14-tile Liveboard generated from a real-shaped bundle (with three synthetic widgets added for
+`ignore.ids`, `ignore.all` and a Columns-panel pivot) imported with no error, and every tile
+returned data. Numbers reconciled with direct SQL on the same table:
+
+- distinct jobs 120, published 83, unpublished 37; distinct applications 2,500; positions
+  755, unpublished positions 246; pivot cells (18, 20) and (25, 14) for two companies;
+- under a Liveboard runtime filter on the status column, the measured value "Unpublished
+  Jobs" stays 37.
+
+The widget-filter and `metadata.ignore` forms read back in that run are no longer emitted;
+what replaced them is #11.
+
+Found during verification: a `GRID_TABLE` emitted in `CHART_MODE` imports cleanly but its
+Liveboard tile returns "No data source found for the query"; the same Answer in `TABLE_MODE`
+renders. The Sisense path now sets `TABLE_MODE`. The shared emitter
+(`ts_cli/tableau/liveboard.build_answer`) still emits `CHART_MODE` for every chart type, so
+the other converters' grids are exposed to the same failure (follow-up, not changed here).
+
+Test objects were deleted after verification.
+
 ## #10 — UNION of timestamps in a hand-written SQL view — VERIFIED 2026-12-09 (Snowflake)
 
 When a Sisense cube is rebuilt as a ThoughtSpot SQL view (a custom table, or several Sisense
@@ -177,3 +203,34 @@ Databricks (probed 2026-11-26): a `UNION ALL` of `TIMESTAMP` and `TIMESTAMP_NTZ`
 `TIMESTAMP`, reading the values in the session time zone, like the Snowflake LTZ case.
 
 The CLI emits no SQL view, so this is guidance in SKILL.md (Step 1), not a converter change.
+
+## #11 — Widget filters and `metadata.ignore` on the default path — TO VERIFY live
+
+Changed since the #9 run, not yet read back on a cluster:
+
+- A widget's own filter stays in the tile's search. When a dashboard filter sits on the same
+  column, the tile is listed in that Liveboard filter's `excluded_visualizations`. Sisense's
+  rule is verified: on a production Sisense instance (2026-12-05, server-side widget render)
+  a widget filter `done = true` under a dashboard filter `done = false` rendered the `true`
+  count, so the widget's filter wins on its own field and the dashboard filter on that field
+  is dropped for that widget, while dashboard filters on other fields still apply.
+- `metadata.ignore` (ids or dimensions) lists the tile in the ignored Liveboard filters'
+  `excluded_visualizations`; `ignore.all` lists it in every one. The #9 run read back the
+  earlier `group_aggregate ( … , query_filters ( ) - { [col] } )` form for these.
+- A measured value inside a nested formula is grouped by the widget (`{ }` on an indicator).
+
+Two earlier builds were wrong, which is why this is an item of its own. One intersected the
+widget filter with the Liveboard filter (a `*_if` with the Liveboard filter still applied),
+and that is what the 2026-11-26 run read back. The next put the widget filter only inside
+the measure, which does not restrict the rows: a chart grouped by the filtered column showed
+the other groups at 0.
+
+To verify, on the #9 dataset:
+1. A column chart of jobs by status with its own filter `Status = Published`, under a
+   Liveboard filter `Status = Unpublished`: expect one bar, Published 83.
+2. A KPI tile with `ignore.ids` on the status filter, under that Liveboard filter: expect 120.
+3. A table of jobs by company with `ignore.all` and its own filter `Status = Published`,
+   under a Liveboard filter on company: expect every company with a published job, and the
+   published counts.
+4. A tile with no ignore and no own filter on status, under the same Liveboard filter:
+   expect the filter to apply (unpublished 37).

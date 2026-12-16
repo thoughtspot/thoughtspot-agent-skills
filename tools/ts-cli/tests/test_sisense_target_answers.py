@@ -8,6 +8,7 @@ import yaml
 
 from ts_cli.sisense import target_answers as _target_answers
 from ts_cli.sisense.target_answers import FULL_NUMBER_FORMAT, tabber_hidden
+from ts_cli.sisense.parsing import parse_widget
 from ts_cli.sisense.target_model import TargetModel, split_dim
 
 
@@ -1542,3 +1543,15 @@ def test_report_names_the_liveboard_this_run_wrote(tmp_path):
     assert second["visuals"][0]["visual"] == "Cost" and second["visuals"][0]["status"] == "NEEDS REVIEW"
     # run 1's board is still on disk; the report says this run wrote none
     assert second["liveboard"] is None and (out / "acme-visits.liveboard.tml").is_file()
+
+
+def test_disabled_plotted_item_from_a_parsed_bundle_is_needs_review():
+    # parse keeps a hidden (disabled) plotted item, flagged, so this path reports it
+    raw = {"oid": "w1", "type": "chart/column", "title": "Hidden", "metadata": {"panels": [
+        {"name": "categories", "items": [{"jaql": {"dim": "[dim_site.name]", "datatype": "text"}}]},
+        {"name": "values", "items": [
+            {"jaql": {"dim": "[fact_visit.cost]", "agg": "sum", "title": "Cost"}},
+            {"disabled": True, "jaql": {"dim": "[fact_visit.case_id_]", "agg": "count", "title": "Cases"}}]}]}}
+    w = parse_widget(raw, [])
+    row = _row(build_target_liveboard(_inv([w]), _target()), "Hidden")
+    assert row["status"] == "NEEDS REVIEW" and "Cases is disabled in Sisense" in row["note"]
