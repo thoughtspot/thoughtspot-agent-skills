@@ -20,7 +20,7 @@ Verified JSON shapes (live Sisense Cloud trial, standalone converter):
 """
 from __future__ import annotations
 
-from ts_cli.sisense.allowlist import (dashboard_filter_unsupported, dashboard_unsupported, datamodel_unsupported,
+from ts_cli.sisense.allowlist import (blox_text, dashboard_filter_unsupported, dashboard_unsupported, datamodel_unsupported,
                                      drill_unsupported, relation_problem, table_physical, table_unsupported,
                                      widget_info, widget_unsupported)
 
@@ -377,10 +377,23 @@ def parse_widget(widget: dict, warnings: list) -> dict:
     if source:
         out["datasource"] = source
     _widget_settings(widget, out, acc, warnings)
+    _blox_card(widget, out, acc)
     for key in ("disabled_filters", "unsupported"):
         if acc[key]:
             out[key] = sorted(acc[key]) if key == "unsupported" else acc[key]
     return out
+
+
+def _blox_card(widget: dict, out: dict, acc: dict) -> None:
+    """A BloX card that plots nothing (``allowlist.blox_text``) -> ``blox_card``; it is a
+    ``text_card``, read as rich text, only when nothing else on the widget is unsupported."""
+    text = blox_text(widget)
+    if text is None:
+        return
+    out["blox_card"] = True
+    if not acc["unsupported"]:
+        out["text_card"] = True
+        out["richtext"] = {"html": text, "bg_color": ""}
 
 
 def _widget_settings(widget: dict, out: dict, acc: dict, warnings: list) -> None:

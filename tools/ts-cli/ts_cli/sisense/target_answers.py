@@ -748,6 +748,18 @@ def _token_map(tokens: dict) -> dict:
     return {c: t for c, t in tokens.items() if t != f"[{c}]"}
 
 
+NOTE_WIDGET_TYPES = ("WidgetsTabber", "richtexteditor")
+
+
+def is_note_widget(widget: dict) -> bool:
+    """A parsed widget that becomes a note tile and gets no report row: a tab container, a rich
+    text widget, or a BloX text card (``text_card``: it plots nothing and nothing on it is
+    unsupported, ``parsing._blox_card``). Any other BloX card keeps its row and is reported.
+    The one statement of this rule: ``scripts/render_report_html.py`` imports it to line report
+    rows up with widgets."""
+    return widget.get("wtype") in NOTE_WIDGET_TYPES or bool(widget.get("text_card"))
+
+
 def _widget_tiles(inv, widgets, binder, model_fqn) -> tuple:
     """Widgets -> (report rows, placed, content, drill sources). Hidden tabs are Merged, rich
     text and tab-set titles become notes, everything else an Answer."""
@@ -758,7 +770,7 @@ def _widget_tiles(inv, widgets, binder, model_fqn) -> tuple:
         if oid in hidden:
             rows.append(_merged_row(w, hidden[oid][0]))
             merged.append((rows[-1], hidden[oid][1]))
-        elif w.get("wtype") in ("WidgetsTabber", "richtexteditor"):
+        elif is_note_widget(w):
             placed[oid], content[oid] = {"kind": "note", "ct": None}, ("note", _note_text(w, inv))
         else:
             title = _GRAIN_SUFFIX.sub("", w.get("title") or "") if oid in kept_tabs else None
