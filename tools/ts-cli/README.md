@@ -4135,9 +4135,11 @@ record, or it was already marked. The two files:
 
 - `{guid}-{stamp}.export.json`: the `--export` file, byte for byte;
 - `{guid}-{stamp}.model.tml`: its Model, guid at the root: what a restore imports with
-  `--no-create-new --policy ALL_OR_NONE`. A restore is an update import too, so back up
-  the Model it replaces first (ts-convert-from-databricks-mv, `update-mode.md`, "Undo an
-  update import").
+  `--no-create-new --policy ALL_OR_NONE`. A `--backup-dir` gets a pair on each run, so a
+  restore names the pair by the paths this run printed, never by its name. A restore is an
+  update import too: it re-checks the Model it replaces with `--fresh` just before its
+  import and backs it up to a folder of its own (ts-convert-from-databricks-mv,
+  `update-mode.md`, "Undo an update import").
 
 `{stamp}` is the time in UTC, `YYYYMMDDTHHMMSSZ`; a second backup in the same second
 takes `-1`, then `-2`. It never overwrites a file.

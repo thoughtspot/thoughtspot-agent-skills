@@ -80,7 +80,10 @@ def render_import_steps(*, output_dir: Path, current: Path, guid: str | None,
         "   `{source name}` is the source object's name: catalog.schema.view for a",
         "   Databricks Metric View.",
         "",
-        "To undo the import, put back the `.model.tml` step 2 wrote, with the same checks:",
-        "ts-convert-from-databricks-mv, references/update-mode.md, \"Undo an update import\".",
+        "To undo the import, put back the pair of files step 2 printed (`backup.model_tml`",
+        f"and `backup.export`), never one picked from {backups} by name: it gets a pair",
+        "on each update import. Follow ts-convert-from-databricks-mv,",
+        "references/update-mode.md, \"Undo an update import\", which re-checks the Model",
+        "just before it imports.",
     ]
     return "\n".join(lines) + "\n"

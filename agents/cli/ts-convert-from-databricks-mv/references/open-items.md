@@ -169,10 +169,12 @@ re-check that the Model was unchanged since the merge read it. Step 11's update 
 re-exports the Model, runs `ts semantic backup` (offline: it compares the two exports'
 Model TML and keeps the one the merge read under `{work}/backups/`), and imports the merged
 Model alone with `--policy ALL_OR_NONE`. `references/update-mode.md` "Undo an update
-import" gives the restore: a fresh export backed up first, a dependency preview of each
-column it removes, a lint, then `ts tml import` of the backup's `.model.tml` with
-`--no-create-new --policy ALL_OR_NONE`. A files-only sync imports by the same checks
-(`import-steps.md`, written by the merge).
+import" gives the restore: a fresh export compared with Step 11's backup, a dependency
+preview of each column it removes, a lint, a second export checked against the first with
+`ts semantic backup --fresh` (which backs it up to `{work}/pre-restore/`), then
+`ts tml import` of the `.model.tml` Step 11 printed, with `--no-create-new --policy
+ALL_OR_NONE`. A files-only sync imports by the same checks (`import-steps.md`, written by
+the merge).
 
 What is tested: the command's compare, file names and refusals, offline
 (`tools/ts-cli/tests/semantic_sync/test_backup.py`).

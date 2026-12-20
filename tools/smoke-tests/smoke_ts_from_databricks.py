@@ -140,7 +140,8 @@ def _check_update_backup():
         "Step 11 imports before it re-checks and backs up the Model"
     undo = _reference("update-mode.md")
     assert "## Undo an update import" in undo, "update-mode.md says nothing on undoing an import"
-    assert ".model.tml\" --no-create-new" in undo and "ts semantic backup --export" in undo, \
+    assert '--file "{backup model}" --no-create-new' in undo \
+        and "ts semantic backup --export" in undo, \
         "update-mode.md does not give the restore commands"
     restore = undo.split("## Undo an update import", 1)[1].split("\n## ", 1)[0]
     # PR #804 re-review, item 2: the restore is an update import, with Step 11's guards
@@ -150,6 +151,21 @@ def _check_update_backup():
         assert needle in restore, f"update-mode.md's restore does not say {needle!r}"
     assert restore.index("pre-restore.json") < restore.index("ts tml import"), \
         "the restore imports before it backs up the Model it replaces"
+    # PR #804 re-review 2, items 2 and 3: the restore's own backup goes to a folder of its
+    # own, the file put back is the one Step 11 printed, and a re-check just before the
+    # import catches an edit made during the previews
+    for needle in ("`backup.model_tml`", "never pick one by its name",
+                   '--export "{backup export}" --fresh "{work}/pre-restore.json"',
+                   '--fresh "{work}/pre-restore-now.json"',
+                   '--backup-dir "{work}/pre-restore"', "start the restore again from step 1"):
+        assert needle in restore, f"update-mode.md's restore does not say {needle!r}"
+    steps = restore.split("Step 4 marks", 1)[0]
+    assert '--backup-dir "{work}/backups"' not in steps, \
+        "the restore writes its own backup among Step 11's"
+    assert "{guid}-{stamp}.model.tml\" --no-create-new" not in restore, \
+        "the restore imports a backup named by pattern"
+    assert steps.index('--fresh "{work}/pre-restore-now.json"') \
+        < steps.index("ts tml import"), "the restore imports before its re-check"
     files_only = _procedure().split("#### 10U.6", 1)[1].split("\n### ", 1)[0]
     for needle in ("./merged/import-steps.md", "--fresh", "--policy ALL_OR_NONE",
                    "ts semantic record"):

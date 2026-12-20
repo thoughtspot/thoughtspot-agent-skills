@@ -156,36 +156,62 @@ Before the import, Step 11 checks that the Model is unchanged since 10U.1's expo
 - `{guid}-{stamp}.export.json`: the whole `--associated` export, as the merge read it.
 - `{guid}-{stamp}.model.tml`: its Model alone, with the guid at the root.
 
+The folder gets a pair on each update import of this view, so never pick one by its name, or as the newest.
+Put back the pair Step 11 printed for the import being undone: `backup.model_tml`, the path on the "Backup:" line of Step 12's report, and `backup.export` beside it.
+Below they are `{backup model}` and `{backup export}`; if the user moved them, use where they are now.
+
 A restore is an update import too: it replaces the Model as it is now, edits made since the import included.
 So it gets Step 11's guards, in this order:
 
-1. **Back up the Model the restore replaces.** Export it again and keep that export:
+1. **Export the Model the restore replaces, and show the user what they lose.**
 
    ```bash
    ts tml export {guid} --fqn --associated --parse --profile {profile} > "{work}/pre-restore.json"
-   ts semantic backup --export "{work}/pre-restore.json" --model-guid {guid} --profile {profile} \
-     --org {org} --backup-dir "{work}/backups"
+   ts semantic backup --export "{backup export}" --fresh "{work}/pre-restore.json" \
+     --model-guid {guid} --profile {profile} --org {org} --backup-dir "{work}/restore-compare"
    ```
 
-   Exit 1: stop and show the stderr line. Show the user what they lose: the edits since the import are in `pre-restore.json`, not in the backup.
-2. **Check each column the restore removes.** These are the columns the update added: a `columns[]` entry in `pre-restore.json`'s Model whose `column_id` or `formula_id` the backup's `.model.tml` lacks, and a second column showing a formula the backup lacks.
+   The second command compares the backup's Model with the Model now.
+   Exit 3, the usual case, writes nothing. Its `differences` list where the Model now differs from the backup, i.e. what the restore undoes: the update import and every edit made since.
+   It names the first 20 paths and counts the rest (`more`); a list whose length changed is named once, i.e. `model.columns (12 entries, now 14)`, and step 2 names those columns.
+   Show the user the differences.
+   Exit 0: the Model is as the backup holds it, so there is nothing to restore; stop. That run copied the backup into `{work}/restore-compare` and marked the sync record, so the next merge is two-way.
+   Exit 1: stop and show the stderr line.
+
+   When `properties.spotter_config` in `{backup model}` differs from the Model's in `pre-restore.json`, Spotter was changed in ThoughtSpot after the import, and the restore would put back the backup's setting.
+   Tell the user, and restore only if they agree; they set Spotter again in ThoughtSpot afterwards.
+2. **Check each column the restore removes.** These are the columns the update added: a `columns[]` entry in `pre-restore.json`'s Model whose `column_id` or `formula_id` `{backup model}` lacks, and a second column showing a formula `{backup model}` lacks.
    Run [10U.4](../SKILL.md#10u4-check-each-removal-for-dependants)'s `ts dependency cascade-preview` on each, and read the result with its table.
    Restore only when each is checked with no dependants, or the user accepts what depends on it.
-3. **Lint:** `ts tml lint --file "{work}/backups/{guid}-{stamp}.model.tml"`. Do not import until it reports `"clean": true`.
-4. **Import** the backup in place, all or nothing:
+3. **Lint:** `ts tml lint --file "{backup model}"`. Do not import until it reports `"clean": true`.
+4. **Re-check and back up, just before the import.** Each preview in step 2 can take minutes, and the Model can change in ThoughtSpot meanwhile.
+   Export it again, compare it with step 1's export, and keep that one as the backup of the Model the restore replaces:
 
    ```bash
-   ts tml import --file "{work}/backups/{guid}-{stamp}.model.tml" --no-create-new \
-     --policy ALL_OR_NONE --profile {profile}
+   ts tml export {guid} --fqn --associated --parse --profile {profile} > "{work}/pre-restore-now.json"
+   ts semantic backup --export "{work}/pre-restore.json" --fresh "{work}/pre-restore-now.json" \
+     --model-guid {guid} --profile {profile} --org {org} --backup-dir "{work}/pre-restore"
    ```
 
-5. **If ThoughtSpot refuses the restore, never edit the backup to make it import.** Stop and show the error.
+   Exit 3: the Model changed in ThoughtSpot since step 1, and `differences` says where. Import nothing; show them and start the restore again from step 1.
+   Exit 1: stop and show the stderr line.
+   Exit 0 writes the pair to `{work}/pre-restore/`, apart from Step 11's backups, and marks the sync record "import attempted".
+   Show the user its `backup.model_tml`: it puts back the Model the restore replaces, by these same steps.
+5. **Import** `{backup model}` in place, all or nothing:
+
+   ```bash
+   ts tml import --file "{backup model}" --no-create-new --policy ALL_OR_NONE --profile {profile}
+   ```
+
+   Check that the response's status is OK and its GUID is `{guid}`.
+6. **If ThoughtSpot refuses the restore, never edit the backup to make it import.** Stop and show the error.
    An edited backup is no longer the Model being put back, and a formula changed to import changes what it means ([R1](../../../shared/schemas/ts-model-conversion-invariants.md#r1--a-formula-whose-meaning-differs-from-the-source-is-approved-before-import)).
 
-Step 1 also marks the sync record "import attempted", so the next merge is two-way, even if `ts semantic record` ran after the import being undone; no record needs deleting.
+Step 4 marks the sync record "import attempted", so the next merge is two-way, even if `ts semantic record` ran after the import being undone; no record needs deleting.
 
 An export with no `.model.tml` beside it, i.e. one taken by hand with `ts tml export {guid} --fqn --associated --parse`, holds the Model inside a JSON array.
-Write it out first: `--fresh` left out, the command checks nothing and writes both files (and marks the record).
+Write it out first: `--fresh` left out, the command checks nothing, writes both files and marks the record.
+Use the two paths it prints, `backup.model_tml` and `backup.export`, as `{backup model}` and `{backup export}`.
 
 ```bash
 ts semantic backup --export "{that export}" --model-guid {guid} --profile {profile} --org {org} \

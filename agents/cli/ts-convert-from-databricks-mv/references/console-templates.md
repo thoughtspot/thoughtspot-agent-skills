@@ -145,7 +145,8 @@ Backup before import: {model_name} ({guid})
   Model:    {backup.model_tml}
   Export:   {backup.export}
   Record:   {"marked import attempted, until Step 11b records the sync" if record.marked else "none to mark"}
-  To undo the import: update-mode.md "Undo an update import" (back up, check, lint, then import)
+  To undo the import: update-mode.md "Undo an update import" (export and compare, check
+            each removal, lint, re-check and back up, then import the Model file above)
 ```
 
 On exit 3:

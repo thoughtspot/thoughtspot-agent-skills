@@ -731,6 +731,18 @@ def test_the_steps_guard_a_later_import_in_order(tmp_path):
     assert "Do not import" not in text and "{profile}" not in text
 
 
+def test_the_steps_undo_names_the_pair_step_2_printed(tmp_path):
+    # PR #804 re-review 2, item 2: the backups folder gets a pair on each update import,
+    # so the undo names the paths step 2 printed, never a file picked by its name
+    result, out = _merge(tmp_path, _source_doc(), _imported(_source_doc()), *PROFILE)
+    _ok(result)
+    text = _steps(out)
+    undo = text[text.index("To undo the import"):]
+    assert "`backup.model_tml`" in undo and "`backup.export`" in undo
+    assert "never one picked from" in undo and "Undo an update import" in undo
+    assert "the `.model.tml` step 2 wrote" not in text
+
+
 def test_the_steps_run_as_shell_commands(tmp_path):
     # a path with a space and a quote, and an Org with a space, stay one argument each
     import shlex

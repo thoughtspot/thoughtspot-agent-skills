@@ -1174,7 +1174,8 @@ Model's `guid:` at the document root, so the import updates it in place.
      --profile {profile}
    ```
 
-   Check that the response's status is OK and its GUID is `{guid}`. To undo an import, see
+   Check that the response's status is OK and its GUID is `{guid}`. To undo an import, put
+   back the pair step 4 printed, never a file picked from `{work}/backups` by name:
    [references/update-mode.md#undo-an-update-import](references/update-mode.md#undo-an-update-import).
 
 **Common import errors:** see
@@ -1291,7 +1292,8 @@ Also list what was not compared: `skipped_by_converter` and `not_verifiable`.
 > **R1:** a mismatch is reported, never fixed by changing what a formula means. Look first
 > for a form that keeps the source's meaning. A fix that changes the meaning needs the
 > user's approval before the re-import, listed with the difference ([invariant R1](../../shared/schemas/ts-model-conversion-invariants.md#r1--a-formula-whose-meaning-differs-from-the-source-is-approved-before-import)).
-> After a re-import, run this step again.
+> On the update path a re-import is a new merge (10U from 10U.1) and Step 11's guarded
+> import, never an edited `merged.model.tml`. After a re-import, run this step again.
 
 ---
 
