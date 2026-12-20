@@ -6,7 +6,11 @@ description: Audit EVERY ThoughtSpot conversion skill (each `agents/cli/ts-conve
 # than merely asserted. Bash is still required -- this agent runs validators /
 # greps -- and Bash can mutate, so the guarantee is partial, not absolute. That
 # is a deliberate trade, not an oversight; see model-routing.md.
+# A review gate: effort max, and no model pin (model-routing.md: every review
+# gate runs high to max). Without it the auditor inherits the session's level:
+# 33 audits ran at medium, 2026-11-05 to 12-20.
 tools: Bash, Read, Grep, Glob
+effort: max
 ---
 
 # Conversion Consistency Auditor

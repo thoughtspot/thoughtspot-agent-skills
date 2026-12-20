@@ -317,7 +317,7 @@ are roughly ordered by value÷effort.
 | BL-464 | `model-routing.md` anchor records a legacy model lineup | 2026-12-31 |
 | BL-465 | Repo no-Haiku rule cites a stale reason — re-derive | 2026-12-31 |
 | BL-466 | `check_harness_routing` matches Haiku pins exactly; add Haiku fixtures | 2026-12-31 |
-| BL-467 | Review/audit agents declare no `effort:`; auditor's invariant grep misses EXC1 | 2026-12-31 |
+| BL-467 | Review/audit agents declare no `effort:` (the auditor's landed 2026-12-20; `repo-audit.js` calls and the validator open); auditor's invariant grep misses EXC1 | 2026-12-31 |
 | BL-468 | ~~`repo-publisher` still runs the dormant stage sync~~ (DONE 2026-11-08: step removed, CoCo runtime retired); re-check its model pin | 2026-12-31 |
 | BL-469 | `ts dbt create/update` token resolver lacks the derived env-var and Keychain-name fallbacks | 2026-12-31 |
 | BL-470 | Keyring fallbacks swallow backend errors as "no credential" | 2026-12-31 |
@@ -598,6 +598,7 @@ are roughly ordered by value÷effort.
 | BL-723 | `sets/discover.py` catches `(Exception, SystemExit)`, so an authentication failure while listing Sets becomes a skipped listing in every caller | 2027-03-31 |
 | BL-724 | Date-format scan does not read Table row-level-security rule expressions; probe whether an RLS rule accepts a formatted `to_string` / `to_date`, then scan them | 2027-03-31 |
 | BL-725 | Date-format scan: a Table with no connection block (Falcon, uploaded data) leaves `complete` false on every run | 2027-03-31 |
+| BL-727 | Auditor `effort: max`: leftovers from the pre-PR review (no test pins it; pr-ready Step 4 dispatch; comment wording; `repo-audit.js` drops empty finders) | 2027-03-31 |
 
 ### Tier 4 — Deferred
 
@@ -16165,6 +16166,8 @@ recommended formula; both are noise questions for roadmap PR 2.3.
 
 **2026-12-03 full audit.** Finding 18.3 sharpens this. `repo-audit.js:46` says to omit `effort` for judgment angles, and the performance, harness, per-platform, synthesis and conversion-consistency (:230) `agent()` calls pass none. An agent with no effort runs at the session's level, so a gate's effort depends on the operator's session, which `model-routing.md:29-31` forbids. Do: `effort: max` on `conversion-consistency-auditor.md`, explicit effort on each judgment `agent()` call, and a validator requiring both.
 
+**2026-12-20.** The auditor half landed on branch `feat/auditor-effort-max`: `conversion-consistency-auditor.md` now declares `effort: max`, with no model pin. Still open: explicit effort on the judgment `agent()` calls in `repo-audit.js`, including the angle-9 call at `:230` (it is not verified whether a workflow dispatch reads the agent's frontmatter effort), and the validator. Nothing yet pins the auditor's `effort: max` in a test; BL-727 tracks that with the review's other leftovers.
+
 ## BL-468 — `repo-publisher` still runs the dormant stage sync after merge `Tier 2`
 
 **Filed:** 2026-10-29. **Source:** `docs/audit/2026-10-29-full.md`, finding 18.5.
@@ -21775,6 +21778,34 @@ knows it can never close. Test with a Table TML that has no `connection`.
 - `references/open-items.md` has one unwrapped 127-character line.
 - A `viz_guid` ending in `\n` passes the report's GUID check (`$` matches before a final
   newline) and splits a report.md row; use `\Z` or `fullmatch`.
+
+**Do.** Each line is independent; close them one PR at a time, with a test where one
+applies.
+
+## BL-727 — Auditor `effort: max`: leftovers from the pre-PR review `Tier 3`
+
+**Filed:** 2026-12-20. **Source:** `pr-ready` review of `feat/auditor-effort-max`, which
+added `effort: max` to `.claude/agents/conversion-consistency-auditor.md` (one Should-fix
+and the Nits; the other Should-fix updated BL-467 in the same PR).
+**Target:** 2027-03-31.
+
+**What.**
+- No test pins the auditor's `effort: max`. `pr-reviewer`'s is pinned by
+  `test_reviewer_frontmatter` in `tools/validate/tests/test_pr_reviewer_brief.py`, and
+  `check_harness_routing.py` deliberately does not check effort values, so dropping the line
+  passes every check. Add a sibling test (name, `effort == "max"`, no `model:`, `tools`
+  without Edit or Write), or close it through BL-467's validator item.
+- `pr-ready` Step 4 says "dispatch `conversion-consistency-auditor`" without "by agent
+  type" or Step 3's "if the type is not available, stop". The effort setting applies only
+  when the agent is dispatched by its type, so a general-purpose agent handed the brief
+  would run at the session's effort with every tool.
+- The auditor's frontmatter comment carries an unsourced count ("33 audits ran at medium")
+  and a sentence on how the harness resolves effort, which `model-routing.md` keeps out of
+  rules-bearing files. Cut the comment back to the requirement, as `pr-reviewer.md` does.
+- Pre-existing, low confidence: `repo-audit.js` (`(await parallel(finders)).filter(Boolean)`)
+  drops a finder that returns nothing, and the synthesis prompt treats a clean sweep as
+  valid, so a failed angle-9 run may read as clean rather than not run. Whether `parallel`
+  returns a falsy value or throws for a failed agent is not verified.
 
 **Do.** Each line is independent; close them one PR at a time, with a test where one
 applies.
