@@ -172,6 +172,16 @@ def _check_update_backup():
         assert needle in files_only, f"the files-only exit does not say {needle!r}"
     assert "Step 11 — Update import backup" in _reference("console-templates.md"), \
         "console-templates.md has no template naming the backup"
+    # PR #804 re-review 2, item 4: {work} may be a scratchpad, and the backup is the only
+    # one an undo has, so Step 12 and both templates say where it is and to keep it
+    report = _section(_procedure(), "Step 12")
+    assert "only backup for an undo" in report and "somewhere durable" in report, \
+        "Step 12 does not say the backup is the only one, or to move it out of a scratchpad"
+    templates = _reference("console-templates.md")
+    for heading in ("## Step 11 — Update import backup", "## Step 12 — Summary report template"):
+        part = templates.split(heading, 1)[1].split("\n---", 1)[0]  # the template holds "## "
+        assert "only backup for undoing this import" in part and "durable" in part, \
+            f"console-templates.md's {heading[3:]!r} does not say to keep the backup"
 
 
 def _check_stale_record_handled():

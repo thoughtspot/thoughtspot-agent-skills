@@ -741,6 +741,9 @@ def test_the_steps_undo_names_the_pair_step_2_printed(tmp_path):
     assert "`backup.model_tml`" in undo and "`backup.export`" in undo
     assert "never one picked from" in undo and "Undo an update import" in undo
     assert "the `.model.tml` step 2 wrote" not in text
+    # item 4: the backup is the only one for an undo, and may sit in a scratchpad
+    step2 = text[text.index("2. Check that it has not changed"):text.index("3. Lint")]
+    assert "only backup for undoing the" in step2 and "move both" in step2
 
 
 def test_the_steps_run_as_shell_commands(tmp_path):

@@ -1304,6 +1304,8 @@ After a successful import (or file output), generate the Markdown report
 Mapped, Numbers verified). The last holds Step 11c's status, the cells compared, any
 mismatches, the search filter, the measures not compared, and what the data could not show
 (or why the numbers were not compared).
+On the update path it names Step 11's backup, the only backup for an undo: when `{work}` is
+the scratchpad, which can be cleared, tell the user to move both files somewhere durable.
 Separately, give 3-5 suggested Spotter test questions based on the
 dimensions and measures present. Both templates:
 [references/console-templates.md](references/console-templates.md)

@@ -145,6 +145,8 @@ Backup before import: {model_name} ({guid})
   Model:    {backup.model_tml}
   Export:   {backup.export}
   Record:   {"marked import attempted, until Step 11b records the sync" if record.marked else "none to mark"}
+  Keep:     these two files are the only backup for undoing this import{"; {work} is a
+            session scratchpad, which can be cleared: move them somewhere durable" if {work} is the scratchpad}
   To undo the import: update-mode.md "Undo an update import" (export and compare, check
             each removal, lint, re-check and back up, then import the Model file above)
 ```
@@ -193,7 +195,10 @@ To import to ThoughtSpot when you have access:
 **ThoughtSpot URL:** {base_url}/#/model/{created_guid}
 **Source:** {catalog}.{schema}.{view_name} (Databricks Metric View v{version})
 **Filter:** {filter_expr or "none"}
-**Backup:** {backup.model_tml from Step 11, update path only; "none" on the create path}
+**Backup:** {Step 11's backup.model_tml and backup.export on the update path; "none" on the create path}
+{update path only: "These two files are the only backup for undoing this import (update-mode.md,
+ "Undo an update import")." When {work} is the scratchpad, add: "They are in a session scratchpad,
+ which can be cleared: move both somewhere durable now."}
 
 ### Columns Imported ({n})
 | Display Name | Type | Source |
