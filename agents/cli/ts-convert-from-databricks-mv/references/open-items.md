@@ -162,7 +162,7 @@ A Model filter with `oper: not_in` is refused at import.
 
 ---
 
-## #3 — Update mode: the pre-import backup and its restore — OPEN 2026-12-13
+## #3 — Update mode: the pre-import backup and its restore — VERIFIED 2026-12-21
 
 PR #804's review (blocker 2) found the update import had no backup, no rollback and no
 re-check that the Model was unchanged since the merge read it. Step 11's update path now
@@ -179,16 +179,39 @@ the merge).
 What is tested: the command's compare, file names and refusals, offline
 (`tools/ts-cli/tests/semantic_sync/test_backup.py`).
 
-What is not, and needs a live dry-run on a scratch Model before this item closes:
+### The live dry-run
 
-1. **The restore.** Import the `.model.tml` backup over an updated Model and check that
-   the export afterwards matches the backup's Model: columns, formulas, joins,
-   `properties.spotter_config` and the Spotter instructions.
-2. **The re-check on an unchanged Model.** Two exports of a Model nobody touched must
-   compare equal, or Step 11 stops every update. The open question is whether any field
-   in a Model's exported TML changes between two exports.
-3. **`--policy ALL_OR_NONE` on the in-place update.** Open item #2 verified the update
-   import with the default `PARTIAL`; check that `ALL_OR_NONE` updates the Model the same
-   way and leaves it unchanged when the import is refused.
+Run on 2026-12-21 with profile `simba-test` (no Orgs, so `{org}` was `0`), approved by the
+user, on the scratch Model "Semsync Live Probe" from open item #2: one table, nine
+formulas, one physical column, Spotter on. The store was a scratch `TS_SEMANTIC_SYNC_HOME`.
 
-The live restore dry-run is deferred until the user approves a live run (2026-12-13).
+1. **The re-check on an unchanged Model: equal.** Each of the five Semsync Live Models was
+   exported twice, 20 seconds apart. All five pairs were byte-identical, and
+   `ts semantic backup --fresh` reported `"changed": false`, exit 0.
+2. **`--policy ALL_OR_NONE` on the in-place update: same as `PARTIAL`.**
+   - A Model with one formula column added and one description set imported with
+     `--no-create-new --policy ALL_OR_NONE`: status OK, same GUID, `columns_added: 1`,
+     `columns_updated: 1`, and the export showed both changes.
+   - The same Model plus a formula on a column that does not exist, and a new Model
+     description, was refused (error 14516). The export afterwards compared equal to the
+     one before, and the description was absent.
+3. **The restore: the Model comes back as the backup holds it.** With the update above on
+   the cluster and one Spotter instruction set for the test, each step of "Undo an update
+   import" ran as written:
+   - step 1: exit 3, `differences` `model.formulas (9 entries, now 10)` and
+     `model.columns (10 entries, now 11)`, nothing written; `spotter_config` equal in the
+     backup and on the cluster, so the Spotter check did not fire;
+   - step 2: `ts dependency cascade-preview --column "Dry Run Added"` resolved the column
+     and found no dependants;
+   - step 3: the backup's `.model.tml` linted clean;
+   - step 4: exit 0, the pair written to `{work}/pre-restore/`;
+   - step 5: status OK, same GUID, `columns_deleted: 1`, `columns_updated: 1`.
+
+   The export afterwards compared equal to the backup's Model (`ts semantic backup --fresh`,
+   exit 0): the added column and the description were gone, Spotter was still on, and the
+   instruction was still set. The test instruction was then cleared.
+
+**Not covered by this run.** The Probe Model has no join, so a join's round trip through the
+restore rests on open item #2, whose merged Models imported with their join intact. Step 4's
+exit 3 (a change between steps 1 and 4) was not provoked live; the offline tests cover the
+compare.
