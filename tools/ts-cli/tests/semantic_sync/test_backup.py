@@ -20,6 +20,8 @@ from ts_cli.semantic_sync.backup import (
 )
 from ts_cli.semantic_sync.store import ENV_HOME, save_store, store_path
 
+from ansi import plain  # CI forces colour; Rich splits option names in usage errors
+
 from runners import msg_runner, runner  # noqa: E402  (BL-139: one definition, see runners.py)
 from tests.semantic_sync.fixtures import MODEL_GUID, export_items, model_doc, table_doc
 
@@ -330,5 +332,5 @@ def test_profile_and_org_are_required(tmp_path, missing):
             "--model-guid", MODEL_GUID, "--backup-dir", str(tmp_path / "backups")]
     args += [a for pair in zip(SCOPE[::2], SCOPE[1::2]) if pair[0] != missing for a in pair]
     result = msg_runner.invoke(app, args)
-    assert result.exit_code == 2 and missing in result.output
+    assert result.exit_code == 2 and missing in plain(result)
     assert not (tmp_path / "backups").exists()
