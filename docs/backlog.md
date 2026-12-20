@@ -410,6 +410,7 @@ are roughly ordered by value÷effort.
 | BL-714 | `ts databricks verify` misreads a TIMESTAMP dimension's keys on a cluster not on UTC | 2027-01-31 |
 | BL-715 | Semantic sync before phase 2: rows that change nothing recur, compact formula text reads as an edit (Spotter in mode a resolved 2026-12-10) | 2027-01-31 |
 | BL-719 | Semantic sync phase 1 leftovers: the 10U.4 formula lookup can check the wrong column (high), plus minor skill-text, engine, store, command and translator lines | 2027-01-31 |
+| BL-728 | dbt in-place updates (`ts dbt build-model --model-guid`, `ts dbt-export build-model --model-guid --import`) send no `spotter_config`, so they turn Spotter on | 2027-01-15 |
 
 ### Tier 3 — Opportunistic
 
@@ -21617,9 +21618,43 @@ These shipped as known gaps: the PR went up without a second fix round.
 87. With no base, when a whole Table was deleted in ThoughtSpot, taking `current` on its column and join rows leaves the Table in `model_tables` with no column and no join. Say what to do in `update-mode.md`; in the engine, drop a proposed Table nothing uses.
 
 
+### Left from PR #804's pr-ready review
+
+Added 2026-12-21. Sources: the reviews and converter audits at heads `c37fad31`, `9239c77b` and `c3b7bd02`, and the live dry-run of 2026-12-21 (open item #3). The user approved deferring W1 and W2 here. Fix round 3 closed the column-security path of a moved table (every `fqn` row now fails closed) and the restore's file choice and re-check; open item #3 closed the export-stability question. W10 is fixed.
+
+88. **W1, merge lint. Target: 2026-12-31.** `ts semantic merge` writes `merged.model.tml` with no `lint_tml` call, while the sibling converters lint in code; Step 11, the restore (`update-mode.md` "Undo an update import" step 3) and `import-steps.md` lint only in prose, and Step 11's lint covers the Model only. Probe: the merge exits 0 with an I17 cycle (from a starting state ThoughtSpot would reject). Lint inside `ts semantic merge` and fail the merge on an error.
+89. **W2, trap 14 in three translators.** `sqlf_refuse_row_passthrough_over_aggregate` runs in `sv_sql.py` and `databricks/mv_sql.py` only. Tableau (`tableau/functions.py:221`), Qlik (map S02) and Power BI (`powerbi-formula-translation.md:33`) still turn `UPPER(MAX(x))` into `sql_string_op ( "UPPER({0})" , max ( x ) )`, Qlik with review False and Power BI as Migrated. `string_case_note` likewise reaches only Snowflake and Databricks. Add a fixed probe case to `check_converter_parity`.
+90. **W4.** ts-convert-from-snowflake-sv `SKILL.md:283` says Mode C deep-copies the Model; it does not (BL-319). BL-319's target, "next SF converter edit", was reached by PR #804: give it a date.
+91. **W5.** An export with no `properties.spotter_config` stays without one in the merge, and the import then turns Spotter on (`update-mode.md` "The Spotter setting"). Snowflake asks the user instead. Probably rare (all 143 Models in the schema census carry the key); ask, as Snowflake does.
+92. **W8.** `rebuild.py` swaps only `fqn`. A join ThoughtSpot added with `referencing_join` keeps pointing at the old Table of a moved table; the import fails with error 14504, and the Model-only lint cannot see it.
+93. **W9, siblings.** ts-convert-from-snowflake-sv Mode C builds `tables.json` from the existing Model's Table GUIDs, so a source table that moved keeps its old Table with no row, and imports with no backup; Tableau's `--existing-guid` path imports with no backup. Give both Databricks' moved-table row and Step 11's backup.
+94. **W12.** Step 7 matches the Model's Tables to the source by hand; dbt does it in code. The merge's location error (exit 3) now backs it up, for Tables the Model already has.
+95. The location backstop checks only Tables the current Model has, and nothing when the export lacks a Table's TML (exit 0); the security guard beside it fails closed on the same gap. Step 8A also picks tables the Metric View newly joins.
+96. The BL-718 re-pointing warning has no line in the Step 10U console template.
+97. `semantic_sync/store.py` has its own atomic writer, beside others in `dbt/project_io.py`, `dbt/artifacts.py` and `commands/snowflake.py`; share one.
+98. Undoing an update after `ts semantic record` ran: the restore marks the record, but no step says the record now describes a Model that is no longer on the cluster until the next sync.
+99. `commands/semantic.py` (530 lines) and `databricks/mv_build_model.py` (530) passed the 500-line warning; split before phase 2.
+100. The Databricks and Snowflake formula-translation docs (`ts-databricks-formula-translation.md:936`, `ts-snowflake-formula-translation.md:490`) cite a "translator-traps audit" that is not in the repo; cite something a reader can open (the BL item or the tests).
+101. The composition of two moved tables, or a moved table plus a dropped one, in one merge was never examined.
+102. The Databricks smoke's Preview-channel text contradicts the skill, and its Metric View name is a placeholder. The smoke is in neither `CI_SMOKES` nor pre-commit; its offline leg passes (16 steps).
+103. A refused import leaves the record marked "import attempted", so the next merge is two-way though the Model did not change (`update-mode.md`). Only a new record clears it.
+104. The second-machine case (a sync run from another machine with its own store) has no detector; `update-mode.md` documents it as undetected.
+105. `import-steps.md` leaves `{source name}` for the user to fill in by hand (`import_steps.py:81-83`); render it when the merge knows the source.
+106. Step 8C re-imports a Table's TML to add columns; whether that import keeps the Table's column security rules and column-level sharing is not verified.
+107. Whether `ts security column-rules get` and `ts share status --columns` resolve a SQL View's guid is not verified; the `fqn` row's `why` names both for a SQL View source.
+108. The `fqn` row's `why` and error carry a literal `--profile {profile}`: the engine is never given the profile.
+109. The update backup defaults to `{work}/backups`, often a session scratchpad; Step 12 now tells the user to move it. Default `--backup-dir` to a durable folder beside the last-sync store.
+110. Restore step 1's `ts semantic backup --fresh` exit 3, the usual case there, prints "Export it again and merge again before importing", which is Step 11's advice and wrong for a restore.
+111. `update-mode.md` says a Spotter change "is not undone"; a change between Step 11's fresh export and the import is not caught.
+112. I5 on content ThoughtSpot authored: Step 11 waits for `"clean": true`, but a numeric `COUNT_DISTINCT` column authored in ThoughtSpot, kept in modes b and c, never lints clean, and `import-steps.md` forbids editing the file. Loud, not silent. The invariants doc makes I5 advisory for such a Model.
+113. Spotter in sibling in-place paths: Tableau (`ts-convert-from-tableau/SKILL.md:1396-1397`) says to preserve the setting but gives no step to read it; Looker (`ts-convert-from-looker/SKILL.md:564`) re-imports onto a guid with no `spotter_config`. dbt is BL-728.
+114. Casts to text: Tableau maps `STR(x)` and Qlik `Text()` to `to_string ( x )`; Qlik's `Text(OrderDate)` gives a one-argument `to_string` on a date, which ThoughtSpot rejects. Snowflake refuses, Databricks refuses over an aggregate (item 66 covers those two).
+115. I1 in examples: the Snowflake worked example (`ts-from-snowflake-dunder.md:168`, `:182`) shows three formulas with no paired column; so do `lookml-tml-rules.md:128` and `:170`, `tableau-tml-rules.md:155` (which also references `[Base Metric]` by display name) and `ts-from-snowflake-rules.md:867`. Add the columns or mark them as excerpts.
+116. ts-convert-from-databricks-mv `SKILL.md` is ~24,400 estimated tokens against the 25,000 hard limit. Move a template or table to `references/` before phase 2 edits it.
+
 ### Do
 
-Line 1 first. Then line 75 before phase 2 starts. The rest opportunistically, by file.
+Line 1 first, then line 88 (its own target, 2026-12-31). Then lines 75, 99 and 116 before phase 2 starts. The rest opportunistically, by file.
 
 ## BL-720 — Date-format scan: update the cluster automatically `Tier 4`
 
@@ -21809,3 +21844,11 @@ and the Nits; the other Should-fix updated BL-467 in the same PR).
 
 **Do.** Each line is independent; close them one PR at a time, with a test where one
 applies.
+
+## BL-728 — dbt in-place updates turn Spotter on `Tier 2`
+
+**Filed:** 2026-12-21. **Source:** the conversion-consistency audit of PR #804 (finding F2, predating that PR). **Target:** 2027-01-15.
+
+**What.** Both dbt paths that update a Model in place import TML with no `properties.spotter_config`: `ts dbt build-model --model-guid` (`tools/ts-cli/ts_cli/commands/dbt.py`, around lines 774-776 and 834) and `ts dbt-export build-model --model-guid --import` (`tools/ts-cli/ts_cli/commands/dbt_export.py`, around 908-909 and 959-973). ts-convert-from-dbt documents both as in-place re-runs (`SKILL.md` around lines 885 and 1088). An import without the key turns Spotter on (ts-convert-from-databricks-mv open item #2, D1, live 2026-12-10), so a Model the user turned Spotter off on gets it back on each dbt resync. That breaks the rule the semantic-sync work set: an update never changes the Spotter setting.
+
+**Do.** Export the Model before the in-place import and carry its `spotter_config` block across, as Tableau's `--existing-guid` path does; with no key in the export, ask, as ts-convert-from-snowflake-sv does. Test both commands with Spotter off.
