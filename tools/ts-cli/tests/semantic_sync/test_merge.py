@@ -1237,16 +1237,14 @@ def _table_fqn(bundle, table):
                 if t["name"] == table)
 
 
-# mode -> with a base that holds current's Table: the Table the merge keeps
-_MOVED_WITH_BASE = {"a": MOVED_FQN, "b": MOVED_FQN, "c": MOVED_FQN}
-# without a base, mode c keeps ThoughtSpot's, as for every difference; still a decision
-_MOVED_NO_BASE = {"a": MOVED_FQN, "b": MOVED_FQN, "c": ORDERS_FQN}
-
-
 @pytest.mark.parametrize("confirm_clear", (False, True))
 @pytest.mark.parametrize("with_base", (True, False))
 @pytest.mark.parametrize("mode", MODES)
-def test_a_moved_source_table_is_a_decision_in_every_mode(mode, with_base, confirm_clear):
+def test_a_moved_source_table_fails_closed_in_every_mode(mode, with_base, confirm_clear):
+    # PR #804 re-review 2, item 1: the old Table's Table TML shows no RLS rules, and the
+    # export carries no column security rules or column-level sharing at all (`ts tml
+    # export` requests neither). So no mode takes the new Table: the row keeps the old
+    # one, and the report lists an error until an override decides it
     proposed = _source(_on_table(model_doc(guid=None), "ORDERS", MOVED_FQN))
     base = _source() if with_base else None
     merged, report, _ = merge_bundles(proposed=proposed, current=_current(), base=base,
@@ -1254,15 +1252,21 @@ def test_a_moved_source_table_is_a_decision_in_every_mode(mode, with_base, confi
     row = _row(report, ORDERS_TABLE, "fqn")
     assert row is not None and row.needs_decision
     assert (row.current, row.proposed) == (ORDERS_FQN, MOVED_FQN)
-    expected = (_MOVED_WITH_BASE if with_base else _MOVED_NO_BASE)[mode]
-    assert row.result == expected
-    assert _table_fqn(merged, "ORDERS") == expected
+    assert row.result == ORDERS_FQN
+    assert _table_fqn(merged, "ORDERS") == ORDERS_FQN
     assert _table_fqn(merged, "CUSTOMERS") == current_fqn("CUSTOMERS")
     assert report.to_json()["summary"]["needs_decision"] >= 1
     # the current Table's location is named, from the export's Table TML
     assert "ACME.SALES.ORDERS" in row.why
-    # its Table TML carries no RLS rules and the export no column security: no error
-    assert report.errors == [] and "RLS" not in row.why
+    # no RLS rules to name; what the export cannot show is named, with the commands
+    assert "RLS" not in row.why
+    for text in (row.why, report.errors[0]):
+        assert "column security rules and column-level sharing cannot be read" in text
+        assert f"ts security column-rules get {ORDERS_FQN} --profile" in text
+        assert f"ts share status {ORDERS_FQN} --columns --profile" in text
+    assert "take proposed" in row.why
+    assert len(report.errors) == 1 and report.errors[0].startswith(f"{ORDERS_TABLE}:")
+    assert report.to_json()["summary"]["errors"] == 1
 
 
 def test_a_moved_table_row_reads_ts_origin_when_thoughtspot_repointed_it():
@@ -1287,16 +1291,19 @@ def test_no_table_row_when_the_build_names_the_same_or_no_table(fqn):
 
 
 @pytest.mark.parametrize("take, expected", (("current", ORDERS_FQN), ("proposed", MOVED_FQN)))
+@pytest.mark.parametrize("with_base", (True, False))
 @pytest.mark.parametrize("mode", MODES)
-def test_an_override_decides_a_moved_table(mode, take, expected):
+def test_an_override_decides_a_moved_table(mode, with_base, take, expected):
     proposed = _source(_on_table(model_doc(guid=None), "ORDERS", MOVED_FQN))
     overrides = [{"item_key": ORDERS_TABLE, "property": "fqn", "take": take}]
-    merged, report, _ = merge_bundles(proposed=proposed, current=_current(), base=None,
-                                      mode=mode, source=SOURCE, overrides=overrides)
+    merged, report, _ = merge_bundles(proposed=proposed, current=_current(),
+                                      base=_source() if with_base else None, mode=mode,
+                                      source=SOURCE, overrides=overrides)
     row = _row(report, ORDERS_TABLE, "fqn")
     assert row.result == expected and not row.needs_decision
     assert row.why.endswith(f"override: took the {take} value")
     assert _table_fqn(merged, "ORDERS") == expected
+    assert report.errors == []
 
 
 def test_a_table_item_row_still_cannot_be_overridden():
@@ -1322,43 +1329,39 @@ def test_a_moved_table_without_its_table_tml_names_no_location_and_stays():
                                  source=SOURCE)
     row = _row(report, ORDERS_TABLE, "fqn")
     assert row.needs_decision and "ACME" not in row.why
-    assert row.result == ORDERS_FQN and "cannot be checked" in report.errors[0]
+    assert row.result == ORDERS_FQN and "its RLS rules cannot be read" in report.errors[0]
 
 
-# --- a moved table whose old Table carries security (PR #804 re-review, item 4; W11) ------
-# Taking the build's Table re-points every column on the table. RLS rules and column
-# security live on the Table object, and Step 8B creates the new one with neither, so rows
-# and columns the old Table restricted would become visible through the Model. No mode
-# takes the new Table by default then: the row keeps the old one and is a report error
-# until an override decides it.
+# --- a moved table fails closed on security (PR #804 re-review, item 4; re-review 2, item 1) --
+# Taking the build's Table re-points every column on the table. RLS rules, column security
+# rules and column-level sharing live on the Table object, and Step 8B creates the new one
+# with none of them, so rows and columns the old Table restricted would become visible
+# through the Model. The export shows RLS rules at most: `ts tml export` requests neither
+# column security rules nor column-level sharing. So no mode takes the new Table by
+# default, whatever the export shows: the row keeps the old one and is a report error until
+# an override decides it.
 
 RLS = {"tables": [{"name": "ORDERS"}],
        "table_paths": [{"id": "ORDERS_1", "table": "ORDERS", "column": ["REGION"]}],
        "rules": [{"name": "region", "expr": "[ORDERS_1::REGION] = ts_groups"}]}
 
 
-def _csr(table: str, rules=True) -> dict:
-    body = {"table": {"name": table}, "rules": [
-        {"column_name": "AMOUNT", "accessible_groups": {"group_name": ["finance"]}}]
-        if rules else []}
-    return {"type": "column_security_rules", "guid": "", "info": {},
-            "tml": {"column_security_rules": body}}
-
-
-def _secured(*security) -> Bundle:
+def _secured(security) -> Bundle:
     orders = table_doc("ORDERS")
-    if "rls" in security:
+    if security == "rls":
         orders["table"]["rls_rules"] = copy.deepcopy(RLS)
-    tables = (table_doc("CUSTOMERS"),) if "no table tml" in security else (
+    elif security == "empty rls":
+        orders["table"]["rls_rules"] = {}
+    tables = (table_doc("CUSTOMERS"),) if security == "no table tml" else (
         orders, table_doc("CUSTOMERS"))
-    items = export_items(model_doc(), tables)
-    if "csr" in security:
-        items.append(_csr("ORDERS"))
-    return bundle_from_export(items)
+    return bundle_from_export(export_items(model_doc(), tables))
 
 
-_GUARD_WORDS = {"rls": "RLS rules", "csr": "column security rules",
-                "no table tml": "cannot be checked"}
+# what the export shows of the old Table -> the words the row and the error carry
+_GUARD_WORDS = {"none shown": "the old Table's column security rules",
+                "empty rls": "the old Table's column security rules",
+                "rls": "the old Table carries RLS rules",
+                "no table tml": "is not in the export"}
 
 
 def _moved_onto(current, mode, *, base=None, overrides=None):
@@ -1370,20 +1373,18 @@ def _moved_onto(current, mode, *, base=None, overrides=None):
 @pytest.mark.parametrize("security", tuple(_GUARD_WORDS))
 @pytest.mark.parametrize("with_base", (True, False))
 @pytest.mark.parametrize("mode", MODES)
-def test_a_secured_table_is_never_left_by_default(mode, with_base, security):
+def test_a_moved_table_is_never_left_by_default(mode, with_base, security):
     merged, report, _ = _moved_onto(_secured(security), mode,
                                     base=_source() if with_base else None)
     row = _row(report, ORDERS_TABLE, "fqn")
     assert row.needs_decision and row.result == ORDERS_FQN
     assert _table_fqn(merged, "ORDERS") == ORDERS_FQN
-    assert _GUARD_WORDS[security] in row.why and "take proposed" in row.why
     assert len(report.errors) == 1 and report.errors[0].startswith(f"{ORDERS_TABLE}:")
-    assert _GUARD_WORDS[security] in report.errors[0]
-
-
-def test_rls_and_column_security_are_both_named():
-    _, report, _ = _moved_onto(_secured("rls", "csr"), "b")
-    assert "RLS rules and column security rules" in _row(report, ORDERS_TABLE, "fqn").why
+    for text in (row.why, report.errors[0]):
+        assert _GUARD_WORDS[security].lower() in text.lower()
+        assert "column-level sharing cannot be read from the export" in text
+        assert ("RLS rules the new Table will not have" in text) == (security == "rls")
+    assert "take proposed" in row.why
 
 
 @pytest.mark.parametrize("take, expected", (("current", ORDERS_FQN), ("proposed", MOVED_FQN)))
@@ -1398,27 +1399,64 @@ def test_an_override_decides_a_secured_table(mode, security, take, expected):
     assert report.errors == []
 
 
-@pytest.mark.parametrize("csr", (_csr("CUSTOMERS"), _csr("ORDERS", rules=False)),
-                         ids=("another table's rules", "no rules"))
-def test_column_security_on_no_rule_or_another_table_is_not_counted(csr):
+def test_column_security_rules_in_the_export_do_not_clear_the_error():
+    # a column_security_rules document an export somehow carries changes nothing: the
+    # row still fails closed, as for every other change of Table object
+    csr = {"type": "column_security_rules", "guid": "", "info": {},
+           "tml": {"column_security_rules": {"table": {"name": "CUSTOMERS"}, "rules": []}}}
     items = export_items(model_doc(), (table_doc("ORDERS"), table_doc("CUSTOMERS"))) + [csr]
     _, report, _ = _moved_onto(bundle_from_export(items), "b")
-    assert _row(report, ORDERS_TABLE, "fqn").result == MOVED_FQN and report.errors == []
+    assert _row(report, ORDERS_TABLE, "fqn").result == ORDERS_FQN
+    assert len(report.errors) == 1
 
 
-def test_an_empty_rls_block_is_no_security():
-    orders = table_doc("ORDERS")
-    orders["table"]["rls_rules"] = {}
-    current = bundle_from_export(export_items(model_doc(), (orders, table_doc("CUSTOMERS"))))
-    _, report, _ = _moved_onto(current, "a")
-    assert _row(report, ORDERS_TABLE, "fqn").result == MOVED_FQN and report.errors == []
+# --- a SQL View source (Step 5T) gets a new SQL View on each build ------------------------
+# Step 5T imports a new SQL View each run, so every update names another Table object for
+# its table. The SQL View is a Table object like any other: its security cannot be read
+# from the export either, so the row fails closed as well, an override on each run.
+
+def _sql_view(rls=False) -> dict:
+    body = {"name": "ORDERS", "connection": {"name": "ACME_CONNECTION"},
+            "sql_query": "SELECT * FROM acme.sales.orders", "sql_view_columns": []}
+    if rls:
+        body["rls_rules"] = copy.deepcopy(RLS)
+    return {"guid": ORDERS_FQN, "sql_view": body}
+
+
+def _on_sql_view(rls=False) -> Bundle:
+    items = export_items(model_doc(), (table_doc("CUSTOMERS"),))
+    items.append({"type": "sql_view", "guid": ORDERS_FQN, "tml": _sql_view(rls),
+                  "info": {"name": "ORDERS"}})
+    return bundle_from_export(items)
+
+
+@pytest.mark.parametrize("rls", (False, True), ids=("no RLS shown", "RLS"))
+@pytest.mark.parametrize("with_base", (True, False))
+@pytest.mark.parametrize("mode", MODES)
+def test_a_new_sql_view_fails_closed_in_every_mode(mode, with_base, rls):
+    merged, report, _ = _moved_onto(_on_sql_view(rls), mode,
+                                    base=_source() if with_base else None)
+    row = _row(report, ORDERS_TABLE, "fqn")
+    assert row.needs_decision and row.result == ORDERS_FQN
+    assert _table_fqn(merged, "ORDERS") == ORDERS_FQN
+    assert "a SQL View source gets a new SQL View on each build" in row.why
+    assert "may have moved" not in row.why
+    assert len(report.errors) == 1 and report.errors[0].startswith(f"{ORDERS_TABLE}:")
+    assert "column-level sharing cannot be read from the export" in report.errors[0]
+    assert ("RLS rules the new Table will not have" in report.errors[0]) == rls
+
+
+@pytest.mark.parametrize("take, expected", (("current", ORDERS_FQN), ("proposed", MOVED_FQN)))
+def test_an_override_decides_a_new_sql_view(take, expected):
+    overrides = [{"item_key": ORDERS_TABLE, "property": "fqn", "take": take}]
+    merged, report, _ = _moved_onto(_on_sql_view(), "b", overrides=overrides)
+    assert _table_fqn(merged, "ORDERS") == expected and report.errors == []
 
 
 def test_the_export_keeps_its_other_documents():
-    bundle = _secured("csr")
-    assert [doc["column_security_rules"]["table"]["name"] for doc in bundle.associated] == [
-        "ORDERS"]
-    assert {doc["table"]["name"] for doc in bundle.tables} == {"ORDERS", "CUSTOMERS"}
+    bundle = _on_sql_view()
+    assert [doc["sql_view"]["name"] for doc in bundle.associated] == ["ORDERS"]
+    assert {doc["table"]["name"] for doc in bundle.tables} == {"CUSTOMERS"}
 
 
 # --- a Table object kept at another location (PR #804 re-review, item 3) -----------------
@@ -1460,13 +1498,20 @@ def test_the_same_location_in_another_case_is_no_error():
     assert report.errors == []
 
 
-def test_a_moved_table_with_a_row_is_not_also_an_error():
-    # the build names the new Table: the fqn row decides, and its why names the old place
+def test_a_moved_table_with_a_row_is_not_also_a_location_error():
+    # the build names the new Table: the fqn row decides, and its why names the old place;
+    # the one error is the row's own, until an override decides it
     proposed = _source(_on_table(model_doc(guid=None), "ORDERS", MOVED_FQN))
     identity = _located({**ORDERS_HERE, "ORDERS": ["acme_new", "sales", "orders"]})
     _, report, _ = merge_bundles(proposed=proposed, current=_current(), base=None,
                                  mode="b", source=SOURCE, identity=identity)
-    assert report.errors == [] and _row(report, ORDERS_TABLE, "fqn").needs_decision
+    assert _row(report, ORDERS_TABLE, "fqn").needs_decision
+    assert len(report.errors) == 1 and "acme_new" not in report.errors[0]
+    overrides = [{"item_key": ORDERS_TABLE, "property": "fqn", "take": "proposed"}]
+    _, report, _ = merge_bundles(proposed=proposed, current=_current(), base=None,
+                                 mode="b", source=SOURCE, identity=identity,
+                                 overrides=overrides)
+    assert report.errors == []
 
 
 @pytest.mark.parametrize("identity", (

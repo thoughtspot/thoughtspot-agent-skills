@@ -112,20 +112,32 @@ On the update path Step 8A takes only a Table at the source's location, as Step 
 The build names that Table object in the table's `fqn`.
 A build that kept the old Table anyway is a report error (exit 3): build-model's summary says where each source table is (`source_identity.tables`), and the merge compares it with the `db`, `schema` and `db_table` of the Table the merged Model keeps, case ignored.
 Find or create the Table at the source's location (Step 8), then build and merge again.
-A SQL View source (Step 5T) has no location, so nothing is compared. Step 5T imports a new SQL View on each run, so the merge lists a `fqn` row for it: `take: proposed` moves the Model to the new SQL View, `take: current` keeps the old one.
+A SQL View source (Step 5T) has no location, so nothing is compared.
+Step 5T imports a new SQL View on each run, so every update lists a `fqn` row for it, which needs an override on each run (below): `take: proposed` moves the Model to the new SQL View, `take: current` keeps the old one.
 
 The merge matches the table by its key (`id`, else `alias`, else `name`), so it sees the same table on another Table object.
 It lists a `table:{key}` row with the property `fqn` under "Needs a decision", in every mode.
 `current` is ThoughtSpot's Table object, with its `db.schema.db_table` in `why` when the export carries it; `proposed` is the build's.
-Modes a and b take the build's Table. Mode c takes it too when ThoughtSpot still holds the last-synced one; without a base, mode c keeps ThoughtSpot's.
-Every column on the table then reads the Table the row keeps, so the numbers can change.
+Every column on the table reads the Table the row keeps, so the numbers can change.
 
-RLS rules and column security live on the Table object, not on the Model, and Step 8B creates the new Table with neither.
-Taking it would show every user the rows and columns the old Table restricted.
-So when the old Table carries RLS rules, or column security rules the export carries, no mode takes the new Table: the row keeps the old one, its `why` names what the old Table carries, and the report lists an error (exit 3) until an override decides the row.
-The same holds when the export lacks the old Table's TML, since its security cannot be read.
-Recreate the RLS rules and column security on the new Table before taking it.
-The skill's export (`ts tml export --associated`) carries no column security rules, so check the old Table with `ts security column-rules get {TABLE} --profile {profile}` before any `take: proposed` on this row.
+RLS rules, column security rules and column-level sharing live on the Table object, not on the Model, and Step 8B creates the new Table with none of them.
+Taking it would show the rows and columns the old Table restricted to whoever can read the Model.
+The export shows RLS rules at most: `ts tml export` exports no column security rules or column-level sharing, so the merge cannot tell a Table that has them from one that has none.
+So no mode takes the new Table by default, whatever the export shows.
+The row keeps the old Table, and the report lists an error (exit 3) until an override decides the row.
+This holds for a SQL View too.
+The row's `why` names the old Table's RLS rules when the export shows them, or says the export lacks its TML.
+
+Before any `take: proposed` on this row, check the old Table (the row's `current`):
+
+```bash
+ts security column-rules get {old Table guid} --profile {profile}
+ts share status {old Table guid} --columns --profile {profile}
+```
+
+The first lists the old Table's column security rules.
+The second lists who can see the Table and each of its columns, which shows its column-level sharing.
+Recreate on the new Table every RLS rule, column security rule and column grant the old one has, then take it.
 
 Override the row like any other: `take: current` keeps the old Table, `take: proposed` takes the new one.
 
@@ -264,7 +276,7 @@ I.e. a synonym added in ThoughtSpot, a description or Model filter that mode c k
 - `removals` lists the item keys the merge drops. A `table:{key}` entry is a Table mode a dropped.
 - A `table:{key}` row with the property `fqn` is a table on another Table object: see [A source table that moved](#a-source-table-that-moved).
 - `pending_clears` lists the values mode a clears only with `--confirm-clear`.
-- `errors` lists what to fix before import: a `[formula_x]` reference to a formula the merged Model lacks, which the import would reject; a table kept on a Table at another location than the source's; or a moved table whose old Table carries RLS or column security, until its `fqn` row is overridden.
+- `errors` lists what to fix before import: a `[formula_x]` reference to a formula the merged Model lacks, which the import would reject; a table kept on a Table at another location than the source's; or a `table:{key}` `fqn` row with no override, since each one is an error until an override decides it.
 - `warnings` lists what the merge did not use and why, i.e. a last-sync record it ignored, so the merge was two-way ([The base](#the-base-and-a-first-resync-without-one)). The console shows them first.
 
 ## Overriding a row

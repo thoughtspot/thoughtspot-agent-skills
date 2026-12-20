@@ -350,15 +350,27 @@ def _check_tables_matched_by_location():
     moved = _reference("update-mode.md")
     assert "## A source table that moved" in moved, \
         "update-mode.md does not say what the merge does with a moved table"
-    # PR #804 re-review, item 4 (W11): RLS and column security stay on the old Table
-    for needle in ("no mode takes the new Table",
-                   "Recreate the RLS rules and column security on the new Table",
-                   "ts security column-rules get"):
-        assert needle in moved, f"update-mode.md's moved-table section does not say {needle!r}"
+    # PR #804 re-review, item 4 (W11), and re-review 2, item 1: security stays on the old
+    # Table, and the export never shows column security rules or column-level sharing, so
+    # every fqn row fails closed, whatever the export shows
+    section = moved.split("## A source table that moved", 1)[1].split("\n## ", 1)[0]
+    for needle in ("no mode takes the new Table by default, whatever the export shows",
+                   "This holds for a SQL View too", "an override on each run",
+                   "ts security column-rules get {old Table guid} --profile {profile}",
+                   "ts share status {old Table guid} --columns --profile {profile}",
+                   "every RLS rule, column security rule and column grant"):
+        assert needle in section, \
+            f"update-mode.md's moved-table section does not say {needle!r}"
     step = _procedure()
     report = step[step.find("#### 10U.3"):step.find("#### 10U.4")]
-    assert "recreate them on the new Table before taking it" in report, \
-        "10U.3's moved-table bullet does not name RLS"
+    for needle in ("Before writing `take: proposed`",
+                   "ts security column-rules get {old Table guid} --profile {profile}",
+                   "ts share status {old Table guid} --columns --profile {profile}",
+                   "is an error (exit 3) until an override"):
+        assert needle in report, f"10U.3's moved-table bullet does not say {needle!r}"
+    exits = step[step.find("#### 10U.2"):step.find("#### 10U.3")]
+    assert "`table:{key}` `fqn` row with no override" in exits, \
+        "10U.2's exit-3 row does not list an undecided fqn row"
 
 
 def run_offline_checks(r: SmokeTestResult) -> None:

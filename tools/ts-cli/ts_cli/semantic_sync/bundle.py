@@ -64,8 +64,8 @@ class Bundle:
     instructions: list[str] | None
     items: dict[str, Item]
     guid: str | None
-    # every other document an export carries (a `sql_view`, a `column_security_rules`):
-    # read for the security on a Table object a moved table leaves (table_objects.py)
+    # every other document an export carries (i.e. a `sql_view`): read for the RLS rules
+    # on a Table object a moved table leaves, and whether it is a SQL View (table_objects.py)
     associated: list[dict] = field(default_factory=list)
 
 

@@ -99,6 +99,15 @@ If has_base is false and an item row reads "not in ThoughtSpot":
     View, or deleted in ThoughtSpot on purpose. To keep it out, override it:
       {item key} item current
 
+For each table:{key} fqn row (an error until an override decides it, Step 10U.3):
+  ⚠ {name}: keeps the old Table {current}; the build names {proposed}
+    RLS rules on the old Table: {per the row's why: "yes", "none in its TML", or
+                                 "cannot be read: the export lacks its TML"}
+    Column security rules: {from ts security column-rules get}
+    Column grants: {from ts share status --columns}
+    Recreate each on the new Table first, then: {item key} fqn proposed
+    Or keep the old Table:                      {item key} fqn current
+
 Formula expressions (R1, approve each):
   {item name}: current {current} → result {result}
     Difference: {one line}

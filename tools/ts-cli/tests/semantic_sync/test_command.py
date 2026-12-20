@@ -20,7 +20,13 @@ from ts_cli.semantic_sync.store import ENV_HOME, store_path
 from ts_cli.tml_common import dump_tml_yaml
 
 from runners import msg_runner, runner  # noqa: E402  (BL-139: one definition, see runners.py)
-from tests.semantic_sync.fixtures import MODEL_GUID, export_items, model_doc, table_doc
+from tests.semantic_sync.fixtures import (
+    MODEL_GUID,
+    TABLE_GUIDS,
+    export_items,
+    model_doc,
+    table_doc,
+)
 # aliased so pytest does not collect the class a second time here
 from tests.test_databricks_build_model import TestGoldenEcommerce as _GoldenEcommerce
 
@@ -766,21 +772,39 @@ def test_a_failed_merge_leaves_no_import_steps(tmp_path):
 
 # --- a moved source table (PR #804 review, blocker 1) --------------------------------------
 
+def _orders_fqn(out: Path) -> str:
+    merged = yaml.safe_load((out / "merged.model.tml").read_text(encoding="utf-8"))
+    return next(t for t in merged["model"]["model_tables"] if t["name"] == "ORDERS")["fqn"]
+
+
 def test_merge_lists_a_moved_source_table_as_a_decision(tmp_path):
     # the reviewer's run: ORDERS now names another Table object; mode a with
-    # --confirm-clear exited 0, kept the old GUID and summarised changes 0, removals 0
+    # --confirm-clear exited 0, kept the old GUID and summarised changes 0, removals 0.
+    # Now the row is listed, keeps the old Table, and exits 3 until an override decides it
+    # (PR #804 re-review 2, item 1): the export never shows column security rules or
+    # column-level sharing, though the old Table here shows no RLS rules either
     moved = "00000000-0000-4000-8000-00000000b0ff"
+    old = TABLE_GUIDS["ORDERS"]
     proposed = _source_doc()
     next(t for t in proposed["model"]["model_tables"] if t["name"] == "ORDERS")["fqn"] = moved
+    for mode in ("a", "b", "c"):
+        result, out = _merge(tmp_path, proposed, _imported(_source_doc()), "--confirm-clear",
+                             mode=mode, out=f"m{mode}", run=msg_runner)
+        assert result.exit_code == 3, result.output
+        report = json.loads(result.stdout)
+        row = _row(report, "table:ORDERS", "fqn")
+        assert row in report["needs_decision"]
+        assert row["result"] == old and "ACME.SALES.ORDERS" in row["why"]
+        assert len(report["errors"]) == 1
+        assert "column-level sharing cannot be read" in report["errors"][0]
+        assert _orders_fqn(out) == old
+        assert "**Do not import" in _steps(out)
+    overrides = _json(tmp_path / "take.json",
+                      [{"item_key": "table:ORDERS", "property": "fqn", "take": "proposed"}])
     result, out = _merge(tmp_path, proposed, _imported(_source_doc()), "--confirm-clear",
-                         mode="a")
+                         "--overrides", str(overrides), mode="a", out="taken")
     report = _ok(result)
-    row = _row(report, "table:ORDERS", "fqn")
-    assert row in report["needs_decision"]
-    assert row["result"] == moved and "ACME.SALES.ORDERS" in row["why"]
-    merged = yaml.safe_load((out / "merged.model.tml").read_text(encoding="utf-8"))
-    assert next(t for t in merged["model"]["model_tables"]
-                if t["name"] == "ORDERS")["fqn"] == moved
+    assert report["errors"] == [] and _orders_fqn(out) == moved
 
 
 def test_merge_exits_3_on_a_table_kept_at_another_location(tmp_path):
@@ -796,14 +820,18 @@ def test_merge_exits_3_on_a_table_kept_at_another_location(tmp_path):
     assert "**Do not import" in _steps(out)
 
 
-@pytest.mark.parametrize("tables, guard", ((("ORDERS", "CUSTOMERS"), "RLS rules"),
-                                           (("CUSTOMERS",), "cannot be checked")),
-                         ids=("RLS on the old Table", "old Table not exported"))
-def test_merge_exits_3_until_a_secured_moved_table_is_decided(tmp_path, tables, guard):
-    # PR #804 re-review, item 4 (W11): the build names another Table for ORDERS, and the
-    # old one carries RLS rules (or the export lacks it): no mode takes the new Table
+@pytest.mark.parametrize("tables, rls, guard", (
+    (("ORDERS", "CUSTOMERS"), True, "RLS rules"),
+    (("ORDERS", "CUSTOMERS"), False, "column-level sharing cannot be read"),
+    (("CUSTOMERS",), True, "RLS rules cannot be read")),
+    ids=("RLS on the old Table", "no RLS shown", "old Table not exported"))
+def test_merge_exits_3_until_a_moved_table_is_decided(tmp_path, tables, rls, guard):
+    # PR #804 re-review, item 4 (W11), and re-review 2, item 1: the build names another
+    # Table for ORDERS; whatever the export shows of the old one, no mode takes the new
     orders = table_doc("ORDERS")
-    orders["table"]["rls_rules"] = {"rules": [{"name": "r", "expr": "[o::REGION] = ts_groups"}]}
+    if rls:
+        orders["table"]["rls_rules"] = {
+            "rules": [{"name": "r", "expr": "[o::REGION] = ts_groups"}]}
     tables = [orders if t == "ORDERS" else t for t in tables]
     moved = _source_doc()
     next(t for t in moved["model"]["model_tables"] if t["name"] == "ORDERS")["fqn"] = (

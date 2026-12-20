@@ -7,14 +7,17 @@ that kept a Table object at another location is a report error: Step 8A could re
 old Table of a moved source table under its name, the build then named the same Table
 object as ThoughtSpot, and the merge saw no change at all (PR #804 re-review, item 3).
 
-`security_problem`: whether moving a table off its Table object drops row-level security
-or column security, which live on the Table object, not on the Model (W11, item 4). A
-Table the export does not carry counts as one that may have them.
+`moved_why`: why the build names another Table object for a table (it moved, or a SQL View
+source got a new SQL View), and `security_reason`: why moving a table off its Table object
+may drop security, which lives on the Table object, not on the Model (W11). There is always
+a reason: the export may show RLS rules, and it never shows column security rules or
+column-level sharing, since `ts tml export` requests neither. So the merge treats every
+change of Table object as one that may drop security, and fails closed (PR #804
+re-review 2, item 1).
 """
 from __future__ import annotations
 
 ROOTS = ("table", "sql_view")  # the root key of a Table object's TML
-CSR_ROOT = "column_security_rules"
 LOCATION_KEYS = ("db", "schema", "db_table")
 
 
@@ -44,28 +47,38 @@ def same_location(have, want) -> bool:
     return [str(p).casefold() for p in have] == [str(p).casefold() for p in want]
 
 
-def _secures(doc, fqn, name) -> bool:
-    """`doc` is a column_security_rules document with rules, for Table `fqn` or `name`."""
-    body = doc.get(CSR_ROOT) if isinstance(doc, dict) else None
-    if not isinstance(body, dict) or not body.get("rules"):
-        return False
-    table = body.get("table") if isinstance(body.get("table"), dict) else {}
-    return bool((fqn and table.get("fqn") == fqn) or (name and table.get("name") == name))
+def is_sql_view(docs: list[dict], fqn) -> bool:
+    """Table object `fqn` is a SQL View, per the export."""
+    return any(isinstance(doc, dict) and fqn and doc.get("guid") == fqn
+               and isinstance(doc.get("sql_view"), dict) for doc in docs)
 
 
-def security_problem(docs: list[dict], fqn) -> str:
-    """Why moving a table off Table object `fqn` may drop security it carries, or "".
-    Column security rules count when the export carries them, matched to the Table by its
-    guid or its name; a name another Table shares counts too, so the check fails closed."""
+def security_reason(docs: list[dict], fqn) -> str:
+    """Why taking another Table object than `fqn` may drop the security `fqn` carries.
+    Never empty: column security rules and column-level sharing live on the Table object,
+    and `ts tml export` carries neither, so the export cannot show they are absent. The
+    RLS rules the export shows, or a Table it lacks, come first."""
+    unread = ("column security rules and column-level sharing cannot be read from the "
+              "export (`ts tml export` carries neither)")
     body = _body(docs, fqn)
     if body is None:
-        return (f"ThoughtSpot's Table {fqn} is not in the export, so whether it carries RLS "
-                "rules or column security cannot be checked")
-    found = []
+        held = f"ThoughtSpot's Table {fqn}" if fqn else "ThoughtSpot's Table"
+        return f"{held} is not in the export, so its RLS rules cannot be read, and its {unread}"
     if body.get("rls_rules"):
-        found.append("RLS rules")
-    if any(_secures(doc, fqn, body.get("name")) for doc in docs):
-        found.append("column security rules")
-    if not found:
-        return ""
-    return f"the old Table carries {' and '.join(found)} the new Table will not have"
+        return f"the old Table carries RLS rules the new Table will not have, and its {unread}"
+    return f"the old Table's {unread}"
+
+
+def moved_why(docs: list[dict], fqn) -> tuple[str, str]:
+    """Why the build names another Table object than ThoughtSpot's `fqn` for a table, and
+    what `fqn` may carry that the new one will not have (`security_reason`, capitalised)."""
+    if is_sql_view(docs, fqn):
+        moved = ("the build names another Table object for this table than ThoughtSpot's "
+                 "SQL View: a SQL View source gets a new SQL View on each build")
+    else:
+        parts = location(docs, fqn)
+        where = f" ({'.'.join(parts)})" if parts else ""
+        moved = (f"the source's build names another Table object for this table than "
+                 f"ThoughtSpot's{where}: it may have moved to another db or schema")
+    reason = security_reason(docs, fqn)
+    return moved, f"{reason[0].upper()}{reason[1:]}"
