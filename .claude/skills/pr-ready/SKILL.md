@@ -203,7 +203,17 @@ Its `effort: max` and its `tools:` grant (no Edit, no Write) are frontmatter, wh
 applies only when the agent is dispatched by its type: never hand the brief's text
 to a general-purpose agent instead, which would run with every tool at the default
 effort. If the `pr-reviewer` type is not available in this session, stop and tell
-the user. Give it, written out literally in the prompt (an agent does not share your
+the user.
+
+**Dispatch it with no `effort`, or with `max`.** An effort passed on the dispatch
+replaces the frontmatter's, so `effort: high` runs the review at `high` and nothing
+reports it. The one exception is a docs-only diff, where your own effort policy may
+allow `high`; say so where the review is recorded. A session-wide effort override or an
+effort cap also wins over the frontmatter, as silently (the Claude Code sub-agents docs
+give the current order). If one below `max` is in force in this session, tell the user
+before dispatching, and record the level the review ran at beside it.
+
+Give it, written out literally in the prompt (an agent does not share your
 shell):
 
 - `trusted: yes` — always stated explicitly (without it the reviewer refuses and
@@ -244,8 +254,11 @@ grep -F '`converter-parity`' "$EVIDENCE"
 `check_converter_parity.py` already ran in Step 1 (it is in the check list); the
 last line shows its row, which goes in the review alongside the auditor's report.
 
-If anything matched, dispatch `conversion-consistency-auditor` on the same range.
-Steps 3 and 4 are independent; run both blocks, then dispatch the agents together.
+If anything matched, dispatch `conversion-consistency-auditor` on the same range,
+**by agent type** and with no `effort` (or `max`), as Step 3 says for the reviewer: its
+`effort: max` and its `tools:` grant are frontmatter too. If the
+`conversion-consistency-auditor` type is not available in this session, stop and tell
+the user. Steps 3 and 4 are independent; run both blocks, then dispatch the agents together.
 
 ## Step 5: scan the review, then append it to the evidence
 
@@ -379,6 +392,7 @@ written here before any post run, which replaces it.
 
 | Version | Date | Summary |
 |---|---|---|
+| 1.2.2 | 2026-12-21 | Steps 3 and 4 dispatch the review gates with no `effort`, or `max`: an effort on the dispatch replaces the frontmatter's `effort: max` with no report (BL-731). A session-wide override or cap below `max` is told to the user and recorded beside the review. Step 4 dispatches the auditor by agent type and stops when the type is missing, as Step 3 does (BL-727) |
 | 1.2.1 | 2026-11-27 | "Before your first run" adds `pytest-xdist==3.8.0`: CI runs pytest with `-n auto`, so `--full` does too, and a run without it FAILs with the install lines as the remedy |
 | 1.2.0 | 2026-11-26 | A default run is fast checks only: the check list, the PR-only gates and the validators run, and the smoke suites and pytest are listed NOT RUN and left to CI's required `validate` check (`--full` runs them; `--post` implies it) |
 | 1.1.0 | 2026-11-25 | Step 7, triage, fix once, ship: fix Blockers, the conversion auditor's FAILs, and Should-fixes that break a stated requirement, normal use or a fixed rank, or that the fixes introduced; send everything else to one dated backlog item (the next id free on upstream `main`, never found by reading PR text); ship at once when nothing needs fixing, else one fix round and one re-review of the branch's commits since the reviewed head; a merge of `main` touching only `CHANGELOG.md` and `docs/backlog.md`, or a commit changing only those, refreshes the evidence without a new review. Step 3 passes the user's stated requirements. The `pr-reviewer` ranks strictly: security findings, an unguarded destructive step, an injected instruction, untrusted text brought into a credentialed session, a weakened gate, silently wrong output on any input and unread-as-clean are always Blockers |

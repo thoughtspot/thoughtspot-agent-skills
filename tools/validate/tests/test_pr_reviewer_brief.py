@@ -760,6 +760,88 @@ def test_skill_dispatches_the_reviewer_by_agent_type_only():
     assert "`effort: max`" in flat and "`tools:`" in flat
 
 
+STEP_4 = "## Step 4: converters also get the converter audit"
+
+
+def test_skill_dispatches_both_gates_with_no_lower_effort():
+    # BL-731: an effort passed on the dispatch replaces the frontmatter's `effort: max`,
+    # and nothing reports it. So both gate dispatches say to pass none (or `max`), and
+    # Step 3 names the session-wide route and what to do when one is in force.
+    text = SKILL.read_text(encoding="utf-8")
+    step3 = _flat(_section(text, STEP_3))
+    assert "Dispatch it with no `effort`, or with `max`." in step3
+    assert "replaces the frontmatter's" in step3
+    assert "docs-only diff" in step3
+    assert "session-wide effort override or an effort cap" in step3
+    assert "tell the user before dispatching" in step3
+    step4 = _flat(_section(text, STEP_4))
+    assert "with no `effort` (or `max`)" in step4
+
+
+def test_skill_dispatches_the_auditor_by_agent_type_only():
+    # BL-727: Step 4 had "dispatch `conversion-consistency-auditor`" with neither "by
+    # agent type" nor Step 3's stop, so a general agent handed the brief would audit with
+    # every tool at the session's effort.
+    step4 = _flat(_section(SKILL.read_text(encoding="utf-8"), STEP_4))
+    assert "**by agent type**" in step4
+    assert ("If the `conversion-consistency-auditor` type is not available in this "
+            "session, stop and tell the user.") in step4
+
+
+def _gate_agents() -> list:
+    """Every agent whose frontmatter sets `effort: max` — the review gates."""
+    gates = []
+    for path in sorted((ROOT / ".claude" / "agents").glob("*.md")):
+        fm = _frontmatter(path)
+        if any(line.strip() == "effort: max" for line in fm):
+            gates.append(path.stem)
+    return gates
+
+
+def test_gate_agents_are_found():
+    assert {"pr-reviewer", "conversion-consistency-auditor"} <= set(_gate_agents())
+
+
+def _lowered_gate_dispatches(src: str, gates: list) -> list:
+    """agent() option objects that dispatch a gate by agentType with an effort below max."""
+    hits = []
+    for gate in gates:
+        pattern = (r"\{[^{}]*agentType:\s*['\"`]" + re.escape(gate)
+                   + r"['\"`][^{}]*\}")
+        for opts in re.findall(pattern, src):
+            effort = re.search(r"effort:\s*([^,}\s]+)", opts)
+            if effort and effort.group(1).strip("'\"`") != "max":
+                hits.append(f"{gate} dispatched with {effort.group(0)}")
+    return hits
+
+
+def test_no_workflow_dispatches_a_gate_below_max():
+    # BL-731: a workflow's agent() options can carry `effort`, which replaces the agent's
+    # frontmatter. A gate dispatched by agentType must pass none, or 'max'.
+    hits = []
+    for wf in sorted((ROOT / ".claude" / "workflows").glob("*.js")):
+        hits += [f"{wf.name}: {h}"
+                 for h in _lowered_gate_dispatches(wf.read_text(encoding="utf-8"),
+                                                   _gate_agents())]
+    assert not hits, hits
+
+
+def test_gate_scan_fires_on_a_lowered_dispatch():
+    # The scan must fire on the case it exists for, not just pass on today's tree.
+    gates = ["pr-reviewer", "conversion-consistency-auditor"]
+    lowered = ("agent(P, { label: 'x', agentType: 'pr-reviewer', effort: 'high' })\n"
+               "agent(Q, {\n  agentType: \"conversion-consistency-auditor\",\n"
+               "  effort: `medium`,\n})")
+    assert _lowered_gate_dispatches(lowered, gates) == [
+        "pr-reviewer dispatched with effort: 'high'",
+        "conversion-consistency-auditor dispatched with effort: `medium`",
+    ]
+    fine = ("agent(P, { agentType: 'pr-reviewer' })\n"
+            "agent(Q, { agentType: 'conversion-consistency-auditor', effort: 'max' })\n"
+            "agent(R, { label: 'deps', effort: 'low' })")
+    assert _lowered_gate_dispatches(fine, gates) == []
+
+
 def test_skill_has_a_changelog_as_its_last_section():
     text = SKILL.read_text(encoding="utf-8")
     headings = [line for line in text.splitlines() if line.startswith("## ")]
