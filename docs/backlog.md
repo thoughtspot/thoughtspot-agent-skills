@@ -443,7 +443,7 @@ are roughly ordered by value÷effort.
 | BL-059 | ts-audit: set (cohort) usage analysis checks | — |
 | BL-072 | Tableau hierarchies and value aliases (+ inverse-trig) | 2026-12-31 |
 | BL-101 | Chart-axis-role in `ts metadata report` | — |
-| BL-102 | Databricks MV `parameters:` parse + emit; a parameter is read as a source column once a run carries on past `parse-mv`'s refusal (stop-gap: refuse) | 2027-01-31 |
+| BL-102 | Databricks MV `parameters:` parse + emit; a parameter is read as a source column once a run carries on past `parse-mv`'s refusal (stop-gap: refuse) | 2027-01-31 (stop-gap; parse + emit 2027-03-31) |
 | BL-111 | `--connection` filter: converter rewiring (remaining) | — |
 | ~~BL-112~~ | ~~Rewire smoke_ts_audit.py onto `ts audit run/report`~~ | RESOLVED (2026-10-30 — the smoke runs `ts audit run` and `report`, checks rule ids against the catalog, and tests the audit's own PII patterns; ts-audit 3.6.0) |
 | BL-116 | Live destructive dependency-manager smoke | — |
@@ -1694,6 +1694,11 @@ information to scope them.
 3. Bump the `snowflake-schema.md` currency anchor to a live-verified date.
 
 **Target:** 2026-12-15 (after BL-450's Complete Schema correction, which it reads as its spec). *(Re-dated 2026-11-08: the earlier target (2026-09-30) lapsed with the item not started or not finished; no change in scope.)*
+
+**2026-12-21 (external audit 13.2), cross-reference.** BL-729 step 2 adds `imports:` and
+`execute_as:` rows to the "Advanced constructs" table in `snowflake-schema.md`, which this
+item reads to decide what may be emitted. Read that change before emitting either key. This
+note does not re-date the item; the 2026-12-21 routing says why.
 
 ---
 
@@ -3580,7 +3585,7 @@ very common Model shape that currently lands in the Unmapped Report, and this is
 equivalent. Fold it into this item's live-verification pass rather than filing separately —
 it needs the same 18.2 warehouse.
 
-**Target:** no fixed date — next Databricks-from touch, paired with the 13.1 companion work.
+**Target:** 2027-03-31, paired with the 13.1 companion work. *(Dated 2026-12-21: "next Databricks-from touch" is not a date, which the audit rubric does not allow; the 2026-12-21 routing dated BL-219 and BL-223 for the same reason. 2027-03-31 is the routing's date for a Low finding, which 13.8 is. The stop-gap keeps its own, earlier target below.)*
 
 ---
 
@@ -3603,7 +3608,12 @@ on this date: `parse-mv` does not exit 0 on a `parameters:` block. It records
 `unknown_key: parameters` and exits 1, as it has since #200. The skill's Step 5 then asks the
 user to skip the MV or handle it by hand. `translate-formulas` reads a parameter name as a
 source column only when the run carries on past that refusal. So the wrong number needs a
-user decision first; the stop-gap stands as written.
+user decision first; the stop-gap stands as written. But the user decides without knowing
+the risk: Step 5 shows only `unknown_key: parameters`, and nothing says that carrying on
+reads each parameter name as a same-named source column. Probed 2026-12-21: `translate-formulas`
+on the JSON `parse-mv` still writes gives
+`sum_if ( [ORDERS::o_currency] = [ORDERS::currency] , [ORDERS::amount] )`, "Translated 3/3",
+exit 0. So the stop-gap's refusal should also say what carrying on would do.
 
 ## BL-103 — Retest `searchConnection` with explicit `authentication_type` for OAuth hierarchy `Tier 4`
 
@@ -16064,10 +16074,10 @@ Follow-ups found here and **not filed** (reported for triage):
   over `query_groups() - {d}` (`exclude`), or over `query_groups() + {d}` under an outer
   aggregate (`include`). So the rows calling complex `group_aggregate` with `query_groups()`
   untranslatable become "newly possible, pending a live check": `ts-databricks-properties.md`
-  (~:112) and `ts-databricks-formula-translation.md` (~:510-511, ~:902). How
+  (~:112) and `ts-databricks-formula-translation.md` (~:499-500, ~:891). How
   `query_filters()` meets the MV's filter is undocumented, so a live number-match comes before
   any Mapped row. The vendor also documents `window: [{order: d, range: all}]` as the coarser
-  form, so "Do NOT use window: for LOD" (~:510) is stale. Add Runtime 19 as that floor in the
+  form, so "Do NOT use window: for LOD" (~:499) is stale. Add Runtime 19 as that floor in the
   tier table.
 - 13.10: the tier table puts TEMPORARY metric views at 17.3+; the vendor page (2026-12-08,
   per the audit) says 17.2, and adds a 19.13 row. The `format:` table matches the vendor, so
@@ -16188,8 +16198,9 @@ recommended formula; both are noise questions for roadmap PR 2.3.
 
 **2026-12-21 (external audit 16.1, 16.2).** 16.1 names this item as the check that would
 catch a recurrence of BL-106. 16.2 (declared dependency floors are untested, and pip-audit
-checks only what resolves today) stays an accepted gap, as the 2026-11-08 sweep recorded.
-Reopen it here if the maintainer decides to.
+checks only what resolves today) stays an accepted gap: the maintainer decided on 2026-12-21
+to keep it, as the 2026-11-08 sweep recorded. If it is ever reopened, it belongs here, as a
+scheduled job that installs the floors from a constraints file and runs pip-audit.
 
 ## BL-464 — `model-routing.md`'s currency anchor records a legacy model lineup `Tier 2`
 
@@ -16454,9 +16465,10 @@ run. The item stays open for both, and for the public-docs fallback above.
 **2026-12-21 (external audit 14.1).** PASS 7's `template/variables/search`
 (`commands/columns.py`, ~:302-309) is sent once at `record_size: 50`. A Model with more than
 50 scoped formula variables loses the rest, so a column can read as safe to change. The paged
-twin is `report/impact_probes.py` (~:78-95). The pagination gate misses it only because PASS
-9's loop sits in the same function (BL-593). BL-738 would remove that loop, so land this
-first or with it.
+twin is `report/impact_probes.py` (~:78-95). The pagination gate misses it because the same
+function has two unrelated loops, PASS 9's (~:439) and PASS 11's cohort loop (~:577); either
+one alone hides it (re-run 2026-12-21). The gate fix is BL-593's. BL-738 removes only PASS 9's
+loop, so it does not expose this request and sets no order with this item.
 
 ## BL-485 — ts-convert-from-tableau still offers `ts connections get`, which it documents as always empty `Tier 3`
 
@@ -17635,8 +17647,10 @@ Each is a doc or template fix unless noted. None is known to produce a wrong num
 Resume from that branch (merge main first, and drop its own BL-704, whose items are folded in here and in BL-678) or restart from this list. **Target:** 2027-01-31 (re-dated on parking).
 
 **2026-12-21 (external audit 13.1).** A second trigger for the same first-match
-`_extract_clause`: in a composed view, the `IMPORTS` clause's `DIMENSIONS (` and `METRICS (`
-selectors are read as the view's own blocks (BL-729). This item's fix stops the hijack but
+`_extract_clause`: in a composed view, the `IMPORTS` clause's `FACTS (`, `DIMENSIONS (` and
+`METRICS (` selectors are read as the view's own blocks (BL-729). A `FACTS (orders.amount)`
+selector, probed 2026-12-21, gives facts `[orders.amount, expr None]`, loses the local
+`facts (...)` entry, and reports no warning and `unsupported: []`. This item's fix stops the hijack but
 cannot restore what `GET_DDL` leaves out, so BL-729 refuses `IMPORTS` first.
 
 ## BL-555 — `build_answer` emits no axis encoding for SCATTER, BUBBLE, WATERFALL, PARETO, CANDLESTICK, WHISKER_SCATTER `Tier 2`
@@ -18267,11 +18281,13 @@ A converted Model can be uncached without the user being told, and the invariant
 **2026-12-03 full audit.** Finding 14.5 re-confirms `migrate/discover.connection_names` (:278-286) unused, sending `record_size: -1`.
 
 **2026-12-21 (external audit 14.1).** Widened: `_has_pagination_loop`
-(`check_pagination_convention.py`, ~:116-128) clears every `record_size` literal in a
-function that has any `while` loop or `record_offset` assignment. `impact_cmd` passes only
-because PASS 9's unrelated loop sits beside PASS 7's single request (BL-484), and the gate
-reports clean today. Tie the loop signal to the request it pages, with a known-bad fixture
-of this shape.
+(`check_pagination_convention.py`, :118-130) clears every `record_size` literal in a
+function that has any `while` loop or `record_offset` assignment. `impact_cmd` passes because
+two unrelated loops, PASS 9's (`columns.py`, :439) and PASS 11's cohort loop (:577), sit
+beside PASS 7's single request (:306, BL-484); the gate reports it only when both are gone,
+and reports clean today. Tie the loop signal to the request it pages, with a known-bad
+fixture of this shape: one single-request call and two unrelated loops in the same function,
+so a fix that only handles one loop still fails.
 
 ## BL-594 — `ts connections add-tables` without `--auth-type` may always omit the connection's auth type `Tier 3`
 
@@ -21665,13 +21681,15 @@ applies.
   It sits before `TABLES`, which becomes optional. Each import names a view, then optional
   `FACTS (...)`, `DIMENSIONS (...)` and `METRICS (...)` selectors.
 - `parse_sv_ddl` (`tools/ts-cli/ts_cli/sv_parse.py`) finds each block with `_extract_clause`
-  (`snowflake_ops.py`), which takes the first `DIMENSIONS (` or `METRICS (` in the text. In a
-  composed view, that is the import selector.
+  (`snowflake_ops.py`), which takes the first `FACTS (`, `DIMENSIONS (` or `METRICS (` in the
+  text. In a composed view, that is the import selector.
 - Re-probed offline on 2026-12-21, with DDL written from the vendor grammar:
   - Imports plus local blocks: the local dimension and metric are lost. The import selectors
     come back as a dimension and a metric with a null expression.
   - Imports only: no tables, and the same two phantom entries.
-  - Neither run reports a warning or an `unsupported` entry.
+  - A `FACTS (orders.amount)` selector takes the local `facts (...)` block the same way: facts
+    come back as `[orders.amount, expr None]` and the local fact is lost.
+  - No run reports a warning or an `unsupported` entry.
 - The vendor guide says `GET_DDL` returns only the import references, so the imported
   definitions are not in the DDL the from-direction reads. Only
   `SYSTEM$READ_YAML_FROM_SEMANTIC_VIEW` and `DESCRIBE` carry them (the audit's read of the
@@ -21771,7 +21789,7 @@ applies.
 **Target:** 2027-04-30 for the change; 2027-01-31 for the report caveat and the TML note.
 
 **What.**
-- `ts columns impact` PASS 10 (`commands/columns.py`, ~:543) and
+- `ts columns impact` PASS 10 (`commands/columns.py`, :542) and
   `fetch_custom_actions_for_guids` (`report/impact_probes.py`, ~:243) call
   `POST /api/rest/2.0/customization/custom-actions/search`.
 - The `searchCustomActions` spec (SpotterCode, 2026-12-21) says it is deprecated from
@@ -21823,10 +21841,14 @@ Count requests before and after on a test cluster.
   - `metadata/detail` (`sets/discover.py`)
   - `dependency/delete-with-dependents` (`dependency/cascade.py`)
   - AgentQL's `v2/data/spotql/generate-sql` and `fetch-data` (`commands/spotql.py`)
+- Not in code yet: BL-621's design
+  (`docs/superpowers/specs/2026-11-19-connection-health-design.md`) builds on a fourth,
+  `GET /callosum/v1/connection/diagnose`. BL-621 could be built before this re-check.
 - Per the audit, the v2 spec has no public AgentQL equivalent.
 
 **Do.** Correct the count in both files. By 2027-02-15, call each route on a current build and
-record the result in the owning skill's open items. If any is in scope, file its migration
+record the result in the owning skill's open items. Include `connection/diagnose` if BL-621
+has been built by then. If any is in scope, file its migration
 dated before March 2027. BL-736 adds the allowlist that keeps the count honest.
 
 ## BL-736 — `check_no_v1_endpoints`: exact-match entry, dated warn tier, `/callosum/v1/` allowlist `Tier 3`
@@ -21879,7 +21901,9 @@ not read. Probe one composed view live before closing.
 
 **Do.** Send `subtypes: ["SQL_VIEW"]` with a larger page, and have `columns.py` call the probe
 instead of its copy. Check live that `subtypes` returns the same set. Removing PASS 9's loop
-makes the pagination gate see PASS 7's single request, so land BL-484 first or with it.
+does not expose PASS 7's single request to the pagination gate: PASS 11's cohort loop (~:577)
+still hides it (BL-593 has the gate fix, BL-484 the truncation). So this item sets no order
+with either.
 
 ## BL-739 — `branching.md`'s settings-reload note may be stale `Tier 3`
 
