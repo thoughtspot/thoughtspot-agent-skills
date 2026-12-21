@@ -129,7 +129,6 @@ are roughly ordered by value÷effort.
 | BL-713 | OKF (Open Knowledge Format) integration: a recipe that loads an OKF bundle's governance metadata into warehouse tables and a Model, binds concepts to Model columns, and writes summaries into their `ai_context` | 2027-01-31 |
 | BL-729 | Snowflake composable semantic views (`IMPORTS`): `parse_sv_ddl` reads the import selectors as the view's own blocks and loses its local dimensions and metrics, with no warning | 2027-01-15 |
 | BL-730 | Databricks MV measure-level `partition:` (Runtime 19) is dropped by `_parse_measure`: an LOD measure becomes a plain SUM, reported translated | 2027-01-15 |
-| BL-731 | A dispatch `effort` or the effort env var can run a review gate below its frontmatter `effort: max`, unreported | 2027-01-31 |
 
 ### Tier 2 — Schedule soon
 
@@ -412,6 +411,7 @@ are roughly ordered by value÷effort.
 | BL-732 | `ts spotter answer` wraps `ai/answer/create`, deprecated in 26.12 and removed July 2027 | 2027-05-31 (README note 2027-01-31) |
 | BL-733 | `ts columns impact` custom-action pass reads an endpoint removed in 27.6 and cannot see code-based actions; Model TML `action_object_associations[]` lifecycle | 2027-04-30 (report caveat 2027-01-31) |
 | BL-734 | Date-format scan exports one Model, and one Table, per request | 2027-01-31 |
+| BL-740 | Review gates: no test of a workflow's gate dispatch effort; the evidence does not record the effort a review ran at; a dispatch `model` is unchecked | 2027-02-28 |
 | BL-735 | Internal `/callosum/v1/` routes undercounted (three groups, not two); re-check each before REST v1 end of support | 2027-02-15 |
 
 ### Tier 3 — Opportunistic
@@ -597,7 +597,7 @@ are roughly ordered by value÷effort.
 | BL-723 | `sets/discover.py` catches `(Exception, SystemExit)`, so an authentication failure while listing Sets becomes a skipped listing in every caller | 2027-03-31 |
 | BL-724 | Date-format scan does not read Table row-level-security rule expressions; probe whether an RLS rule accepts a formatted `to_string` / `to_date`, then scan them | 2027-03-31 |
 | BL-725 | Date-format scan: a Table with no connection block (Falcon, uploaded data) leaves `complete` false on every run | 2027-03-31 |
-| BL-727 | Auditor `effort: max`: leftovers from the pre-PR review (no test pins it; pr-ready Step 4 dispatch; comment wording; `repo-audit.js` drops empty finders) | 2027-03-31 |
+| BL-727 | Auditor `effort: max`: leftovers from the pre-PR review (`model:` and `tools:` unpinned; comment wording; `repo-audit.js` drops empty finders) | 2027-03-31 |
 | BL-736 | `check_no_v1_endpoints`: exact-match `metadata/parameterize`, a dated warn tier for announced removals, a `/callosum/v1/` allowlist | 2027-03-31 |
 | BL-737 | ts-link-semantic-layer: no grant guidance for caller's-rights Snowflake views; imported facts missed | 2027-03-31 |
 | BL-738 | SQL-view impact probes list every LOGICAL_TABLE and filter on the client, in two copies | 2027-03-31 |
@@ -21654,12 +21654,15 @@ and the Nits; the other Should-fix updated BL-467 in the same PR).
 **Target:** 2027-03-31.
 
 **What.**
-- No test pins the auditor's `effort: max`. `pr-reviewer`'s is pinned by
+- **Effort half DONE 2026-12-21 with BL-731:** `test_gate_agents_are_found` fails when
+  `conversion-consistency-auditor.md` stops declaring `effort: max` (a second file taking the
+  auditor's `name:` is not caught: BL-740 item 5); its `model:` and `tools:` halves are still unpinned.
+  Before that: no test pinned the auditor's `effort: max`. `pr-reviewer`'s is pinned by
   `test_reviewer_frontmatter` in `tools/validate/tests/test_pr_reviewer_brief.py`, and
   `check_harness_routing.py` deliberately does not check effort values, so dropping the line
   passes every check. Add a sibling test (name, `effort == "max"`, no `model:`, `tools`
   without Edit or Write), or close it through BL-467's validator item.
-- `pr-ready` Step 4 says "dispatch `conversion-consistency-auditor`" without "by agent
+- **DONE 2026-12-21 with BL-731.** `pr-ready` Step 4 says "dispatch `conversion-consistency-auditor`" without "by agent
   type" or Step 3's "if the type is not available, stop". The effort setting applies only
   when the agent is dispatched by its type, so a general-purpose agent handed the brief
   would run at the session's effort with every tool.
@@ -21737,10 +21740,11 @@ applies.
 3. Unit tests from the vendor's examples, plus one unknown key for each entry type.
 4. Translation waits for BL-459's live check (finding 13.6).
 
-## BL-731 — A dispatch `effort` or the effort env var can lower a review gate `Tier 1`
+## BL-731 — A dispatch `effort` or the effort env var can lower a review gate — DONE `Tier 1`
 
 **Filed:** 2026-12-21. **Source:** 2026-12-21 external audit, finding 18.3.
 **Target:** 2027-01-31.
+**Status:** DONE 2026-12-21 (this PR, branch `fix/bl-731-gate-effort`). The override order was read in the Claude Code sub-agents, model-config and env-vars docs on 2026-12-21: a dispatch `effort` replaces the frontmatter's, `CLAUDE_CODE_EFFORT_LEVEL` wins over both, and an effort cap limits all three. `pr-ready` 1.2.2 Steps 3 and 4 dispatch both gates by agent type with no `effort` (or `max`), allow `high` only for a docs-only diff under the runner's own policy (never a skill, agent definition or rules file), recorded with the review, and tell the user and record the level when the runner knows of a session-wide override or cap below `max`. `model-routing.md` states both routes as a requirement and points to the vendor docs for the order. `repo-audit.js` already dispatches the auditor with no `effort`, and the rule now says to keep it that way. Tests in `tools/validate/tests/test_pr_reviewer_brief.py`: the two skill-text tests fail on main's copy, and `test_gate_agents_are_found` fails when `pr-reviewer.md` or `conversion-consistency-auditor.md` stops declaring `effort: max` (read with `check_harness_routing`'s parser). It finds gates by file name, and a dispatch reaches an agent by its frontmatter `name:`, so a second agent file that takes a gate's name at a lower effort is not caught. A test that workflows dispatch no gate below `max` was tried and dropped: three review rounds each found a dispatch shape a line regex could not read, so it moved to BL-740 as a run of the workflow under a mock. Left to BL-740: no test checks the effort a workflow dispatches a gate at; the evidence does not record the level the review ran at, so an override the runner does not know of still goes unseen; no test pins that the repo's own settings carry no effort override or cap; `pr-ready` does not rule out a `model` passed on a gate dispatch through the Agent tool; nothing checks that an agent file's `name:` matches its file name; and `model-routing.md` and `pr-ready` Step 3 still say a dispatch effort "replaces" the frontmatter's, which is machinery rather than requirement.
 
 **What.**
 - `pr-reviewer` and `conversion-consistency-auditor` declare `effort: max` in frontmatter.
@@ -21921,3 +21925,67 @@ read once at start.
 
 **Do.** Re-probe: add a hook key mid-session and see whether it fires. Correct or narrow the
 note to what the probe shows, as a requirement rather than a description of the harness.
+
+## BL-740 — Review gates: no test of a workflow's gate dispatch effort, the evidence does not record the effort a review ran at, and a dispatch `model` is unchecked `Tier 2`
+
+**Filed:** 2026-12-21. **Source:** `pr-ready` review of `fix/bl-731-gate-effort` (BL-731): its
+Should-fixes, the scan Blockers of its second re-review, and the re-reviews' Nits.
+**Target:** 2027-02-28.
+
+**What.**
+- A workflow `agent()` call can pass `effort`, which replaces a gate's frontmatter `effort: max`.
+  Nothing tests what effort `.claude/workflows/*.js` dispatch a gate at. BL-731 tried a line-regex
+  scan and dropped it: each of three review rounds found a dispatch shape it could not read. The
+  last round found the shorthand `{ agentType }` with a value built at run time, a quoted or computed
+  key, and `agent` received as a function parameter that wraps it with `effort: 'low'`. The
+  reviewer confirmed the shorthand and the parameter cases by running edited copies of
+  `repo-audit.js` under Node with a mock `agent()`: the auditor dispatched at `low` and the scan
+  passed.
+- The scan also found gates by file name, where a dispatch names the agent by its frontmatter
+  `name:` (they match today), and refused a plugin agent type such as `superpowers:code-reviewer`.
+- BL-731 made `pr-ready` dispatch the gates with no lower effort. A session-wide override or cap
+  is still caught only when the runner knows of it: nothing in Step 5 or
+  `tools/validate/evidence.py` records the level the review ran at.
+- The dated local inventory says `CLAUDE_EFFORT` is exported to Bash with the active level, and
+  the BL-731 reviewer's and re-reviewers' Bash showed `CLAUDE_EFFORT=max`, where the dispatching
+  session's Bash showed `high`. If that holds, the reviewer can print its level and
+  `append-review` can require the line. Not verified as the dispatched agent's own level.
+- Nothing pins that `.claude/settings.json` carries no `env` effort override or effort cap. Today
+  it holds neither.
+- The gates pin no model, so they run on the session model. `pr-ready` does not rule out a `model`
+  passed on a gate dispatch through the Agent tool, and per the inventory a subagent on another
+  model takes that model's effort. A workflow `agent()` can pass one too.
+
+**Do.**
+1. Test the workflows by running them, not by reading them: run each `.claude/workflows/*.js`
+   under Node with a mock `agent()` (and mocks for the other runner globals), once per `scope` or
+   other branch its `args` select, and record every dispatch. Fail when a dispatch whose
+   `agentType` resolves to a gate carries an `effort` other than `'max'`, or any `model`. Resolve
+   gates by frontmatter `name:`, not the file name, and leave a namespaced plugin type alone. Prove
+   the test bites with the two edits from BL-731's second re-review: (a) fold the auditor into
+   `INTERNAL_ANGLES` with `effort: 'low'` and dispatch it through a shorthand `agentType,` built at
+   run time; (b) move the full-scope finders into `function internalFinders(agent)` and call it
+   with `(p, o) => agent(p, { effort: 'low', ...o })`. Each must fail it.
+2. Check against the current Claude Code docs, or by a probe, that `CLAUDE_EFFORT` in a dispatched
+   agent's Bash is that agent's level. If so, have the reviewer print it and `append-review`
+   require it.
+3. Add a test that `.claude/settings.json` sets no effort override or cap.
+4. `pr-ready` Steps 3 and 4: no `model` on a gate dispatch.
+5. The re-reviews' Nits, each small:
+   - `model-routing.md` and `pr-ready` Step 3 still say a dispatch effort "replaces" the
+     frontmatter's, and a test pins that sentence: state only the requirement, and record the
+     2026-12-21 docs reading in the dated inventory, whose Workflow row still says "Unverified".
+     "Cap" is not defined in the repo.
+   - Step 3's docs-only limit names skills, agent definitions and rules files only. Say "any file
+     written for agents to follow or consult", which covers the mappings and schemas Step 4
+     triggers on.
+   - `_gate_agents` misses `effort: max<TAB># x` and `effort: MAX`, because `parse_frontmatter`
+     splits comments only at `" #"`. Only a future third gate written that way is exposed.
+   - `_gate_agents` also misreads a double-quoted value that spans lines: with `effort: low` and a
+     description whose continuation line reads `effort: max`, it reports a gate where PyYAML reads
+     `low`. Main's `test_reviewer_frontmatter` has the same blind spot.
+   - `_gate_agents` finds gates by file name, and `tools/validate/check_patterns.py` finds the
+     auditor the same way, while a dispatch reaches an agent by its frontmatter `name:`. A second
+     file that takes `conversion-consistency-auditor`'s name at `effort: low` passes every check
+     (shown offline in BL-731's third re-review). Add a test that every `.claude/agents/*.md` has a
+     `name:` equal to its file name, read with `check_harness_routing`'s parser.
