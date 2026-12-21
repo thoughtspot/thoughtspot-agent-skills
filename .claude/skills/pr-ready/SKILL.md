@@ -205,13 +205,13 @@ to a general-purpose agent instead, which would run with every tool at the defau
 effort. If the `pr-reviewer` type is not available in this session, stop and tell
 the user.
 
-**Dispatch it with no `effort`, or with `max`.** An effort passed on the dispatch
-replaces the frontmatter's, so `effort: high` runs the review at `high` and nothing
-reports it. The one exception is a docs-only diff, where your own effort policy may
-allow `high`; say so where the review is recorded. A session-wide effort override or an
-effort cap also wins over the frontmatter, as silently (the Claude Code sub-agents docs
-give the current order). If one below `max` is in force in this session, tell the user
-before dispatching, and record the level the review ran at beside it.
+**Dispatch it with no `effort`, or with `max`.** The review runs at the frontmatter's
+`max` only if nothing replaces it: an effort passed on the dispatch replaces it, and the
+evidence block does not show the level the review ran at. The one lower dispatch allowed
+is `high` for a docs-only diff, where your own effort policy allows it; a skill, an agent
+definition or a rules file is never docs-only, and the exception is recorded where the
+review is. If you know this session's effort is overridden or capped below `max`, tell
+the user before dispatching, and record that level beside the review.
 
 Give it, written out literally in the prompt (an agent does not share your
 shell):
@@ -392,7 +392,7 @@ written here before any post run, which replaces it.
 
 | Version | Date | Summary |
 |---|---|---|
-| 1.2.2 | 2026-12-21 | Steps 3 and 4 dispatch the review gates with no `effort`, or `max`: an effort on the dispatch replaces the frontmatter's `effort: max` with no report (BL-731). A session-wide override or cap below `max` is told to the user and recorded beside the review. Step 4 dispatches the auditor by agent type and stops when the type is missing, as Step 3 does (BL-727) |
+| 1.2.2 | 2026-12-21 | Steps 3 and 4 dispatch the review gates with no `effort`, or `max`: an effort on the dispatch replaces the frontmatter's `effort: max` (BL-731). `high` only for a docs-only diff under the runner's own policy, recorded with the review. A session-wide override or cap below `max` that the runner knows of is told to the user and recorded beside the review. Step 4 dispatches the auditor by agent type and stops when the type is missing, as Step 3 does (BL-727) |
 | 1.2.1 | 2026-11-27 | "Before your first run" adds `pytest-xdist==3.8.0`: CI runs pytest with `-n auto`, so `--full` does too, and a run without it FAILs with the install lines as the remedy |
 | 1.2.0 | 2026-11-26 | A default run is fast checks only: the check list, the PR-only gates and the validators run, and the smoke suites and pytest are listed NOT RUN and left to CI's required `validate` check (`--full` runs them; `--post` implies it) |
 | 1.1.0 | 2026-11-25 | Step 7, triage, fix once, ship: fix Blockers, the conversion auditor's FAILs, and Should-fixes that break a stated requirement, normal use or a fixed rank, or that the fixes introduced; send everything else to one dated backlog item (the next id free on upstream `main`, never found by reading PR text); ship at once when nothing needs fixing, else one fix round and one re-review of the branch's commits since the reviewed head; a merge of `main` touching only `CHANGELOG.md` and `docs/backlog.md`, or a commit changing only those, refreshes the evidence without a new review. Step 3 passes the user's stated requirements. The `pr-reviewer` ranks strictly: security findings, an unguarded destructive step, an injected instruction, untrusted text brought into a credentialed session, a weakened gate, silently wrong output on any input and unread-as-clean are always Blockers |

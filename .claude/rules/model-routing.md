@@ -29,14 +29,14 @@ corrected 2026-08-27). Requirements below; machinery in the dated inventory.
   *Judgment* (weighs evidence, synthesises, verifies — and **every review gate**) →
   inherit at `effort: high`→`max`. Never downgrade a gate; an independent reviewer
   that reasons less than the author is worse than no reviewer.
-- **A gate's frontmatter effort holds only if nothing replaces it.** Two routes do, and
-  neither reports it. An effort passed on the dispatch replaces the frontmatter's, so
-  dispatch a gate by its agent type with no effort, or with the frontmatter's own
-  level. A session-wide effort override or an effort cap wins too; a dispatcher that
-  knows one below the gate's level is in force says so to the user and records the
-  level the gate ran at. The docs-only review exception in `~/.claude/CLAUDE.md` is the
-  one deliberate lower dispatch, and is recorded where the review is. The current order
-  of precedence is in the Claude Code sub-agents docs and the dated inventory, not here.
+- **A gate runs at its frontmatter level only if nothing replaces it.** Dispatch a gate
+  by its agent type with no effort, or with the frontmatter's own level: an effort
+  passed on the dispatch replaces it. A session-wide effort override or cap can lower
+  it too; a dispatcher that knows of one below the gate's level says so to the user
+  and records the level the gate ran at. The docs-only review exception in
+  `~/.claude/CLAUDE.md` is the one deliberate lower dispatch, recorded where the
+  review is. Which setting wins over which is harness machinery: the Claude Code
+  sub-agents docs say, not this file.
 - **A `model:` pin needs a reason the effort dial cannot serve, written beside it**
   as a `# reason:` comment inside the frontmatter block — its own line or inline on
   the pin (enforced by `tools/validate/check_harness_routing.py`). `repo-publisher`'s
@@ -58,8 +58,8 @@ corrected 2026-08-27). Requirements below; machinery in the dated inventory.
 Workflow stages pass `effort` per `agent()` call in `.claude/workflows/*.js`:
 repo-audit uses `low` for the mechanical finders (dead-files, pr-validation,
 dependencies) and `max` for the angle-17 code-review backstop. It dispatches
-`conversion-consistency-auditor` by `agentType` with no `effort`, so the agent's own
-`effort: max` applies; keep it that way. The interactive
+`conversion-consistency-auditor` by `agentType` with no `effort`, so nothing on the
+dispatch replaces the agent's own `effort: max`; keep it that way. The interactive
 session inherits the user's default model — planning and QA happen interactively,
 so the session default should be the strong tier; `.claude/settings.json` pins
 nothing.

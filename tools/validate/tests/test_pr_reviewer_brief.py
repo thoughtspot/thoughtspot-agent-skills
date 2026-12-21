@@ -20,6 +20,8 @@ import re
 import subprocess
 from pathlib import Path
 
+import pytest
+
 ROOT = Path(__file__).resolve().parents[3]
 AGENT = ROOT / ".claude" / "agents" / "pr-reviewer.md"
 SKILL = ROOT / ".claude" / "skills" / "pr-ready" / "SKILL.md"
@@ -765,14 +767,16 @@ STEP_4 = "## Step 4: converters also get the converter audit"
 
 def test_skill_dispatches_both_gates_with_no_lower_effort():
     # BL-731: an effort passed on the dispatch replaces the frontmatter's `effort: max`,
-    # and nothing reports it. So both gate dispatches say to pass none (or `max`), and
+    # and the evidence does not show the level. So both gate dispatches say to pass none
+    # (or `max`), and
     # Step 3 names the session-wide route and what to do when one is in force.
     text = SKILL.read_text(encoding="utf-8")
     step3 = _flat(_section(text, STEP_3))
     assert "Dispatch it with no `effort`, or with `max`." in step3
-    assert "replaces the frontmatter's" in step3
-    assert "docs-only diff" in step3
-    assert "session-wide effort override or an effort cap" in step3
+    assert "an effort passed on the dispatch replaces it" in step3
+    assert "`high` for a docs-only diff" in step3
+    assert "a skill, an agent definition or a rules file is never docs-only" in step3
+    assert "overridden or capped below `max`" in step3
     assert "tell the user before dispatching" in step3
     step4 = _flat(_section(text, STEP_4))
     assert "with no `effort` (or `max`)" in step4
@@ -788,31 +792,84 @@ def test_skill_dispatches_the_auditor_by_agent_type_only():
             "session, stop and tell the user.") in step4
 
 
-def _gate_agents() -> list:
-    """Every agent whose frontmatter sets `effort: max` — the review gates."""
+def _gate_agents(agents_dir: Path = ROOT / ".claude" / "agents") -> list:
+    """Every agent whose frontmatter sets `effort: max`: the review gates.
+
+    Read with `check_harness_routing`'s own frontmatter parser, so a quoted value or a
+    trailing ` # comment` still counts (refute review of BL-731)."""
+    from check_harness_routing import frontmatter_lines, parse_frontmatter
     gates = []
-    for path in sorted((ROOT / ".claude" / "agents").glob("*.md")):
-        fm = _frontmatter(path)
-        if any(line.strip() == "effort: max" for line in fm):
+    for path in sorted(agents_dir.glob("*.md")):
+        effort = parse_frontmatter(frontmatter_lines(path)).get("effort", "")
+        if effort.strip().strip("\"'") == "max":
             gates.append(path.stem)
     return gates
+
+
+_EFFORT_KEY = re.compile(r"""['"`]?\beffort\b['"`]?\s*:\s*([^,}\s)]+)""")
+
+
+def _open_parens(line: str) -> int:
+    """Net open parentheses on a line, outside '...', "..." and `...` literals."""
+    depth, quote, i = 0, None, 0
+    while i < len(line):
+        ch = line[i]
+        if quote:
+            if ch == "\\":
+                i += 1
+            elif ch == quote:
+                quote = None
+        elif ch in "'\"`":
+            quote = ch
+        elif ch == "(":
+            depth += 1
+        elif ch == ")":
+            depth -= 1
+        i += 1
+    return depth
+
+
+def _lowered_gate_dispatches(src: str, gates: list) -> list:
+    """Every way a workflow could dispatch a gate below `max`, failing closed.
+
+    A gate's name may appear only as a literal `agentType: '<gate>'`, on a line that
+    holds the whole `agent(...)` call. That line may carry no spread and no
+    `Object.assign` (either could add an effort this scan cannot read), and no
+    `effort` key, quoted or not, other than the literal 'max'. Anything else is
+    reported, so a shape the scan cannot read fails rather than passes."""
+    hits = []
+    for gate in gates:
+        literal = re.compile(r"agentType:\s*(['\"`])" + re.escape(gate) + r"\1")
+        for n, line in enumerate(src.splitlines(), 1):
+            if gate not in line:
+                continue
+            where = f"line {n}: {gate}"
+            if not literal.search(line):
+                hits.append(f"{where} named outside a literal agentType")
+                continue
+            if "agent(" not in line or _open_parens(line) != 0:
+                hits.append(f"{where} dispatch is not one whole agent(...) call on its line")
+                continue
+            if "..." in line or "Object.assign" in line:
+                hits.append(f"{where} dispatch builds its options (spread or Object.assign)")
+            for m in _EFFORT_KEY.finditer(line):
+                if m.group(1).strip("'\"`") != "max":
+                    hits.append(f"{where} dispatched with {m.group(0)}")
+    return hits
 
 
 def test_gate_agents_are_found():
     assert {"pr-reviewer", "conversion-consistency-auditor"} <= set(_gate_agents())
 
 
-def _lowered_gate_dispatches(src: str, gates: list) -> list:
-    """agent() option objects that dispatch a gate by agentType with an effort below max."""
-    hits = []
-    for gate in gates:
-        pattern = (r"\{[^{}]*agentType:\s*['\"`]" + re.escape(gate)
-                   + r"['\"`][^{}]*\}")
-        for opts in re.findall(pattern, src):
-            effort = re.search(r"effort:\s*([^,}\s]+)", opts)
-            if effort and effort.group(1).strip("'\"`") != "max":
-                hits.append(f"{gate} dispatched with {effort.group(0)}")
-    return hits
+@pytest.mark.parametrize("value", ["max", "\"max\"", "'max'", "max  # the gate",
+                                   " max"])
+def test_gate_agents_reads_every_spelling_of_max(tmp_path, value):
+    (tmp_path / "g.md").write_text(f"---\nname: g\neffort: {value}\n---\nbody\n",
+                                   encoding="utf-8")
+    (tmp_path / "h.md").write_text("---\nname: h\neffort: high\n---\nbody\n",
+                                   encoding="utf-8")
+    assert _gate_agents(tmp_path) == ["g"]
 
 
 def test_no_workflow_dispatches_a_gate_below_max():
@@ -826,20 +883,34 @@ def test_no_workflow_dispatches_a_gate_below_max():
     assert not hits, hits
 
 
-def test_gate_scan_fires_on_a_lowered_dispatch():
-    # The scan must fire on the case it exists for, not just pass on today's tree.
-    gates = ["pr-reviewer", "conversion-consistency-auditor"]
-    lowered = ("agent(P, { label: 'x', agentType: 'pr-reviewer', effort: 'high' })\n"
-               "agent(Q, {\n  agentType: \"conversion-consistency-auditor\",\n"
-               "  effort: `medium`,\n})")
-    assert _lowered_gate_dispatches(lowered, gates) == [
-        "pr-reviewer dispatched with effort: 'high'",
-        "conversion-consistency-auditor dispatched with effort: `medium`",
-    ]
-    fine = ("agent(P, { agentType: 'pr-reviewer' })\n"
-            "agent(Q, { agentType: 'conversion-consistency-auditor', effort: 'max' })\n"
-            "agent(R, { label: 'deps', effort: 'low' })")
-    assert _lowered_gate_dispatches(fine, gates) == []
+GATES = ["pr-reviewer", "conversion-consistency-auditor"]
+
+
+@pytest.mark.parametrize("line", [
+    # The shapes the refute review of BL-731 showed passing an earlier scan.
+    "agent(P, { label: 'x', agentType: 'pr-reviewer', effort: 'high' })",
+    "agent(P, { label: `conv:${scope}`, agentType: 'pr-reviewer', effort: 'low' })",
+    "agent(P, { agentType: 'pr-reviewer', ...(E ? { effort: E } : {}) })",
+    "const T = 'pr-reviewer'",
+    "agent(P, { agentType: 'pr-reviewer', 'effort': 'low' })",
+    "agent(P, Object.assign({ agentType: 'pr-reviewer' }, LOW))",
+    "agent(P, { schema: { type: 'object' }, agentType: 'pr-reviewer', effort: 'low' })",
+    "agent(P, { agentType: \"pr-reviewer\", effort: `medium` })",
+    "agent(P, { agentType: 'pr-reviewer', effort: E })",
+    "agent(P, {\n  agentType: 'pr-reviewer',\n  effort: 'low',\n})",
+])
+def test_gate_scan_fires_on_every_lowered_or_unreadable_dispatch(line):
+    assert _lowered_gate_dispatches(line, GATES), line
+
+
+@pytest.mark.parametrize("line", [
+    "agent(P, { label: 'c', phase: 'Survey', schema: S, agentType: 'pr-reviewer' })",
+    "agent(P, { agentType: 'conversion-consistency-auditor', effort: 'max' })",
+    "agent(R, { label: 'deps', effort: 'low' })",
+    "finders.push(() => agent(P, { label: `c:${x}`, agentType: 'pr-reviewer' }))",
+])
+def test_gate_scan_passes_a_dispatch_at_the_frontmatter_level(line):
+    assert _lowered_gate_dispatches(line, GATES) == [], line
 
 
 def test_skill_has_a_changelog_as_its_last_section():
