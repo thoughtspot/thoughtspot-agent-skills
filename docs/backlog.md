@@ -3599,7 +3599,7 @@ expression that names a parameter, before the source-column fallback. Substituti
 (what upstream does) fixes the parameter at one value, a change of meaning, so it is allowed only
 with approval at the review checkpoint (invariant R1). Also stale: `mv_build_model.py` ("MVs have
 no parameters") and `coverage-matrix.md` L3 ("Parsed but not translated"; it is not parsed).
-**Target for the stop-gap:** 2027-01-31. *(Re-dated 2026-12-21: the 2026-12-18 target lapsed with the stop-gap not started. It moves to the Medium date because the harm is narrower than recorded; see the 2026-12-21 note.)*
+**Target:** 2027-01-31 for the stop-gap. *(Re-dated 2026-12-21: the 2026-12-18 target lapsed with the stop-gap not started. It moves to the Medium date because the harm is narrower than recorded; see the 2026-12-21 note.)*
 
 **2026-12-21 (external audit 13.8).** The stop-gap is overdue and untouched:
 `_KNOWN_TOP_KEYS` (`mv_parse.py`, ~:190) still lacks `parameters`, and `mv_build_model.py`
@@ -16468,7 +16468,10 @@ run. The item stays open for both, and for the public-docs fallback above.
 twin is `report/impact_probes.py` (~:78-95). The pagination gate misses it because the same
 function has two unrelated loops, PASS 9's (~:439) and PASS 11's cohort loop (~:577); either
 one alone hides it (re-run 2026-12-21). The gate fix is BL-593's. BL-738 removes only PASS 9's
-loop, so it does not expose this request and sets no order with this item.
+loop, so it does not expose this request and sets no order with this item. BL-453 may: it
+splits `impact_cmd` and moves PASS 11 to `sets.discover.discover_sets`, which can leave this
+request in a function with no loop, and the gate then fails it loudly. Land this item first,
+or with BL-453.
 
 ## BL-485 — ts-convert-from-tableau still offers `ts connections get`, which it documents as always empty `Tier 3`
 
@@ -21700,7 +21703,7 @@ applies.
   construct, which is no longer true.
 
 **Do.**
-1. Refuse any DDL holding `IMPORTS` with a named error, in `parse_sv_ddl`. Test both shapes
+1. Refuse any DDL holding `IMPORTS` with a named error, in `parse_sv_ddl`. Test the three shapes
    above.
 2. Add `imports:` and `execute_as:` rows to `snowflake-schema.md` with the vendor's
    constraints, as the audit lists them under finding 13.2. Correct the `GET_DDL` verdict and
@@ -21763,7 +21766,7 @@ applies.
 ## BL-732 — `ts spotter answer` wraps `ai/answer/create`, removed in July 2027 `Tier 2`
 
 **Filed:** 2026-12-21. **Source:** 2026-12-21 external audit, finding 13.11.
-**Target:** 2027-05-31 for the migration; 2027-01-31 for the README note.
+**Target:** 2027-05-31 for the migration; by 2027-01-31 for the README note.
 
 **What.**
 - `ts spotter answer` (`commands/spotter.py`, `_ANSWER_PATH`) calls
@@ -21786,7 +21789,7 @@ applies.
 ## BL-733 — Column impact reads a deprecated custom-action endpoint and cannot see its replacement `Tier 2`
 
 **Filed:** 2026-12-21. **Source:** 2026-12-21 external audit, findings 13.12 and 13.16.
-**Target:** 2027-04-30 for the change; 2027-01-31 for the report caveat and the TML note.
+**Target:** 2027-04-30 for the change; by 2027-01-31 for the report caveat and the TML note.
 
 **What.**
 - `ts columns impact` PASS 10 (`commands/columns.py`, :542) and
