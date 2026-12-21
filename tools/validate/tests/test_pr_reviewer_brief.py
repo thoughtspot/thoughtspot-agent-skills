@@ -806,55 +806,74 @@ def _gate_agents(agents_dir: Path = ROOT / ".claude" / "agents") -> list:
     return gates
 
 
-_EFFORT_KEY = re.compile(r"""['"`]?\beffort\b['"`]?\s*:\s*([^,}\s)]+)""")
+# The one dispatch shape the scan can read: `agent(IDENT, { key: value, ... })`, with no
+# nested braces, parentheses or brackets in the options. Anything else on a line that
+# names a gate is reported (refute re-review of BL-731: a helper that builds the options,
+# or a wrapper such as `run_agent(`, passed a scan that rejected known bad shapes).
+_DISPATCH = re.compile(r"(?<![\w$.])agent\(\s*[A-Za-z_$][\w$]*\s*,\s*\{(?P<opts>[^{}()\[\]]*)\}\s*\)")
+_OPTION = re.compile(r"""^(?P<key>[A-Za-z_$][\w$]*)\s*:\s*"""
+                     r"""(?P<value>'[^'\\]*'|"[^"\\]*"|`[^`\\$]*`|[A-Za-z_$][\w$]*)$""")
+_ALLOWED_KEYS = {"label", "phase", "schema", "agentType", "effort"}
+_LITERAL = re.compile(r"""^(['"`])(?P<text>.*)\1$""")
+# An agentType whose value is not one plain string literal could resolve to a gate.
+_COMPUTED_AGENT_TYPE = re.compile(r"""agentType\s*:\s*(?!\s)(?!(['"`])[\w-]+\1\s*[,}])""")
+# A workflow that rebinds `agent` could lower every dispatch through it.
+_AGENT_REBOUND = re.compile(r"(?<![\w$.])(?:(?:const|let|var|function)\s+agent\b|agent\s*=(?!=))")
 
 
-def _open_parens(line: str) -> int:
-    """Net open parentheses on a line, outside '...', "..." and `...` literals."""
-    depth, quote, i = 0, None, 0
-    while i < len(line):
-        ch = line[i]
-        if quote:
-            if ch == "\\":
-                i += 1
-            elif ch == quote:
-                quote = None
-        elif ch in "'\"`":
-            quote = ch
-        elif ch == "(":
-            depth += 1
-        elif ch == ")":
-            depth -= 1
-        i += 1
-    return depth
+def _option_problem(opts: str, gate: str) -> str:
+    """Why an options object is not the readable shape for `gate`, or '' if it is."""
+    parts = [part.strip() for part in opts.split(",")]
+    if parts and parts[-1] == "":
+        parts.pop()                                   # a trailing comma
+    seen = {}
+    for part in parts:
+        m = _OPTION.match(part)
+        if not m:
+            return f"option `{part}` is not `key: literal-or-name`"
+        key, value = m.group("key"), m.group("value")
+        if key not in _ALLOWED_KEYS:
+            return f"option `{key}` is not one of {sorted(_ALLOWED_KEYS)}"
+        if key in seen:
+            return f"option `{key}` given twice"
+        seen[key] = value
+    literal = {k: _LITERAL.match(v) for k, v in seen.items()}
+    if not literal.get("agentType") or literal["agentType"].group("text") != gate:
+        return f"agentType is not the literal '{gate}'"
+    if "effort" in seen and (not literal["effort"] or literal["effort"].group("text") != "max"):
+        return f"effort `{seen['effort']}` is not the literal 'max'"
+    return ""
 
 
 def _lowered_gate_dispatches(src: str, gates: list) -> list:
-    """Every way a workflow could dispatch a gate below `max`, failing closed.
+    """Workflow lines that could dispatch a gate below `max`, by allowing one shape only.
 
-    A gate's name may appear only as a literal `agentType: '<gate>'`, on a line that
-    holds the whole `agent(...)` call. That line may carry no spread and no
-    `Object.assign` (either could add an effort this scan cannot read), and no
-    `effort` key, quoted or not, other than the literal 'max'. Anything else is
-    reported, so a shape the scan cannot read fails rather than passes."""
+    A line that names a gate passes only if every mention of that gate sits inside an
+    `agent(NAME, { ... })` call whose options are each `key: <string literal or name>`,
+    drawn from label, phase, schema, agentType and effort, each at most once, with
+    agentType the gate's name as a literal and effort, if present, the literal 'max'.
+    Any other line that names a gate is reported, whatever builds its options, as is
+    any agentType that is not one plain string literal and any rebinding of `agent`.
+    It reads lines, not JavaScript: a call split across lines, or a gate named in a
+    comment or a prompt, is reported too."""
     hits = []
-    for gate in gates:
-        literal = re.compile(r"agentType:\s*(['\"`])" + re.escape(gate) + r"\1")
-        for n, line in enumerate(src.splitlines(), 1):
+    for n, line in enumerate(src.splitlines(), 1):
+        if _COMPUTED_AGENT_TYPE.search(line):
+            hits.append(f"line {n}: agentType is not one plain string literal")
+        if _AGENT_REBOUND.search(line):
+            hits.append(f"line {n}: `agent` is rebound")
+        for gate in gates:
             if gate not in line:
                 continue
-            where = f"line {n}: {gate}"
-            if not literal.search(line):
-                hits.append(f"{where} named outside a literal agentType")
+            accepted, problems = [], []
+            for m in _DISPATCH.finditer(line):
+                problem = _option_problem(m.group("opts"), gate)
+                (problems if problem else accepted).append(problem or m.span())
+            mentions = [m.start() for m in re.finditer(re.escape(gate), line)]
+            if all(any(lo <= at < hi for lo, hi in accepted) for at in mentions):
                 continue
-            if "agent(" not in line or _open_parens(line) != 0:
-                hits.append(f"{where} dispatch is not one whole agent(...) call on its line")
-                continue
-            if "..." in line or "Object.assign" in line:
-                hits.append(f"{where} dispatch builds its options (spread or Object.assign)")
-            for m in _EFFORT_KEY.finditer(line):
-                if m.group(1).strip("'\"`") != "max":
-                    hits.append(f"{where} dispatched with {m.group(0)}")
+            why = "; ".join(p for p in problems if p) or "not a plain agent(NAME, { ... }) call"
+            hits.append(f"line {n}: {gate} dispatch is not the readable shape ({why})")
     return hits
 
 
@@ -887,7 +906,7 @@ GATES = ["pr-reviewer", "conversion-consistency-auditor"]
 
 
 @pytest.mark.parametrize("line", [
-    # The shapes the refute review of BL-731 showed passing an earlier scan.
+    # The shapes the pre-PR review of BL-731 showed passing the first scan.
     "agent(P, { label: 'x', agentType: 'pr-reviewer', effort: 'high' })",
     "agent(P, { label: `conv:${scope}`, agentType: 'pr-reviewer', effort: 'low' })",
     "agent(P, { agentType: 'pr-reviewer', ...(E ? { effort: E } : {}) })",
@@ -898,16 +917,51 @@ GATES = ["pr-reviewer", "conversion-consistency-auditor"]
     "agent(P, { agentType: \"pr-reviewer\", effort: `medium` })",
     "agent(P, { agentType: 'pr-reviewer', effort: E })",
     "agent(P, {\n  agentType: 'pr-reviewer',\n  effort: 'low',\n})",
+    # The shapes the re-review showed passing the second.
+    "agent(P, survey({ label: 'c', agentType: 'pr-reviewer' }))",
+    "run_agent(P, { label: 'c', agentType: 'pr-reviewer' })",
+    "subagent(P, { agentType: 'pr-reviewer' })",
+    "agent(P, withEffort({ agentType: 'pr-reviewer' }, 'low'))",
+    "agent(P, { agentType: 'pr-reviewer', effort: max })",
+    "agent(P, { agentType: 'pr-reviewer', effort: 'max' && 'low' })",
+    "agent(P, { agentType: 'pr-reviewer', [EFFORT]: 'low' })",
+    "agent(P, { agentType: 'pr-reviewer', ['effort']: 'low' })",
+    "agent(P, { agentType: 'pr-reviewer', get effort() { return 'low' } })",
+    "agent(P, { agentType: `pr-${'reviewer'}` })",
+    "agent(P, { agentType: 'pr-' + 'reviewer' })",
+    "agent(P, { agentType: 'pr-reviewer' }) || run_agent(P, { agentType: 'pr-reviewer' })",
+    # A model on a gate dispatch can change the effort too (BL-740 item 3).
+    "agent(P, { agentType: 'pr-reviewer', model: 'cheap' })",
+    # Read conservatively: an interpolated label is refused, which is the safe direction.
+    "finders.push(() => agent(P, { label: `c:${x}`, agentType: 'pr-reviewer' }))",
+    "agent(P, { agentType: 'pr-reviewer', agentType: 'pr-reviewer' })",
 ])
 def test_gate_scan_fires_on_every_lowered_or_unreadable_dispatch(line):
     assert _lowered_gate_dispatches(line, GATES), line
 
 
 @pytest.mark.parametrize("line", [
+    "agent(P, { agentType: AUDITOR })",
+    "agent(P, { label: 'x', agentType: `${kind}`, effort: 'low' })",
+    "const agent = (p, o) => realAgent(p, { ...o, effort: 'low' })",
+    "agent = wrap(agent)",
+])
+def test_gate_scan_fires_on_a_computed_agent_type_or_a_rebound_agent(line):
+    # These lines name no gate, yet could dispatch one: still reported.
+    assert _lowered_gate_dispatches(line, GATES), line
+
+
+@pytest.mark.parametrize("line", [
     "agent(P, { label: 'c', phase: 'Survey', schema: S, agentType: 'pr-reviewer' })",
     "agent(P, { agentType: 'conversion-consistency-auditor', effort: 'max' })",
+    "agent(P, { agentType: 'pr-reviewer', })",
     "agent(R, { label: 'deps', effort: 'low' })",
-    "finders.push(() => agent(P, { label: `c:${x}`, agentType: 'pr-reviewer' }))",
+    "finders.push(() => agent(P, { label: 'c', agentType: 'pr-reviewer' }))",
+    "if (agent === undefined) throw new Error('no agent')",
+    # The options are an inline literal nothing else holds, so a later assignment to
+    # some other object cannot reach this dispatch.
+    "agent(P, { agentType: 'pr-reviewer' }); o.effort = 'low'",
+    "finders.push(() => agent(P, { label: `internal:${a.key}`, ...(a.effort ? { effort: a.effort } : {}) }))",
 ])
 def test_gate_scan_passes_a_dispatch_at_the_frontmatter_level(line):
     assert _lowered_gate_dispatches(line, GATES) == [], line
