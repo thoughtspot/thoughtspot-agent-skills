@@ -21921,3 +21921,17 @@ read once at start.
 
 **Do.** Re-probe: add a hook key mid-session and see whether it fires. Correct or narrow the
 note to what the probe shows, as a requirement rather than a description of the harness.
+
+## BL-740 — Probe literals, functions and parameters in a join `on` clause `Tier 2`
+
+**Filed:** 2026-12-21. **Source:** OKF to ThoughtSpot feasibility assessment.
+**Target:** 2027-02-28.
+
+**What.** `thoughtspot-model-tml.md` ("Literals and functions in `on`") now says a join `on`
+can compare a column with a literal and cannot apply a function. The repo owner confirmed this;
+no probe in this repo has shown it. Four forms are still unverified: `!=` or `<>` against a
+literal, string versus numeric literals, `in`, and a parameter in place of a literal.
+
+**Do.** Probe each form with `VALIDATE_ONLY` on a test cluster, a Model inline join and a Table
+`joins_with` both. Record the verbatim responses and the generated SQL. Then update the section
+and its currency marker.
