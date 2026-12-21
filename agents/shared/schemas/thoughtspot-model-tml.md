@@ -1,4 +1,4 @@
-<!-- currency: thoughtspot — 2026-11 (2026-11-22: as-of joins REMOVED as a claimed capability -- a bare `>=` FILTERS, it does not SELECT the latest of several qualifying rows, so it is sound only where the data guarantees one match (live probe on se-thoughtspot: half-open range 32 = correct, end condition dropped 88; warehouse oracle agreed on both). Confirms the 2026-09-08 fidelity study and BL-240. Range joins live-verified the same day, generated SQL captured. 2026-11-17: live-verified that joins[].cardinality REJECTS MANY_TO_MANY, in both the Model inline and Table joins_with contexts; the enum is MANY_TO_ONE/ONE_TO_MANY/ONE_TO_ONE. 2026-07-30: live-verified on se-thoughtspot — columns[].description confirmed on formula-backed entries, no data_type on formulas[]/columns[], and the single join-type vocabulary INNER/LEFT_OUTER/RIGHT_OUTER/OUTER confirmed in both Model and Table contexts; earlier 2026-07-30: added columns[] properties.calendar / index_priority / is_attribution_dimension, widened index_type + currency_type from a product-docs sweep; also 2026-07-30, from a 500-document TML property census on se-thoughtspot covering 143 Models: added action_object_associations[] and columns[].properties.value_casing, extended geo_config with the country boolean and custom-map roles, rewrote the calendar value vocabulary, recorded index_priority as a non-integral number, loosened the joins[] either/or framing for 12 observed hybrids, and raised the lesson_plans evidence to 8 Models; prior: validated in 2026-07-11 external sweep; 2026-07-31: live-verified (VALIDATE_ONLY on se-thoughtspot) that an inline model join REQUIRES type and cardinality together -- "both  type and cardinality should be defined" -- and re-confirmed LEFT_OUTER accepted on a real Model's inline joins (BL-174); 2026-09-23: documented model_instructions.data_model_instructions, which had been absent from this file while being read in production -- written up from EXISTING live evidence (confirmed in exported TML, and the ai/instructions/get twin tested on champ-staging 2026-06-18), NOT from a new product probe, so the leading anchor date is deliberately left at 2026-07) -->
+<!-- currency: thoughtspot — 2026-11 (2026-12-21: documented that a join `on` can hold a literal and cannot hold a function, owner-confirmed, NOT live-probed (BL-740), so the anchor date stays at 2026-11. 2026-11-22: as-of joins REMOVED as a claimed capability -- a bare `>=` FILTERS, it does not SELECT the latest of several qualifying rows, so it is sound only where the data guarantees one match (live probe on se-thoughtspot: half-open range 32 = correct, end condition dropped 88; warehouse oracle agreed on both). Confirms the 2026-09-08 fidelity study and BL-240. Range joins live-verified the same day, generated SQL captured. 2026-11-17: live-verified that joins[].cardinality REJECTS MANY_TO_MANY, in both the Model inline and Table joins_with contexts; the enum is MANY_TO_ONE/ONE_TO_MANY/ONE_TO_ONE. 2026-07-30: live-verified on se-thoughtspot — columns[].description confirmed on formula-backed entries, no data_type on formulas[]/columns[], and the single join-type vocabulary INNER/LEFT_OUTER/RIGHT_OUTER/OUTER confirmed in both Model and Table contexts; earlier 2026-07-30: added columns[] properties.calendar / index_priority / is_attribution_dimension, widened index_type + currency_type from a product-docs sweep; also 2026-07-30, from a 500-document TML property census on se-thoughtspot covering 143 Models: added action_object_associations[] and columns[].properties.value_casing, extended geo_config with the country boolean and custom-map roles, rewrote the calendar value vocabulary, recorded index_priority as a non-integral number, loosened the joins[] either/or framing for 12 observed hybrids, and raised the lesson_plans evidence to 8 Models; prior: validated in 2026-07-11 external sweep; 2026-07-31: live-verified (VALIDATE_ONLY on se-thoughtspot) that an inline model join REQUIRES type and cardinality together -- "both  type and cardinality should be defined" -- and re-confirmed LEFT_OUTER accepted on a real Model's inline joins (BL-174); 2026-09-23: documented model_instructions.data_model_instructions, which had been absent from this file while being read in production -- written up from EXISTING live evidence (confirmed in exported TML, and the ai/instructions/get twin tested on champ-staging 2026-06-18), NOT from a new product probe, so the leading anchor date is deliberately left at 2026-07) -->
 
 # ThoughtSpot Model TML — Construction Reference
 
@@ -253,6 +253,25 @@ tables with valid-from/valid-to windows.
 - The range example above is live-verified (2026-11-22, `se-thoughtspot`). The generated SQL
   carries the conditions unchanged:
   `ON ("ta_2"."ENTRY_DATE" >= "ta_1"."PERIOD_START" AND "ta_2"."ENTRY_DATE" < "ta_1"."PERIOD_END")`
+
+#### Literals and functions in `on`
+
+An `on` expression can compare a column with a **literal**. It cannot apply a **function** to
+either side. Confirmed by the repo owner on 2026-12-21; not yet probed live in this repo (BL-740).
+
+```yaml
+# Allowed: a constant narrows the join
+'on': '[FACT::PARTY_ID] = [PARTY::PARTY_ID] and [PARTY::SRC_SYS_ID] = 3'
+
+# Not allowed: a function on a join column
+'on': '[CTRL::FREQ_ID] = [FREQ::FREQ_ID] and lower([CTRL::GRP_NM]) = ''monthly'''
+```
+
+- A literal keeps a left join's meaning: rows that fail the constant keep NULLs. Moving the
+  constant into a Model filter instead turns the left join into an inner join.
+- For a function, add a computed column in the warehouse or a SQL View, and join on that.
+- Not yet verified: `!=` or `<>` against a literal, string versus numeric literals, `in`, and a
+  parameter in place of a literal (BL-740).
 
 ### `columns[]` fields
 
