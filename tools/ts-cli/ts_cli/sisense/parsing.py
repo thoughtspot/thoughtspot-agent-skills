@@ -160,6 +160,16 @@ def _items(widget: dict):
             yield pname, item
 
 
+def _ignore(widget: dict) -> dict:
+    """``metadata.ignore`` -> {all, ids, dimensions}: the dashboard filters this widget
+    does not take (``ids`` are dashboard filter ``instanceid``s)."""
+    ig = (widget.get("metadata") or {}).get("ignore") or {}
+    if not isinstance(ig, dict):
+        ig = {}
+    return {"all": bool(ig.get("all")), "ids": list(ig.get("ids") or []),
+            "dimensions": list(ig.get("dimensions") or [])}
+
+
 def _jaql_to_field(jaql: dict) -> dict | None:
     """One JAQL item -> field dict, or None for gauge-bound / empty items."""
     if not isinstance(jaql, dict):
@@ -178,8 +188,9 @@ def _jaql_to_field(jaql: dict) -> dict | None:
     else:
         kind, f = "dimension", None
     out = {"kind": kind, "dim": dim, "agg": agg, "title": jaql.get("title") or "",
-           "formula": f, "level": jaql.get("level")}
-    for key in ("datatype", "firstday", "dateTimeLevel"):
+           "formula": f, "level": jaql.get("level"),
+           "datatype": jaql.get("datatype") or ""}
+    for key in ("firstday", "dateTimeLevel"):
         if jaql.get(key):
             out[key] = jaql[key]
     return out
@@ -236,6 +247,7 @@ _KIND_FILTER_KEYS = {
     "relative_date": {"last", "next"},
     "top_n": {"top", "bottom", "by"},
     "range": {"from", "to", "fromNotEqual", "toNotEqual", "equals", "isBetween"},
+    "all": set(),
     "unknown": set(),
 }
 
@@ -252,7 +264,7 @@ def _unsupported_keys(kind: str, f: dict) -> list:
 _CONDITION_KEYS = {k: v - {"by", "isCondition", "isBetween"} for k, v in _KIND_FILTER_KEYS.items()}
 # `explicit` as Sisense writes it beside each kind (21 real dashboards: members true, all and
 # exclude false); any other value is refused rather than given a meaning.
-_EXPLICIT_OK = {"member": (True,), "exclude": (False,), "unknown": (False,)}
+_EXPLICIT_OK = {"member": (True,), "exclude": (False,), "unknown": (False,), "all": (False,)}
 
 
 def _combination_problems(kind: str, f: dict) -> list:
@@ -275,9 +287,16 @@ def _member_shape_problems(kind: str, f: dict) -> list:
     return ["members (not a list)"] if kind in ("member", "exclude") and not isinstance(members, list) else []
 
 
-# Ordered so the first matching kind wins (member > exclude > relative_date > top_n > range).
+def _classify_all(f: dict, dim) -> dict | None:
+    if not f.get("all"):
+        return None
+    return {"kind": "all", "dim": dim, "operator": "all", "values": [], "raw": f}
+
+
+# Ordered so the first matching kind wins
+# (member > exclude > relative_date > top_n > range > all).
 _FILTER_CLASSIFIERS = (_classify_member, _classify_exclude, _classify_relative_date,
-                       _classify_top_n, _classify_range)
+                       _classify_top_n, _classify_range, _classify_all)
 
 
 def _classify_filter(jaql: dict) -> dict | None:
@@ -373,6 +392,12 @@ def parse_widget(widget: dict, warnings: list) -> dict:
         "fields": acc["fields"],
         "filters": acc["filters"],
     }
+    try:
+        out["ignore"] = _ignore(widget)
+    except Exception as e:  # a malformed ignore block flags the widget, never aborts the parse
+        warnings.append(f"Could not read the ignore setting of widget {widget.get('oid', '?')}: {e}")
+        acc["unsupported"].add(f"unreadable ignore ({type(e).__name__}: {e})")
+        out["ignore"] = {"all": False, "ids": [], "dimensions": []}
     source = (widget.get("datasource") or {}).get("title") if isinstance(widget.get("datasource"), dict) else None
     if source:
         out["datasource"] = source
