@@ -8,7 +8,7 @@ model authoring, multi-tenancy governance, and data querying. Packaged for
 
 ## Skills
 
-The catalog has <!-- BEGIN GENERATED: skills-total -->38 skills across seven categories<!-- END GENERATED: skills-total -->. Every skill runs in both Claude Code and Cortex Code
+The catalog has <!-- BEGIN GENERATED: skills-total -->39 skills across seven categories<!-- END GENERATED: skills-total -->. Every skill runs in both Claude Code and Cortex Code
 CLI except `ts-profile-snowflake`, which is Claude Code only (Cortex Code manages Snowflake
 connections natively), and the two Custom Charts skills, which link into Claude Code only
 (they drive a local browser and the ThoughtSpot MCP, and have not been run on Cortex Code
@@ -23,7 +23,7 @@ see [skill personas](docs/skill-personas.md).
 | [Setup](#setup) | Nothing else runs until credentials and data exist | 7 |
 | [Conversion](#conversion) | The semantics already exist elsewhere, and rebuilding them by hand is what stalls a migration | 12 |
 | [Semantic Authoring](#semantic-authoring) | A Model that imports cleanly can still answer badly or run slowly | 8 |
-| [Platform & Governance](#platform--governance) | Many audiences, one definition, without a copy per tenant | 5 |
+| [Platform & Governance](#platform--governance) | Many audiences, one definition, without a copy per tenant | 6 |
 | [Query](#query) | Getting data out programmatically, and seeing the SQL behind a disputed number | 1 |
 | [Recipes](#recipes) | The same analytical need recurs account after account | 3 |
 | [Custom Charts](#custom-charts) | A native chart can't show the story, and a hand-built custom chart ships as a blank tile | 2 |
@@ -119,6 +119,7 @@ see [skill personas](docs/skill-personas.md).
 | [`ts-publish-orgs`](agents/cli/ts-publish-orgs/SKILL.md) | Publish Tables, Models, Answers and Liveboards from the Primary Org to target Orgs without copying them, defining the template variables and parameterization publishing requires, via the `ts publish export` → `resolve` → `apply` pipeline, with `rollback` to undo and `status` to verify |
 | [`ts-security-columns`](agents/cli/ts-security-columns/SKILL.md) | Restrict which columns a group can see on a Table or Model — chooses between the two mechanisms (column security rules and column-level sharing) **per Org**, explains the trade-off, and drives `ts share` / `ts security column-rules` |
 | [`ts-audit`](agents/cli/ts-audit/SKILL.md) | Scan an environment across five angles — AI Readiness, Data Modeling, Human Readiness, Performance, Security — with per-model scorecards and prioritised findings |
+| [`ts-object-formula-date-formats`](agents/cli/ts-object-formula-date-formats/SKILL.md) | Scan a cluster for formulas whose date format breaks on BigQuery from 26.11 (`to_string` wrong values, `to_date` failures); rated findings with links and corrected TML to fix by hand (read-only) |
 | [`ts-dependency-manager`](agents/cli/ts-dependency-manager/SKILL.md) | Audit dependencies, safely remove or repoint columns across Models, Views, Answers, Liveboards, or delete an object with everything built on it (administrators only, dry run first) |
 | [`ts-variable-timezone`](agents/cli/ts-variable-timezone/SKILL.md) | Search, set, or remove timezone values for the `ts_user_timezone` variable at org or user level ⚠️ Beta in 26.5, EA in 26.6 |
 

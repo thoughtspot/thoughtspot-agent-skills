@@ -29,6 +29,7 @@ from ts_cli.formula_common import (
     sql_passthrough_call,
     sql_int_digits,
 )
+from ts_cli.formula_text import ts_row_passthroughs
 
 #: Units that are binary operators in a translator's flat ``units`` list (after keyword
 #: translation, so ``and`` / ``or`` are lower case). Anything else is an operand.
@@ -619,3 +620,23 @@ def sqlf_like(op: str, operand: str, pattern: str) -> str:
             f"{op} pattern {p} holds a double quote, a brace or a backslash, which a "
             "sql_*_op template cannot carry")
     return f'sql_bool_op ( "{{0}} {op} {p}" , {operand} )'
+
+
+# --- row-level pass-through over an aggregate (task 8b, trap 14) -------------------------
+
+def sqlf_refuse_row_passthrough_over_aggregate(text: str, resolver=None) -> None:
+    """Refuse translated ``text`` when a row-level ``sql_*_op`` pass-through has an
+    aggregated argument: by its text, a metric reference or a Databricks ``__MVREF_n__``
+    (``sqlf_resolver_is_aggregated``). The pass-through's exact form is the warehouse
+    function over a row; nothing shows what ThoughtSpot does with one wrapped round an
+    aggregate (`UPPER(MAX(s))` was ``sql_string_op ( "UPPER({0})" , max ( s ) )``). Run once
+    over each translator's output, so every builder is covered, not a list of functions.
+    An argument's string literals are blanked first, so ``'max ('`` is not an aggregate."""
+    is_agg = sqlf_resolver_is_aggregated(resolver)
+    for op, template, args in ts_row_passthroughs(text):
+        if any(is_agg(re.sub(r"'(?:[^']|'')*'", "''", a)) for a in args):
+            name = re.search(r"[A-Za-z_]+", template)
+            raise UntranslatableError(
+                f"{name.group().upper() if name else op} over an aggregate has no exact "
+                f"ThoughtSpot form (its exact form is a row-level pass-through, {op}, which "
+                "cannot wrap an aggregate)")

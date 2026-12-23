@@ -46,7 +46,9 @@ LEVEL0 = [
     ("sisense", "ROUND(SUM([rev]), 2)", "round(sum([TABLE::rev]), 0.01)"),
     ("snowflake", "DATEDIFF('day', order_date, ship_date)",
      "diff_days ( [TABLE::ship_date] , [TABLE::order_date] )"),
-    ("databricks", "date_add(`order_date`, 3)", "add_days ( [TABLE::order_date] , 3 )"),
+    # no column types at level 0, so the value is cut to a date as Databricks does
+    # (a TIMESTAMP keeps its time of day in add_days; task 8b fix round 1)
+    ("databricks", "date_add(`order_date`, 3)", "add_days ( date ( [TABLE::order_date] ) , 3 )"),
     ("excel", '=IFERROR([@a]/[@b],0)', "safe_divide ( [TABLE::a] , [TABLE::b] )"),
     ("google_sheets", "=IFERROR(A2/B2)", "[TABLE::A] / [TABLE::B]"),
 ]

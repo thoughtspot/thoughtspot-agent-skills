@@ -271,6 +271,9 @@ def test_object_url_per_type():
     assert object_url(BASE, "MODEL", MG) == f"{BASE}/#/data/tables/{MG}"
     assert object_url(BASE + "/", "ANSWER", AG) == f"{BASE}/#/saved-answer/{AG}"
     assert object_url(BASE, "LIVEBOARD", LG) == f"{BASE}/#/pinboard/{LG}"
+    # a Worksheet and a View open on the Model's data page
+    assert object_url(BASE, "WORKSHEET", MG) == f"{BASE}/#/data/tables/{MG}"
+    assert object_url(BASE, "VIEW", MG) == f"{BASE}/#/data/tables/{MG}"
 
 
 def test_object_url_refuses_what_it_cannot_link():

@@ -32,6 +32,7 @@ from ts_cli.databricks.mv_latest_period import (
 from ts_cli.databricks.mv_lod_grain import refuse_aggregates_over_lods
 from ts_cli.databricks.mv_sql import UntranslatableError, translate_sql_expr
 from ts_cli.sql_forms import sqlf_aggregate_window_values
+from ts_cli.formula_text import string_case_note, ts_constant_per_group, ts_text_is_aggregated
 from ts_cli.formula_week import week_start_note
 from ts_cli.databricks.mv_window_translate import translate_window_measure
 
@@ -120,6 +121,17 @@ _DIM_REFS: ContextVar[dict[str, str]] = ContextVar("_DIM_REFS", default={})
 #: as that dimension (it shadows a same-named source column), so it is refused, never
 #: read as the column (BL-629).
 _SKIPPED = "\0skipped"
+#: The references (``[formula_X]``) of this run's dimensions whose formula CONTAINS an
+#: aggregate: an LOD (``group_aggregate``), or a formula using one, row-level or not. The
+#: resolver hands this set out as ``metric_refs``, so a pass-through or CAST over one is
+#: judged as over an aggregate (task 8b, fix round 1). Filled in place by
+#: ``_register_dimension``, which reads the formula with its literals, templates and
+#: names blanked (fix round 3).
+_AGG_DIM_REFS: ContextVar[set[str]] = ContextVar("_AGG_DIM_REFS", default=frozenset())
+#: The subset whose value is CONSTANT PER GROUP: an LOD dimension, or one computed from LOD
+#: dimensions and literals alone (``ts_constant_per_group``). Only these pass the
+#: ANY_VALUE()/MEASURE() gate in ``_inline_and_translate`` (task 8b, fix round 3).
+_CONST_DIM_REFS: ContextVar[set[str]] = ContextVar("_CONST_DIM_REFS", default=frozenset())
 
 
 def visible_dims() -> dict[str, str]:
@@ -167,6 +179,7 @@ def make_resolver(tables: dict, scalars: list[dict] | None = None,
             return dim_ref
         table, column = resolve_parts(tables, path)
         return f"[{table}::{column}]"
+    resolve.metric_refs = _AGG_DIM_REFS.get()  # type: ignore[attr-defined]
     return resolve
 
 
@@ -240,20 +253,23 @@ def _entry(name: str, role: str, output_kind: str, column_type: str,
             "comment": meta.get("comment"),
             "synonyms": list(meta.get("synonyms") or []),
             "format": meta.get("format"),
-            "annotations": _with_week_note(annotations, ts_expr)}
+            "annotations": _with_review_notes(annotations, ts_expr)}
 
 
 #: Annotation kind carrying ``formula_week.week_start_note`` (BL-334 item 2).
 WEEK_START_KIND = "week_start_assumption"
+#: Annotation kind carrying ``formula_text.string_case_note`` (task 8b, trap 6; BL-333).
+STRING_CASE_KIND = "string_case_approximate"
 
 
-def _with_week_note(annotations: list[dict] | None, ts_expr: str | None) -> list[dict]:
-    """``annotations`` plus the shared Monday-week-start advisory when ``ts_expr``
-    calls a week-dependent function — a review flag, never a skip."""
+def _with_review_notes(annotations: list[dict] | None, ts_expr: str | None) -> list[dict]:
+    """``annotations`` plus the shared advisories ``ts_expr`` calls for: the Monday week
+    start and a string comparison ThoughtSpot runs ignoring case. Review flags, never a skip."""
     out = list(annotations or [])
-    note = week_start_note(ts_expr, "databricks")
-    if note and not any(a.get("kind") == WEEK_START_KIND for a in out):
-        out.append({"kind": WEEK_START_KIND, "detail": note})
+    for kind, note in ((WEEK_START_KIND, week_start_note(ts_expr, "databricks")),
+                       (STRING_CASE_KIND, string_case_note(ts_expr))):
+        if note and not any(a.get("kind") == kind for a in out):
+            out.append({"kind": kind, "detail": note})
     return out
 
 
@@ -343,7 +359,7 @@ def translate_filter(filter_sql: str, tables: dict) -> dict:
     # Same annotations[] channel as translated[] entries, so the skill's review
     # step surfaces a week-dependent filter too (BL-334 review).
     return {"name": "MV Filter", "column_type": "ATTRIBUTE", "ts_expr": ts,
-            "annotations": _with_week_note([], ts)}
+            "annotations": _with_review_notes([], ts)}
 
 
 _COLUMN_AGG = {"SUM": "SUM", "AVG": "AVERAGE", "MIN": "MIN", "MAX": "MAX",
@@ -506,11 +522,14 @@ def translate_metric_view(parsed: dict, tables: dict, *,
     """Translate a parse-mv result. Content failures -> skipped[]; only a
     malformed tables map raises (ValueError -> command exit 1)."""
     tables = normalize_tables(tables)
-    token = _DIM_REFS.set({})
+    token, agg_token = _DIM_REFS.set({}), _AGG_DIM_REFS.set(set())
+    const_token = _CONST_DIM_REFS.set(set())
     try:
         return _translate_metric_view(parsed, tables, allow_row_lag)
     finally:
         _DIM_REFS.reset(token)
+        _AGG_DIM_REFS.reset(agg_token)
+        _CONST_DIM_REFS.reset(const_token)
 
 
 def _refuse_skipped_earlier_dimension(dim: dict, parsed: dict,
@@ -581,6 +600,11 @@ def _register_dimension(dim: dict, by_name: dict, skip_names: set, visible: dict
     entry = by_name[dim["name"]]
     ref = dimension_ref(entry)
     visible.setdefault(key, ref)
+    ts_expr = entry.get("ts_expr") or ""
+    if ts_text_is_aggregated(ts_expr, _AGG_DIM_REFS.get()):
+        _AGG_DIM_REFS.get().add(ref)
+    if ts_constant_per_group(ts_expr, _CONST_DIM_REFS.get()):
+        _CONST_DIM_REFS.get().add(ref)
     partitioned = dim["kind"] == "lod_window" and dim["partition_by"]
     if partitioned or any(r in (entry.get("ts_expr") or "") for r in lod_refs):
         lod_refs.add(ref)
@@ -773,29 +797,41 @@ def _inline_and_translate(m, parsed, tables, by_name, skip_names,
         return translate_window_measure(m, parsed["dimensions"], tables, allow_row_lag)
     entry = translate_measure(m, tables)
     refs = entry["inlined_refs"]
+    calls = [c.group(1).upper() for c in _MEASURE_SUB_RE.finditer(
+        mask_string_literals(strip_sql_comments(m["expr"])))]  # as _prepare_cross_measure
 
     def substitute(match: re.Match) -> str:
         ref = refs[int(match.group(1))]
         if ref in skip_names or ref not in by_name:
             raise UntranslatableError(
                 f"references '{ref}', which was skipped or does not exist")
-        return f"( {_inline_text(by_name[ref])} )"
+        ref_entry = by_name[ref]
+        if ref_entry.get("role") == "dimension" and \
+                dimension_ref(ref_entry) not in _CONST_DIM_REFS.get():
+            # task 8b, fix rounds 2-3: the inlined value would be summed over the rows
+            raise UntranslatableError(
+                f"{calls[int(match.group(1))]}({ref}) of a row-level dimension (its value "
+                "can differ between the rows of a group) has no exact ThoughtSpot form: "
+                "Databricks returns one value per group, but the inlined value would be "
+                "summed over the group's rows. A dimension translates here only when it is "
+                "an LOD dimension (a window aggregate) or is computed from LOD dimensions "
+                "and literals alone")
+        return f"( {_inline_text(ref_entry)} )"
 
     entry["ts_expr"] = sqlf_aggregate_window_values(
         _PLACEHOLDER_RE.sub(substitute, entry["ts_expr"]))
     # The week note must see the INLINED text: MEASURE(mon_rev) / 2 carries the
     # referenced measure's start_of_week only after substitution (BL-334 review).
-    entry["annotations"] = _with_week_note(entry["annotations"], entry["ts_expr"])
+    entry["annotations"] = _with_review_notes(entry["annotations"], entry["ts_expr"])
     return entry
 
 
 def _inline_text(ref_entry: dict) -> str:
     if ref_entry["output_kind"] == "formula":
         return ref_entry["ts_expr"]
-    if ref_entry["aggregation"] is None:  # attribute column (direct dimension)
-        # ANY_VALUE(y) of a direct dimension -> the bare column reference
-        # (mapping doc: ANY_VALUE(name) -> [name]).
-        return f"[{ref_entry['table']}::{ref_entry['column']}]"
+    if ref_entry["aggregation"] is None:  # a direct dimension: refused in substitute
+        raise UntranslatableError(
+            f"'{ref_entry['name']}' is a row-level column, not an aggregate")
     # column-kind simple measure: synthesize its aggregate expression
     lower = {"AVERAGE": "average", "STD_DEVIATION": "stddev"}.get(
         ref_entry["aggregation"], ref_entry["aggregation"].lower())

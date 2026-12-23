@@ -1,0 +1,19 @@
+guid: 00000000-0000-4000-8000-0000000000a3
+view:
+  name: Monthly Sales View
+  tables:
+  - name: Sales
+    fqn: 00000000-0000-4000-8000-0000000000a1
+  table_paths:
+  - id: Sales_1
+    table: Sales
+    join_path: []
+  formulas:
+  - id: formula_Period Start
+    name: Period Start
+    expr: "to_date ( [Sales_1::Month Text] , 'yyyy-mm' ) "
+    was_auto_generated: false
+  search_query: "[Order Date].monthly [Month Text] [formula_Period Start]"
+  view_columns:
+  - name: Period Start
+    search_output_column: Period Start

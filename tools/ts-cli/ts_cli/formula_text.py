@@ -10,7 +10,7 @@ from __future__ import annotations
 
 import re
 
-from ts_cli.formula_common import UntranslatableError, sql_passthrough_call
+from ts_cli.formula_common import UntranslatableError, expr_is_aggregated, sql_passthrough_call
 # ---------------------------------------------------------------------------
 # ThoughtSpot string literals and `a * b / c` grouping (BL-365)
 # ---------------------------------------------------------------------------
@@ -196,6 +196,136 @@ def ts_finalize_formula(text: str) -> str:
     if not text:
         return text
     return ts_bracket_product_divisions(ts_finalize_string_literals(text))
+
+
+#: A row-level pass-through call: ``sql_<type>_op``, never ``sql_<type>_aggregate_op``.
+_TS_ROW_OP_RE = re.compile(r"sql_[a-z]+(?:_[a-z]+)*_op")
+
+
+def _ts_call_parts(text: str, toks: list, open_at: int) -> list[str] | None:
+    """The top-level argument texts of the call whose ``(`` is ``toks[open_at]``; None when
+    its brackets do not close."""
+    parts, depth, start = [], 0, toks[open_at][3]
+    for kind, tok, s, e in toks[open_at:]:
+        if kind != "op":
+            continue
+        if tok in ("(", "{"):
+            depth += 1
+        elif tok in (")", "}"):
+            depth -= 1
+            if depth == 0:
+                return [*parts, text[start:s].strip()]
+        elif tok == "," and depth == 1:
+            parts.append(text[start:s].strip())
+            start = e
+    return None
+
+
+def ts_row_passthroughs(text: str) -> list[tuple[str, str, list[str]]]:
+    """Each row-level ``sql_<type>_op`` call in ThoughtSpot formula ``text`` (an
+    ``sql_<type>_aggregate_op`` is not one), as ``(op, template, args)``: its SQL template and
+    the text of each argument after it. A call whose brackets do not close is skipped."""
+    toks = [t for t in _ts_scan(text) if t[0] not in ("ws", "comment")]
+    found = []
+    for i in range(len(toks) - 1):
+        word = toks[i][1]
+        if toks[i][0] == "word" and _TS_ROW_OP_RE.fullmatch(word) \
+                and not word.endswith("_aggregate_op") and toks[i + 1][:2] == ("op", "("):
+            parts = _ts_call_parts(text, toks, i + 1)
+            if parts:
+                found.append((word, parts[0], parts[1:]))
+    return found
+
+
+# ---------------------------------------------------------------------------
+# What a formula's value is per group (task 8b, fix round 3)
+# ---------------------------------------------------------------------------
+
+def ts_code_text(text: str, *, names: bool = True) -> str:
+    """``text`` with each string literal and ``sql_*_op`` template blanked (``''``, ``""``)
+    and, with ``names``, each ``[ … ]`` reference's contents, so a literal ``'count (all)'``,
+    a template's ``MAX(D)`` or a column named ``Count (Orders)`` does not read as a call."""
+    blank = {"sq": "''", "dq": '""', "ref": "[]" if names else None}
+    return "".join(blank.get(kind) or tok for kind, tok, _s, _e in _ts_scan(text))
+
+
+def ts_text_is_aggregated(text: str, agg_refs=()) -> bool:
+    """True when ``text`` calls an aggregate outside its literals, templates and names, or
+    names one of ``agg_refs`` (references to formulas already found aggregated)."""
+    if expr_is_aggregated(ts_code_text(text)):
+        return True
+    named = ts_code_text(text, names=False)
+    return any(r in named for r in agg_refs)
+
+
+def ts_constant_per_group(text: str, const_refs=()) -> bool:
+    """True when ``text`` is built from ``group_aggregate ( … )`` calls, references in
+    ``const_refs`` (formulas already found constant per group) and literals alone, with at
+    least one of the first two. Its value is then the same on every row of a group; any other
+    ``[ … ]`` reference can differ between them."""
+    toks = [t for t in _ts_scan(text) if t[0] not in ("ws", "comment")]
+    found, depth, skip_to = False, 0, None
+    for i, (kind, tok, _s, _e) in enumerate(toks):
+        if skip_to is not None:  # inside a group_aggregate ( … ): skip to its close
+            depth += {"(": 1, ")": -1}.get(tok, 0) if kind == "op" else 0
+            skip_to = None if depth == 0 else skip_to
+            continue
+        if kind == "word" and tok.lower() == "group_aggregate" \
+                and toks[i + 1:i + 2] and toks[i + 1][:2] == ("op", "("):
+            found, skip_to, depth = True, i, 0
+        elif kind == "ref":
+            if tok not in const_refs:
+                return False
+            found = True
+    return found and skip_to is None
+
+
+# ---------------------------------------------------------------------------
+# String comparisons are case-insensitive in ThoughtSpot (task 8b, trap 6; BL-333)
+# ---------------------------------------------------------------------------
+#
+# ThoughtSpot lowercases both sides of `=`, `!=`, `in`, `<` / `>`, `contains` and `strpos`
+# (thoughtspot-formula-patterns.md, "String comparison is case-insensitive", live
+# 2026-10-06/07). Accepted in BL-333, so the formula is not changed: each converter adds
+# this note to the formula's annotations, where the skill's review step reads it.
+
+#: The per-formula review note.
+STRING_CASE_NOTE = ("approximate: ThoughtSpot compares strings ignoring case; this can match "
+                    "more rows on mixed-case data than the source does (BL-333)")
+_TS_COMPARISONS = frozenset({"=", "!=", "<", ">", "<=", ">="})
+#: ThoughtSpot calls whose value is text, so a comparison with one compares strings.
+_TS_TEXT_CALLS = frozenset({"concat", "substr", "left", "right", "to_string", "sql_string_op"})
+#: ThoughtSpot calls that compare strings themselves.
+_TS_CASELESS_CALLS = frozenset({"contains", "strpos"})
+
+
+def _ts_is_text(toks: list, start: int | None) -> bool:
+    """True when the operand starting at ``start`` is a string literal or a text call."""
+    if start is None or not 0 <= start < len(toks):
+        return False
+    kind, tok = toks[start][0], toks[start][1]
+    return kind in ("sq", "dq") or (kind == "word" and tok.lower() in _TS_TEXT_CALLS)
+
+
+def ts_compares_strings(text: str | None) -> bool:
+    """True when ThoughtSpot formula ``text`` compares strings where the text shows it: a
+    comparison with a string literal or a text call (``concat``, ``substr``, …) on either
+    side, or a ``contains`` / ``strpos`` call. Not seen: a comparison of two columns (the
+    text has no types). A ``sql_*_op`` template is not read; the warehouse runs it."""
+    toks = [t for t in _ts_scan(text or "") if t[0] not in ("ws", "comment")]
+    for j, (kind, tok, _s, _e) in enumerate(toks):
+        if kind == "word" and tok.lower() in _TS_CASELESS_CALLS \
+                and toks[j + 1:j + 2] and toks[j + 1][:2] == ("op", "("):
+            return True
+        if kind == "op" and tok in _TS_COMPARISONS and j > 0 and (
+                _ts_is_text(toks, j + 1) or _ts_is_text(toks, _ts_primary_start(toks, j - 1))):
+            return True
+    return False
+
+
+def string_case_note(ts_expr: str | None) -> str | None:
+    """``STRING_CASE_NOTE`` when ``ts_expr`` compares strings, else None."""
+    return STRING_CASE_NOTE if ts_compares_strings(ts_expr) else None
 
 
 def ts_literal_token_text(token: str) -> str:

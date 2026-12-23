@@ -317,7 +317,7 @@ results. They are ThoughtSpot-only — **not translatable** to any warehouse SQL
 |---|---|
 | `to_integer` | `to_integer ( [x] )` |
 | `to_double` | `to_double ( [x] )` |
-| `to_string` | `to_string ( [x] )` — Boolean, Date, DateTime, Numeric or Time only; a **Text** argument is rejected (VALIDATE_ONLY 2026-10-06, probe record §7). **On a DATE column the one-argument form is rejected too** (*Function to_string expects 2 arguments, found 1*, error_code 14516, VALIDATE_ONLY 2026-10-06, formula fidelity M0 `sf-date-011`); the second argument's meaning is unverified, so a SQL `TO_CHAR(d, fmt)` translates to a `sql_string_op` pass-through (BL-343) |
+| `to_string` | `to_string ( [x] )` — Boolean, Date, DateTime, Numeric or Time only; a **Text** argument is rejected (VALIDATE_ONLY 2026-10-06, probe record §7). **On a DATE column the one-argument form is rejected too** (*Function to_string expects 2 arguments, found 1*, error_code 14516, VALIDATE_ONLY 2026-10-06, formula fidelity M0 `sf-date-011`); **the second argument is a strftime date format** (formula reference, read 2026-12-13: "specify the date format you want to use in the second argument … Use strftime"); probed with two first-argument types only (VALIDATE_ONLY on simba-test 2026-12-13): a DATE column with a format is accepted, an INT64 column with a format is rejected (error_code 14516); DATETIME and TIME were not probed. See "Date literal warning" for BigQuery. A SQL `TO_CHAR(d, fmt)` still translates to a `sql_string_op` pass-through, which keeps the warehouse's own format codes (BL-343) |
 
 ---
 
@@ -376,7 +376,7 @@ live-verified for all seven start days on 120 dates, 2026-10-07).** Rebuild it f
 |---|---|---|
 | `today` | `today ()` | Current date |
 | `now` | `now ()` | Current date and time |
-| `date` | `date ( [datetime] )` | Date portion of a datetime. On a genuine DATETIME it compiles to `CAST(… AS date)` (`date ( now ( ) )`, live 2026-10-07). On an expression ThoughtSpot already types as DATE it compiles to nothing. That includes `add_seconds ( [a DATE] , n )`, whose warehouse value keeps its time of day (probe record §8) |
+| `date` | `date ( [datetime] )` | Date portion of a datetime. On a Snowflake connection (probe record §8, live 2026-10-07), on a genuine DATETIME it compiles to `CAST(… AS date)` (`date ( now ( ) )`), and on an expression ThoughtSpot already types as DATE it compiles to nothing. That includes `add_seconds ( [a DATE] , n )`, whose warehouse value keeps its time of day. On a Databricks connection it compiles to `DATE(…)`, on a DATE column too, a no-op there (live 2026-12-10) |
 | `time` | `time ( [datetime] )` | Time portion of a datetime |
 | `year` | `year ( [date] )` | Calendar year (integer). Optional `fiscal` param. |
 | `year_name` | `year_name ( [date] )` | Year as string. With fiscal: `"FY_2014"` |
@@ -429,6 +429,32 @@ Use the strftime form (`%Y`, `%m`, `%d`): ThoughtSpot translates it for the ware
 format elements are case-insensitive (live 2026-10-06,
 [probe record](../../../docs/reviews/2026-10-06-formula-semantics-probes.md)).
 The mapping docs and translators that still emit `'yyyy-MM-dd'` are tracked in BL-602.
+
+**Functions that take a date format:** `to_date ( value , fmt )`, whose value is text or
+an integer (the reference's own example is `to_date ( 20261029 , '%Y%m%d' )`), and the
+two-argument `to_string ( date , fmt )`, no others (formula reference, read 2026-12-13;
+none of its Date functions takes a format). For `to_string` two first-argument types were
+probed (VALIDATE_ONLY on simba-test, 2026-12-13): a DATE column with a format is accepted,
+an INT64 column with a format is rejected; DATETIME and TIME were not probed.
+VALIDATE_ONLY does not read the format itself: `to_string ( [date] , 'yyyymm' )` imports.
+([open item OI-3](../../cli/ts-object-formula-date-formats/references/open-items.md))
+
+**BigQuery from 26.11** (26.10 not known: the change was seen on a 26.9 → 26.11
+upgrade): every format reaches BigQuery as written. Up to 26.9 the BigQuery translation
+rewrote `yyyy` → `%E4Y`, `mm` → `%m`, `dd` → `%d` (case-sensitive, in
+that order), so `'yyyy-mm'` worked by accident, and so did a mixed `'%Y-mm'`, which breaks
+from 26.11 too. From 26.11 `to_string ( d , 'yyyymm' )`
+returns the text `yyyymm` on every row with no error, and `to_date ( t , 'yyyy-mm' )` fails
+the query (one 26.9 → 26.11 upgrade on a BigQuery connection; not reproduced here, no
+BigQuery connection is available — OI-1). `ts formula date-formats`
+(`ts-object-formula-date-formats`) finds them and proposes the old rewrite's result.
+
+**`%Y` vs `%E4Y` on BigQuery** (the old rewrite emitted `%E4Y`; the scan proposes `%Y`).
+BigQuery's format-elements reference, read 2026-12-13: `%Y` "removes leading zeros" when
+formatting; `%E4Y` gives "four-character years (0001 ... 9999) that include leading zeros".
+So `FORMAT_DATETIME` prints the same text with either for years 1000 to 9999, and they
+differ only below 1000. The reference does not say how either parses (`PARSE_DATETIME`):
+unverified.
 
 ---
 
