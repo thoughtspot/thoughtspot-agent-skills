@@ -21803,7 +21803,7 @@ Added 2026-12-21. Sources: the reviews and converter audits at heads `c37fad31`,
 94. **W12.** Step 7 matches the Model's Tables to the source by hand; dbt does it in code. The merge's location error (exit 3) now backs it up, for Tables the Model already has.
 95. The location backstop checks only Tables the current Model has, and nothing when the export lacks a Table's TML (exit 0); the security guard beside it fails closed on the same gap. Step 8A also picks tables the Metric View newly joins.
 96. The BL-718 re-pointing warning has no line in the Step 10U console template.
-97. `semantic_sync/store.py` has its own atomic writer, beside others in `dbt/project_io.py`, `dbt/artifacts.py` and this PR's `commands/semantic.py:309-318`; share one.
+97. `semantic_sync/store.py` has its own atomic writer, beside others in `dbt/project_io.py`, `dbt/artifacts.py` and this PR's `commands/semantic.py` `_write_outputs`; share one.
 98. Undoing an update after `ts semantic record` ran: the restore marks the record, but no step says the record now describes a Model that is no longer on the cluster until the next sync.
 99. `commands/semantic.py` (530 lines) and `databricks/mv_build_model.py` (530) passed the 500-line warning; split before phase 2.
 100. The Databricks and Snowflake formula-translation docs (`ts-databricks-formula-translation.md:936`, `ts-snowflake-formula-translation.md:490`) cite a "translator-traps audit" that is not in the repo; cite something a reader can open (the BL item or the tests).
@@ -21822,19 +21822,28 @@ Added 2026-12-21. Sources: the reviews and converter audits at heads `c37fad31`,
 113. Spotter in sibling in-place paths: Tableau (`ts-convert-from-tableau/SKILL.md:1396-1397`) says to preserve the setting but gives no step to read it; Looker (`ts-convert-from-looker/SKILL.md:564`) re-imports onto a guid with no `spotter_config`. dbt is BL-728.
 114. Casts to text: Tableau maps `STR(x)` and Qlik `Text()` to `to_string ( x )`; Qlik's `Text(OrderDate)` gives a one-argument `to_string` on a date, which ThoughtSpot rejects. Snowflake refuses, Databricks refuses over an aggregate (item 66 covers those two).
 115. I1 in examples: the Snowflake worked example (`ts-from-snowflake-dunder.md:168`, `:182`) shows three formulas with no paired column; so do `lookml-tml-rules.md:128` and `:170`, `tableau-tml-rules.md:155` (which also references `[Base Metric]` by display name) and `ts-from-snowflake-rules.md:867`. Add the columns or mark them as excerpts.
-116. ts-convert-from-databricks-mv `SKILL.md` is ~24,970 estimated tokens against the 25,000 hard limit after fix round 4, so the next addition trips the gate. Move a template or table to `references/` before phase 2 edits it.
+116. ts-convert-from-databricks-mv `SKILL.md` is ~24,984 estimated tokens against the 25,000 hard limit after fix round 5, so the next addition trips the gate. Move a template or table to `references/` before phase 2 edits it.
 117. **The restore can reset Spotter, with the user's consent (re-review at `56d38044`, Blocker 2; the user waived it 2026-12-23).** `update-mode.md` "Undo an update import" step 1 restores the backup's `properties.spotter_config` when the user agrees. A route that keeps the current setting: import a copy of `{backup model}` whose only change is `spotter_config` taken from `pre-restore.json`, leaving the backup unedited.
 118. **A Table re-pointed in ThoughtSpot fails every sync, mode c included. Target: 2027-01-15.** A regression from `2f0c8ca7`, deferred by the user 2026-12-23. When the base's `fqn` equals the build's, the source did not move: say ThoughtSpot re-pointed the table, and in mode c keep it with no error (`merge.py` `_table_fqn_rows`).
 119. **A `fqn` override is not tied to the GUID it approved. Target: 2027-01-15.** Deferred by the user 2026-12-23. `./merged-overrides.json` sits in the shared directory and is never cleared, so a stale `take: proposed` from an earlier sync can approve a new Table no one checked. Have the override name the GUID it approves and refuse a mismatch, or start each sync with an empty overrides file.
-120. `ts semantic merge --help` (`commands/semantic.py:388-392`) and `report.py:53-54` omit the moved-table cause of exit 3.
-121. The `fqn` row's `why` and error print a literal `--profile {profile}` (`merge.py:291-292`), though the command is given `--profile`. Item 108's "the engine is never given the profile" holds for `merge_bundles` only.
-122. The restore's own backup goes to `{work}/pre-restore/` with no note to move it out of a scratchpad, as Step 11's backup has (`update-mode.md:198-199`).
+120. `ts semantic merge --help` (the `merge` command's exit-code text in `commands/semantic.py`) and `report.py:53-54` omit the moved-table cause of exit 3.
+121. The `fqn` row's `why` and error print a literal `--profile {profile}` (`table_objects.security_check`), though the command is given `--profile`. Item 108's "the engine is never given the profile" holds for `merge_bundles` only.
+122. The restore's own backup goes to `{work}/pre-restore/` with no note to move it out of a scratchpad, as Step 11's backup has (`update-mode.md`, "Undo an update import").
 123. Restore step 1 names a list whose length changed and stops there, so other edits to that list show nowhere (`backup.py` `_walk_lists`, lines 49-52). I.e. a description set on an existing column after the import: the live record shows `model.columns (10 entries, now 11)` hiding it (open item #3).
 124. Open item #3 reads VERIFIED, but its run had no join and did not fire the Spotter gate (`open-items.md:202-203`, `:214`). Re-run on a Model with a join, or narrow the criterion.
 125. Item 110 also applies to restore step 4: its exit 3 prints the same Step 11 advice (`commands/semantic_backup.py:155-158`).
 126. A moved table that mode a also drops still raises the moved-table error (audit N4 at `56d38044`).
 127. dbt's in-place update re-points a moved model's Table with no check: BL-741.
-128. `ts security column-rules get` drops a table with no rules from its output (`csr_plan.normalise_fetch_response`), though the API returns an entry with `column_security_rules: []`. So "read, and no rules" looks like "no row". 10U.3 counts it as none only when the export holds the old Table's TML; ts-object-model-aggregates Step 6e's outcome "every requested table present with no rules" cannot be observed at all, so followed literally it blocks on every unsecured table. Have `get` report each table it read.
+128. 10U.3 counts "exit 0, no row" from `ts security column-rules get` as no rules only when the export holds the old Table's TML. The re-review at `497c6baf` found the premise first written here wrong: `ts-security-columns` open item #5 records that this build returns a bare `[]` for a resolved table with no rules, and that an unresolvable identifier errors loudly (13003). So `update-mode.md`'s "none for a guid it cannot resolve either" is also wrong. Re-check the shape on a current build, then simplify the rule.
+129. The SQL View comparison ignores the connection: two SQL Views with the same text on different connections read "the same" (re-review at `497c6baf`, W1).
+130. When `--proposed-tables` lacks the build's Table, the `why` gives its location from `source_identity.tables` as fact; say where it came from (W2).
+131. `sql_view.rls_rules`, the key 10U.3 reads for a SQL View's RLS, is unverified live (W3).
+132. ts-object-model-aggregates Step 6e, ts-security-columns and this skill read CSR results three ways; share one reading (W4).
+133. `take: current` on a SQL View source leaves the SQL View Step 5T imported on that run in ThoughtSpot, unused, one per sync (W5).
+134. The console template has no line for RLS read by step 1's re-export, or for a CSR read whose rows are all on other tables (W7).
+135. `table_objects._doc` duplicates `_body`; keep one.
+136. 10U.3's bullet lists the query verdicts as "the same, differ (both shown) or could not be compared", leaving out "differ only in whitespace", to stay under the size limit (item 116).
+137. `expr.normalise_formula_expr` keeps string literals verbatim but not comments. Check whether a ThoughtSpot formula can hold one; if it can, whitespace after `--` is data there too, as fix round 5 found for SQL Views.
 
 ### Do
 
