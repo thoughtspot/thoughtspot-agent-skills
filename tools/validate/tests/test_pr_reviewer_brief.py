@@ -20,6 +20,8 @@ import re
 import subprocess
 from pathlib import Path
 
+import pytest
+
 ROOT = Path(__file__).resolve().parents[3]
 AGENT = ROOT / ".claude" / "agents" / "pr-reviewer.md"
 SKILL = ROOT / ".claude" / "skills" / "pr-ready" / "SKILL.md"
@@ -758,6 +760,64 @@ def test_skill_dispatches_the_reviewer_by_agent_type_only():
     assert "by agent type" in flat
     assert "never hand the brief's text to a general-purpose agent" in flat
     assert "`effort: max`" in flat and "`tools:`" in flat
+
+
+STEP_4 = "## Step 4: converters also get the converter audit"
+
+
+def test_skill_dispatches_both_gates_with_no_lower_effort():
+    # BL-731: an effort passed on the dispatch replaces the frontmatter's `effort: max`,
+    # and the evidence does not show the level. So both gate dispatches say to pass none
+    # (or `max`), and
+    # Step 3 names the session-wide route and what to do when one is in force.
+    text = SKILL.read_text(encoding="utf-8")
+    step3 = _flat(_section(text, STEP_3))
+    assert "Dispatch it with no `effort`, or with `max`." in step3
+    assert "an effort passed on the dispatch replaces it" in step3
+    assert "`high` for a docs-only diff" in step3
+    assert "a skill, an agent definition or a rules file is never docs-only" in step3
+    assert "overridden or capped below `max`" in step3
+    assert "tell the user before dispatching" in step3
+    step4 = _flat(_section(text, STEP_4))
+    assert "with no `effort` (or `max`)" in step4
+
+
+def test_skill_dispatches_the_auditor_by_agent_type_only():
+    # BL-727: Step 4 had "dispatch `conversion-consistency-auditor`" with neither "by
+    # agent type" nor Step 3's stop, so a general agent handed the brief would audit with
+    # every tool at the session's effort.
+    step4 = _flat(_section(SKILL.read_text(encoding="utf-8"), STEP_4))
+    assert "**by agent type**" in step4
+    assert ("If the `conversion-consistency-auditor` type is not available in this "
+            "session, stop and tell the user.") in step4
+
+
+def _gate_agents(agents_dir: Path = ROOT / ".claude" / "agents") -> list:
+    """Every agent whose frontmatter sets `effort: max`: the review gates.
+
+    Read with `check_harness_routing`'s own frontmatter parser, so a quoted value or a
+    trailing ` # comment` still counts (refute review of BL-731)."""
+    from check_harness_routing import frontmatter_lines, parse_frontmatter
+    gates = []
+    for path in sorted(agents_dir.glob("*.md")):
+        effort = parse_frontmatter(frontmatter_lines(path)).get("effort", "")
+        if effort.strip().strip("\"'") == "max":
+            gates.append(path.stem)
+    return gates
+
+
+def test_gate_agents_are_found():
+    assert {"pr-reviewer", "conversion-consistency-auditor"} <= set(_gate_agents())
+
+
+@pytest.mark.parametrize("value", ["max", "\"max\"", "'max'", "max  # the gate",
+                                   " max"])
+def test_gate_agents_reads_every_spelling_of_max(tmp_path, value):
+    (tmp_path / "g.md").write_text(f"---\nname: g\neffort: {value}\n---\nbody\n",
+                                   encoding="utf-8")
+    (tmp_path / "h.md").write_text("---\nname: h\neffort: high\n---\nbody\n",
+                                   encoding="utf-8")
+    assert _gate_agents(tmp_path) == ["g"]
 
 
 def test_skill_has_a_changelog_as_its_last_section():
