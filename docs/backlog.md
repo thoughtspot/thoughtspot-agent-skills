@@ -414,6 +414,8 @@ are roughly ordered by value÷effort.
 | BL-719 | Semantic sync phase 1 leftovers: the 10U.4 formula lookup can check the wrong column (high), plus minor skill-text, engine, store, command and translator lines | 2027-01-31 |
 | BL-728 | dbt in-place updates (`ts dbt build-model --model-guid`, `ts dbt-export build-model --model-guid --import`) send no `spotter_config`, so they turn Spotter on | 2027-01-15 |
 | BL-741 | dbt in-place updates re-point a moved model's Table with no column-security check | 2027-01-15 |
+| BL-742 | The aggregate RLS dedup collapses rules that differ only inside a quoted value | 2027-01-15 |
+| BL-743 | Step 5T writes a SQL View's query as a double-quoted YAML string, which folds newlines, so a `--` comment can swallow the rest of the query | 2027-01-15 |
 | BL-732 | `ts spotter answer` wraps `ai/answer/create`, deprecated in 26.12 and removed July 2027 | 2027-05-31 (README note 2027-01-31) |
 | BL-733 | `ts columns impact` custom-action pass reads an endpoint removed in 27.6 and cannot see code-based actions; Model TML `action_object_associations[]` lifecycle | 2027-04-30 (report caveat 2027-01-31) |
 | BL-734 | Date-format scan exports one Model, and one Table, per request | 2027-01-31 |
@@ -21813,7 +21815,7 @@ Added 2026-12-21. Sources: the reviews and converter audits at heads `c37fad31`,
 104. The second-machine case (a sync run from another machine with its own store) has no detector; `update-mode.md` documents it as undetected.
 105. `import-steps.md` leaves `{source name}` for the user to fill in by hand (`import_steps.py:81-83`); render it when the merge knows the source.
 106. Step 8C re-imports a Table's TML to add columns; whether that import keeps the Table's column security rules and column-level sharing is not verified.
-107. Whether `ts security column-rules get` resolves a SQL View's guid is not verified. Since fix round 4 a failed read counts as unknown and blocks `take: proposed`, so the risk is a SQL View that never reaches `take: proposed`; and `--proposed-tables` (the build's SQL View query, for the comparison) has not been run with a real export of a Step 5T SQL View.
+107. Whether `ts security column-rules get` resolves a SQL View's guid is not verified. Since fix round 5 a failed read is unknown and gives way only to the user's word, but an exit 0 with no row for a SQL View's guid reads as "none" (`update-mode.md`, the CSR table), since the export holds the old SQL View's TML, and the user is never asked. Probe it. Also, `--proposed-tables` (the build's SQL View query, for the comparison) has not been run with a real export of a Step 5T SQL View.
 108. The `fqn` row's `why` and error carry a literal `--profile {profile}`: the engine is never given the profile.
 109. The update backup defaults to `{work}/backups`, often a session scratchpad; Step 12 now tells the user to move it. Default `--backup-dir` to a durable folder beside the last-sync store.
 110. Restore step 1's `ts semantic backup --fresh` exit 3, the usual case there, prints "Export it again and merge again before importing", which is Step 11's advice and wrong for a restore.
@@ -21834,16 +21836,22 @@ Added 2026-12-21. Sources: the reviews and converter audits at heads `c37fad31`,
 125. Item 110 also applies to restore step 4: its exit 3 prints the same Step 11 advice (`commands/semantic_backup.py:155-158`).
 126. A moved table that mode a also drops still raises the moved-table error (audit N4 at `56d38044`).
 127. dbt's in-place update re-points a moved model's Table with no check: BL-741.
-128. 10U.3 counts "exit 0, no row" from `ts security column-rules get` as no rules only when the export holds the old Table's TML. The re-review at `497c6baf` found the premise first written here wrong: `ts-security-columns` open item #5 records that this build returns a bare `[]` for a resolved table with no rules, and that an unresolvable identifier errors loudly (13003). So `update-mode.md`'s "none for a guid it cannot resolve either" is also wrong. Re-check the shape on a current build, then simplify the rule.
-129. The SQL View comparison ignores the connection: two SQL Views with the same text on different connections read "the same" (re-review at `497c6baf`, W1).
+128. 10U.3 counts "exit 0, no row" from `ts security column-rules get` as no rules only when the export holds the old Table's TML. Keep that guard until a GUID is probed: `ts-security-columns` open item #5's loud error (13003) is for an unresolvable name, while ts-object-model-aggregates Step 6e records that an identifier that does not resolve contributes no entry. 10U.3 reads a GUID, so re-check both shapes on a current build before simplifying the rule.
+129. The comparisons ignore the connection: two SQL Views with the same text on different connections read "the same", and "two Table objects at one location" holds across connections too (re-review at `497c6baf`, W1 and Nit 1).
 130. When `--proposed-tables` lacks the build's Table, the `why` gives its location from `source_identity.tables` as fact; say where it came from (W2).
 131. `sql_view.rls_rules`, the key 10U.3 reads for a SQL View's RLS, is unverified live (W3).
-132. ts-object-model-aggregates Step 6e, ts-security-columns and this skill read CSR results three ways; share one reading (W4).
+132. ts-object-model-aggregates Step 6e, ts-security-columns and this skill read CSR results three ways; share one reading (W4). Step 6e also contradicts itself: it asks for confirmation on an unknown CSR read, then says not to proceed on UNKNOWN, and `update-mode.md` cites it for option (b).
 133. `take: current` on a SQL View source leaves the SQL View Step 5T imported on that run in ThoughtSpot, unused, one per sync (W5).
 134. The console template has no line for RLS read by step 1's re-export, or for a CSR read whose rows are all on other tables (W7).
 135. `table_objects._doc` duplicates `_body`; keep one.
 136. 10U.3's bullet lists the query verdicts as "the same, differ (both shown) or could not be compared", leaving out "differ only in whitespace", to stay under the size limit (item 116).
 137. `expr.normalise_formula_expr` keeps string literals verbatim but not comments. Check whether a ThoughtSpot formula can hold one; if it can, whitespace after `--` is data there too, as fix round 5 found for SQL Views.
+138. 10U.3's "each RLS rule found is recreated" names no command to confirm it on the new Table (W7, first half).
+139. The `why` quotes queries with `ensure_ascii=False`, so a non-breaking space against a space reads "differ only in whitespace" with both queries printing the same; a zero-width space or NFC against NFD reads "differ", likewise unseen. Escape non-ASCII whitespace and format characters, with a test on U+00A0, and pin the tab-inside-a-literal pair (re-review at `6da2dfbe`).
+140. An unknown CSR read confirmed by the user is recorded only in the 10U.3 console block. Step 12's report, the overrides file and `merge-report.json` carry nothing, so after the session nothing shows the answer came from the user. 10U.3 also leaves `/ts-security-columns` optional before that confirmation; decide whether it should be required (re-review and audit at `6da2dfbe`).
+141. Verdict wording: the `merge.py` docstrings still list "the same, differ or could not be compared"; `update-mode.md` says both queries are shown for every verdict; the README says whitespace "after a `--` comment" matters, where it is the newline ending it; the console template's warning that `take: current` keeps the old numbers also prints for a layout-only difference.
+142. The design spec (`docs/superpowers/specs/2026-12-04-semantic-sync-design.md`, its Snowflake supplies row, the phase 2 merge and "Spotter instructions get and set") and BL-030's scope plan for phase 2 to merge and write Spotter instructions. The user's requirement is that no sync modifies Spotter settings. Settle it with the user in the spec revision before phase 2 (audit at `6da2dfbe`, S-1).
+143. Unrelated, found by the audit at `6da2dfbe`: `agents/shared/mappings/ts-snowflake/ts-snowflake-formula-translation.md` tells the agent to use `sql_*_aggregate_op` when translating from a Semantic View, without the review flag PT1 requires.
 
 ### Do
 
@@ -22368,4 +22376,20 @@ Should-fixes, the scan Blockers of its second re-review, and the re-reviews' Nit
 
 **What.** `ts dbt build-model --model-guid` resolves each Table again by name, and when several share the name it picks by `db`, `schema` and `db_table` (`tools/ts-cli/ts_cli/commands/dbt.py`, around lines 452-512 and 796-804). So a dbt model moved to another schema re-points to the Table at the new location, with no decision row and no check. Column security rules and column-level sharing on the old Table do not follow; RLS declared in dbt is re-applied (around line 820). Snowflake Mode C and Tableau `--existing-guid` keep the existing Tables, so they do not re-point. Read, not run.
 
-**Do.** Stop on a re-pointed Table until the user decides, as ts-convert-from-databricks-mv's 10U.3 does after PR #804: read column security rules (an error is unknown), ask about column-level sharing, and keep the old Table on unknown or unsure.
+**Do.** Stop on a re-pointed Table until the user decides, as ts-convert-from-databricks-mv's 10U.3 does after PR #804: read column security rules (an error is unknown), ask about column-level sharing, and keep the old Table on an unsure answer or an unknown RLS read; an unknown CSR read gives way only to the user's word, recorded as such.
+
+## BL-742 — The aggregate RLS dedup collapses rules that differ only inside a quoted value `Tier 2`
+
+**Filed:** 2026-12-23. **Source:** the re-review of PR #804 at `6da2dfbe` (a sibling of that PR's whitespace finding, predating it). **Target:** 2027-01-15.
+
+**What.** `propagate_rls` in `tools/ts-cli/ts_cli/aggregate/rls.py` keys its identical-rule dedup on the remapped expression with all whitespace collapsed. Two rules that differ only inside a string literal (`'North  East'` against `'North East'`) collapse to the first, so the aggregate gets one rule where the base had two. Read, not run. Whether that over-restricts or exposes rows depends on how ThoughtSpot combines several rules on one table, which the repo does not record.
+
+**Do.** Compare with string literals kept verbatim (`semantic_sync.expr` does this for formulas), test the pair above, and record how ThoughtSpot combines rules.
+
+## BL-743 — Step 5T writes a SQL View's query as a double-quoted YAML string, which folds newlines `Tier 2`
+
+**Filed:** 2026-12-23. **Source:** the re-review and converter audit of PR #804 at `6da2dfbe` (predating that PR). **Target:** 2027-01-15.
+
+**What.** ts-convert-from-databricks-mv Step 5T's template writes `sql_query: "{sql_query}"`. YAML folds each newline inside a double-quoted scalar to a space, so `SELECT * FROM t -- recent` followed by `WHERE day > 1` on the next line is stored as one line, and the comment swallows the WHERE: the SQL View runs without the filter, and its numbers are silently wrong. Step 2 introspects the unfolded query, so nothing fails before Step 11c's numbers check, if it runs. The agent writes this template by hand each run, so the stored whitespace can also vary between runs, which PR #804's exact query comparison then reports as a difference.
+
+**Do.** Write the query as a block scalar, as `agents/shared/schemas/thoughtspot-sql-view-tml.md` shows, or build the SQL View TML in the CLI with a YAML dumper; test a multi-line query with a `--` comment.
