@@ -14784,7 +14784,7 @@ never scanned.
 
 ## BL-394 — `ts columns impact` (`impact_cmd`) is a cyclomatic-complexity-195 god-function `Tier 2`
 
-**Filed:** 2026-10-06. **Source:** PR #506 review (djwaldo, 2026-09-14, "should fix before
+**Filed:** 2026-10-06. **Source:** PR #506 review (2026-09-14, "should fix before
 merge"): the PR added `commands/columns.py::impact_cmd` to
 `tools/validate/module_health_baseline.json` at cc 195 against `CAP = 15` — the next
 largest baselined function is 99 — with no dated exit, in the function that decides
@@ -21852,6 +21852,8 @@ Added 2026-12-21. Sources: the reviews and converter audits at heads `c37fad31`,
 141. Verdict wording: the `merge.py` docstrings still list "the same, differ or could not be compared"; `update-mode.md` says both queries are shown for every verdict; the README says whitespace "after a `--` comment" matters, where it is the newline ending it; the console template's warning that `take: current` keeps the old numbers also prints for a layout-only difference.
 142. The design spec (`docs/superpowers/specs/2026-12-04-semantic-sync-design.md`, its Snowflake supplies row, the phase 2 merge and "Spotter instructions get and set") and BL-030's scope plan for phase 2 to merge and write Spotter instructions. The user's requirement is that no sync modifies Spotter settings. Settle it with the user in the spec revision before phase 2 (audit at `6da2dfbe`, S-1).
 143. Unrelated, found by the audit at `6da2dfbe`: `agents/shared/mappings/ts-snowflake/ts-snowflake-formula-translation.md` tells the agent to use `sql_*_aggregate_op` when translating from a Semantic View, without the review flag PT1 requires.
+144. Unrelated, found while scrubbing in PR #805: both Databricks smoke tests (`smoke_ts_from_databricks.py`, `smoke_ts_to_databricks.py`) say the SQL warehouse must be on the Preview channel. `agents/shared/schemas/databricks-metric-view.md` records Metric Views as GA since 2026-04-02, with no Preview channel required. Drop the note (PR #805).
+145. Unrelated, found by the re-review of PR #805 and waived there by the user: `agents/cli/ts-convert-from-tableau/references/step-5-tml-generation.md` (around line 468) and `agents/shared/mappings/tableau/tableau-formula-translation.md` (around lines 1413-1414, the name split across a line break) credit a Tableau community author by full name for the CSV-list / set-member-list dashboard technique. Replace the credit with "e.g. the well-known CSV-list / set-member-list dashboards".
 
 ### Do
 

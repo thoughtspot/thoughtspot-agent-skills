@@ -58,7 +58,7 @@ Copied verbatim from the spec and the upstream contribution rules. Every task's 
   apache/ossie#351 merges", which was correct when written and is now inverted. Plans B–D
   inherit the new form.)*
 - **Write every line fresh. Port nothing from `tools/ts-cli/` or any ThoughtSpot product.**
-  Per Jean-Baptiste Onofré (Ossie mentor, IPMC) on `dev@ossie.apache.org`, 2026-08-31:
+  Per the project's ASF mentor on `dev@ossie.apache.org`, 2026-08-31:
   *"the license has to be AL v2 and if the code is coming from another product, SGA and
   license change is required."* A Software Grant Agreement is a legal process, not a
   paperwork step, and it would convert an ordinary contribution into one needing corporate

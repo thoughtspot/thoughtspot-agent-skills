@@ -23,14 +23,14 @@ Usage:
 
     python tools/smoke-tests/smoke_ts_from_databricks.py \\
         --dbx-profile Production \\
-        --mv-fqn "demo_qsr.prayansh.ecommerce_transactions_basic_sales_metrics_view"
+        --mv-fqn "<catalog>.<schema>.<metric_view>"
 
     # Also exercise the live ThoughtSpot import (requires the source table(s)
     # to already exist as ThoughtSpot Table objects — this smoke test does
     # NOT create them; see Step 8B of ts-convert-from-databricks-mv/SKILL.md):
     python tools/smoke-tests/smoke_ts_from_databricks.py \\
         --dbx-profile Production \\
-        --mv-fqn "demo_qsr.prayansh.ecommerce_transactions_basic_sales_metrics_view" \\
+        --mv-fqn "<catalog>.<schema>.<metric_view>" \\
         --ts-profile production --connection "APJ_DBX" --import-model
 
 Notes:

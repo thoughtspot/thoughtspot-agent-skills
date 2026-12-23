@@ -737,7 +737,7 @@ _E10002 = {"error": {"message": {"debug": {"code": 10002, "incident_id_guid": "i
 
 
 class TestFeedbackOnlyOnModels:
-    """Damian's 2026-11-03 blocker: the feedback lookup answered Tables, Views and SQL
+    """The 2026-11-03 review blocker: the feedback lookup answered Tables, Views and SQL
     Views with an error, so every delete reaching one was BLOCKED."""
 
     @pytest.mark.parametrize("status,body,want", [
