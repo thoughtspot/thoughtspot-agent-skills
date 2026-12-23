@@ -261,7 +261,8 @@ class TestAdapters:
 
     def test_databricks(self):
         r = translate("date_add(`order_date`, 3)", "databricks")
-        assert r["formula"] == "add_days ( [TABLE::order_date] , 3 )"
+        # no column types: cut to a date, as Databricks does (task 8b, fix round 1)
+        assert r["formula"] == "add_days ( date ( [TABLE::order_date] ) , 3 )"
 
     def test_metric_ref_round_is_aggregated(self):
         # ROUND over an aggregate Model formula: the resolver's metric_refs tell sv_sql

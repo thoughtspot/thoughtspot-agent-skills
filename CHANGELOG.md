@@ -6,6 +6,22 @@ Skill-level changes are tracked in each skill's own `## Changelog` section.
 ---
 
 ## 2026-12-13
+- feat: `ts semantic merge` merges a re-converted Model into the one in ThoughtSpot instead of replacing it. Beside the merged Model it writes `import-steps.md`, so a files-only sync imported later gets the same re-check, backup, all-or-nothing import and record as the skill's own import
+- feat: the merge compares three versions: the source's new build, ThoughtSpot's current Model and the last sync's build
+- feat: master mode b, the default, keeps ThoughtSpot's edits to what the source does not supply. In mode c, ThoughtSpot's value wins where it changed one since the last sync (every difference, without a base); the source fills the rest, a value deleted in ThoughtSpot included. Synonyms take the union in modes b and c
+- feat: mode a replaces ThoughtSpot's edits to what the source defines and removes the columns, formulas and joins it lacks. It clears `ai_context`, hidden, format and a column's index type, which the source cannot supply, only after `--confirm-clear`. It compares nothing else, so every other column and Model property stays as ThoughtSpot has it, i.e. parameters, `is_bypass_rls` and Spotter settings
+- feat: the merge carries the Model's Spotter setting from the export it read, and the Spotter instructions it is given as ThoughtSpot's, unchanged, in every mode. It ignores the source's values and lists no row
+- feat: the merge report lists under "Needs a decision" each ThoughtSpot value the merge replaces that was, or may have been, edited there, and each table whose build names another Table object, i.e. a source table that moved to another db or schema under the same name, or a SQL View source's new SQL View. No mode takes the new Table: the row keeps the old one and is an error until an override decides it, since `ts tml export` carries no column security rules or column-level sharing, so the merge cannot tell whether the old Table has them. Its `why` names the old Table's RLS rules when the export shows them. It names the command that reads its column security rules; a failed read counts as unknown, never none, and only the user's confirmation, recorded as their word, lets the skill take the new Table past it. No command reads column-level sharing reliably, so the user confirms that half. The `why` also says what `take: current` keeps: the old Table at the old location, or the old SQL View and its query. For a SQL View it compares the two queries as written, read from `--proposed-tables`: the same (identical text), differ only in whitespace, differ (both shown JSON-quoted), or could not be compared
+- feat: `ts semantic record` saves each sync's build under `~/.claude/semantic-sync`, or `TS_SEMANTIC_SYNC_HOME`. `ts semantic backup` checks, before an update import, that the Model is unchanged since the merge read it, keeps a dated copy of what the import overwrites, and marks the record "import attempted". A marked record is never the base, so an import without a record after it makes the next merge two-way, with a warning, instead of reading the import as ThoughtSpot's edits. A merge marks nothing. None of the three commands calls ThoughtSpot
+- feat: ts-convert-from-databricks-mv 1.23.0 merges on update, run live on 2026-12-10
+- feat: `ts databricks build-model` reports each item's source identity for the merge, and where each source table is, so the merge refuses a Table object kept at another location; it refuses a Metric View entry named `__filter__`
+- fix: the Databricks and Snowflake translators refuse a cast to a timestamp, and a row-level `sql_*_op` pass-through over an aggregate, i.e. `UPPER(MAX(s))`
+- fix: Snowflake refuses every cast to text. Databricks refuses one over an aggregate or a number literal
+- fix: Databricks refuses `ANY_VALUE(dim)` of a dimension that is not constant per group. BL-712 lists shapes that can still return a different number
+- fix: Databricks `DATE_ADD(d, n)` and `ADD_MONTHS(d, n)` over a TIMESTAMP cut the time of day with `date ( d )`, as Databricks does
+- fix: Databricks `DATE_ADD(unit, n, d)` reads its unit as a unit
+- feat: a translated string comparison gets a note that ThoughtSpot compares strings ignoring case
+- chore: bump ts-cli to v0.232.0
 - feat: add ts-object-formula-date-formats skill (find formulas whose date format breaks on BigQuery from 26.11, with corrected TML to fix by hand; read-only)
 - feat: ts formula date-formats (BigQuery 26.11 date-format scan)
 - chore: bump ts-cli to v0.231.0

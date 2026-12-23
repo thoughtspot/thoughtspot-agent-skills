@@ -19,6 +19,7 @@ from typing import Callable
 
 from ts_cli.formula_common import (
     CAST_MAP_FULL,
+    CAST_REFUSED,
     UntranslatableError,
     sql_digits_to_ts_increment,
     sql_int_digits,
@@ -35,6 +36,7 @@ from ts_cli.sv_sql_exact import EXACT_FORM_CALLS as _EXACT_FORM_CALLS
 from ts_cli.sv_sql_exact import CAST_NUMBER, cast_number, cast_params, datediff_to_ts
 from ts_cli.sv_sql_exact import is_aggregated as _is_aggregated
 from ts_cli.sql_forms import (sqlf_if_chain, sqlf_unwrap_conditional,
+    sqlf_refuse_row_passthrough_over_aggregate,
     sqlf_fold_concat,
     sqlf_fold_multiplicative,
     sqlf_group,
@@ -138,6 +140,7 @@ def translate_sql_expr(sql: str, resolver: Callable[[str], str]) -> str:
     kind, text = cur.peek()
     if kind is not None:
         raise UntranslatableError(f"unexpected trailing token {text!r}")
+    sqlf_refuse_row_passthrough_over_aggregate(out, resolver)  # trap 14 (task 8b)
     # string literals into their exact ThoughtSpot form; `a * b / c` bracketed (BL-365)
     return ts_finalize_formula(out)
 
@@ -906,6 +909,8 @@ def _construct_cast(cur, resolver, try_cast: bool = False) -> str:
     inner = " ".join(inner_units) if len(inner_units) > 1 else inner_units[0]
     if type_name in CAST_NUMBER:
         return cast_number(type_name, params, inner, resolver, try_cast)
+    if type_name in CAST_REFUSED:  # no exact form: refused, never guessed (task 8b)
+        raise UntranslatableError(f"CAST(… AS {type_name}): {CAST_REFUSED[type_name]}")
     fn = _CAST_MAP.get(type_name)
     if fn:
         return _emit(fn, [inner])

@@ -18,54 +18,51 @@ from typing import Any
 # SQL CAST target type -> ThoughtSpot conversion function
 # ---------------------------------------------------------------------------
 #
-# Shared so a fix in one engine cannot silently miss the other — the divergence
-# BL-161 item 1 predicted and audit 4.1 found had already happened: the Databricks
-# clone discarded the target type outright while Snowflake mapped it.
+# Shared so a fix in one engine cannot silently miss the other (BL-161 item 1; audit 4.1
+# found the Databricks clone discarding the target type while Snowflake mapped it).
 #
-# The two engines legitimately differ on WIDENING casts, and that is deliberate:
+# The engines deliberately differ on WIDENING casts: Snowflake emits the conversion
+# (CAST(x AS DOUBLE) -> to_double([x]), ts-snowflake-formula-translation.md); Databricks
+# unwraps it (ts-from-databricks.md), live on se-thoughtspot 2026-08-26:
+#     SELECT SUM("UNITS_SOLD") / COUNT("ORDER_ID")  ->  type DOUBLE, 5128.71
+# Both operands are INT64 and ThoughtSpot promotes the division itself.
 #
-#   * Snowflake emits the conversion (CAST(x AS DOUBLE) -> to_double([x])), which
-#     ts-snowflake-formula-translation.md documents and `to_double` is a valid
-#     ThoughtSpot formula function (thoughtspot-formula-patterns.md).
-#   * Databricks unwraps it, which ts-from-databricks.md documents. Justified by
-#     live test on se-thoughtspot 2026-08-26:
-#         SELECT SUM("UNITS_SOLD") / COUNT("ORDER_ID")  ->  type DOUBLE, 5128.71
-#     Both operands are INT64, so ThoughtSpot promotes integer division itself and
-#     a CAST(... AS DOUBLE) around a numerator is genuinely redundant.
-#
-# What is NOT optional is a NARROWING cast. Dropping one changes the answer, and
-# that was the real 4.1 bug on the Databricks side:
+# A NARROWING cast is NOT optional. Dropping one changes the answer (the 4.1 bug):
 #     CAST(4.7 AS INT)  must truncate to 4
 #     CAST(ts AS DATE)  must drop the time component
 #
-#: Casts whose target type changes the VALUE. Every engine MUST emit these;
-#: dropping one is a silent wrong-numbers bug.
+# A cast with no exact ThoughtSpot form is REFUSED (CAST_REFUSED), never mapped to the
+# nearest function (task 8b, trap 11): TIMESTAMP was to_date, a DATE function, so the time
+# of day was lost (or import failed over a date-valued input, BL-662 item 1); a text cast
+# was to_string, rejected on a DATE or text value, its number rendering unverified. (Probe
+# record §7 has to_string matching Snowflake on a NUMBER(…,2) column and an integer
+# literal only; a translator cannot see the operand's type, so that cannot keep it.)
+#
+#: Casts whose target type changes the VALUE. Every engine MUST emit these.
 CAST_MAP_LOAD_BEARING = {
     "INTEGER": "to_integer", "INT": "to_integer", "BIGINT": "to_integer",
     "SMALLINT": "to_integer", "TINYINT": "to_integer",
-    "DATE": "to_date", "TIMESTAMP": "to_date",
-    "BOOLEAN": "to_bool",
+    "DATE": "to_date", "BOOLEAN": "to_bool",
 }
-
-#: Widening / no-op casts. Enumerated rather than defaulted so a genuinely
-#: UNKNOWN target type still fails loudly instead of silently unwrapping.
-CAST_TYPES_WIDENING = frozenset({
-    "NUMBER", "FLOAT", "DOUBLE", "DECIMAL", "NUMERIC", "REAL",
-    "VARCHAR", "TEXT", "STRING", "CHAR",
-})
-
-#: Load-bearing + widening, for engines that emit a conversion for every
-#: recognised target (Snowflake). Keeps sv_sql's behaviour unchanged.
+#: Target types both engines refuse, with the reason each gives. (Databricks still casts
+#: a plain column to text through the warehouse's own cast, which is exact: BL-633.)
+CAST_REFUSED = {
+    **dict.fromkeys(
+        ("TIMESTAMP", "TIMESTAMP_NTZ", "TIMESTAMP_LTZ", "TIMESTAMP_TZ", "DATETIME"),
+        "ThoughtSpot has no cast to a timestamp, and to_date drops the time of day"),
+    **dict.fromkeys(
+        ("VARCHAR", "TEXT", "STRING", "CHAR"),
+        "ThoughtSpot's to_string rejects a date or text value, and its rendering of a "
+        "number is unverified against the source's cast"),
+}
+#: Widening / no-op casts, enumerated so an UNKNOWN target type still fails loudly.
+CAST_TYPES_WIDENING = frozenset({"NUMBER", "FLOAT", "DOUBLE", "DECIMAL", "NUMERIC", "REAL"})
+#: Load-bearing + widening, for an engine that emits a conversion for both (Snowflake).
 CAST_MAP_FULL = {
     **CAST_MAP_LOAD_BEARING,
     "NUMBER": "to_double", "FLOAT": "to_double", "DOUBLE": "to_double",
     "DECIMAL": "to_double", "NUMERIC": "to_double", "REAL": "to_double",
-    "VARCHAR": "to_string", "TEXT": "to_string", "STRING": "to_string",
-    "CHAR": "to_string",
 }
-
-#: Back-compat alias.
-CAST_MAP = CAST_MAP_FULL
 
 
 # ---------------------------------------------------------------------------
