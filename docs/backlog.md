@@ -411,6 +411,7 @@ are roughly ordered by value÷effort.
 | BL-715 | Semantic sync before phase 2: rows that change nothing recur, compact formula text reads as an edit (Spotter in mode a resolved 2026-12-10) | 2027-01-31 |
 | BL-719 | Semantic sync phase 1 leftovers: the 10U.4 formula lookup can check the wrong column (high), plus minor skill-text, engine, store, command and translator lines | 2027-01-31 |
 | BL-728 | dbt in-place updates (`ts dbt build-model --model-guid`, `ts dbt-export build-model --model-guid --import`) send no `spotter_config`, so they turn Spotter on | 2027-01-15 |
+| BL-741 | dbt in-place updates re-point a moved model's Table with no column-security check | 2027-01-15 |
 
 ### Tier 3 — Opportunistic
 
@@ -21620,7 +21621,7 @@ These shipped as known gaps: the PR went up without a second fix round.
 
 ### Left from PR #804's pr-ready review
 
-Added 2026-12-21. Sources: the reviews and converter audits at heads `c37fad31`, `9239c77b` and `c3b7bd02`, and the live dry-run of 2026-12-21 (open item #3). The user approved deferring W1 and W2 here. Fix round 3 closed the column-security path of a moved table (every `fqn` row now fails closed) and the restore's file choice and re-check; open item #3 closed the export-stability question. W10 is fixed.
+Added 2026-12-21. Sources: the reviews and converter audits at heads `c37fad31`, `9239c77b` and `c3b7bd02`, and the live dry-run of 2026-12-21 (open item #3). The user approved deferring W1 and W2 here. Fix round 3 made every moved table's `fqn` row fail closed and fixed the restore's file choice and re-check; fix round 4 made 10U.3 read column security rules and ask the user about column-level sharing before `take: proposed`, and made a SQL View's row say whether the two queries differ; open item #3 closed the export-stability question. W10 is fixed.
 
 88. **W1, merge lint. Target: 2026-12-31.** `ts semantic merge` writes `merged.model.tml` with no `lint_tml` call, while the sibling converters lint in code; Step 11, the restore (`update-mode.md` "Undo an update import" step 3) and `import-steps.md` lint only in prose, and Step 11's lint covers the Model only. Probe: the merge exits 0 with an I17 cycle (from a starting state ThoughtSpot would reject). Lint inside `ts semantic merge` and fail the merge on an error.
 89. **W2, trap 14 in three translators.** `sqlf_refuse_row_passthrough_over_aggregate` runs in `sv_sql.py` and `databricks/mv_sql.py` only. Tableau (`tableau/functions.py:221`), Qlik (map S02) and Power BI (`powerbi-formula-translation.md:33`) still turn `UPPER(MAX(x))` into `sql_string_op ( "UPPER({0})" , max ( x ) )`, Qlik with review False and Power BI as Migrated. `string_case_note` likewise reaches only Snowflake and Databricks. Add a fixed probe case to `check_converter_parity`.
@@ -21631,7 +21632,7 @@ Added 2026-12-21. Sources: the reviews and converter audits at heads `c37fad31`,
 94. **W12.** Step 7 matches the Model's Tables to the source by hand; dbt does it in code. The merge's location error (exit 3) now backs it up, for Tables the Model already has.
 95. The location backstop checks only Tables the current Model has, and nothing when the export lacks a Table's TML (exit 0); the security guard beside it fails closed on the same gap. Step 8A also picks tables the Metric View newly joins.
 96. The BL-718 re-pointing warning has no line in the Step 10U console template.
-97. `semantic_sync/store.py` has its own atomic writer, beside others in `dbt/project_io.py`, `dbt/artifacts.py` and `commands/snowflake.py`; share one.
+97. `semantic_sync/store.py` has its own atomic writer, beside others in `dbt/project_io.py`, `dbt/artifacts.py` and this PR's `commands/semantic.py:309-318`; share one.
 98. Undoing an update after `ts semantic record` ran: the restore marks the record, but no step says the record now describes a Model that is no longer on the cluster until the next sync.
 99. `commands/semantic.py` (530 lines) and `databricks/mv_build_model.py` (530) passed the 500-line warning; split before phase 2.
 100. The Databricks and Snowflake formula-translation docs (`ts-databricks-formula-translation.md:936`, `ts-snowflake-formula-translation.md:490`) cite a "translator-traps audit" that is not in the repo; cite something a reader can open (the BL item or the tests).
@@ -21641,7 +21642,7 @@ Added 2026-12-21. Sources: the reviews and converter audits at heads `c37fad31`,
 104. The second-machine case (a sync run from another machine with its own store) has no detector; `update-mode.md` documents it as undetected.
 105. `import-steps.md` leaves `{source name}` for the user to fill in by hand (`import_steps.py:81-83`); render it when the merge knows the source.
 106. Step 8C re-imports a Table's TML to add columns; whether that import keeps the Table's column security rules and column-level sharing is not verified.
-107. Whether `ts security column-rules get` and `ts share status --columns` resolve a SQL View's guid is not verified; the `fqn` row's `why` names both for a SQL View source.
+107. Whether `ts security column-rules get` resolves a SQL View's guid is not verified. Since fix round 4 a failed read counts as unknown and blocks `take: proposed`, so the risk is a SQL View that never reaches `take: proposed`; and `--proposed-tables` (the build's SQL View query, for the comparison) has not been run with a real export of a Step 5T SQL View.
 108. The `fqn` row's `why` and error carry a literal `--profile {profile}`: the engine is never given the profile.
 109. The update backup defaults to `{work}/backups`, often a session scratchpad; Step 12 now tells the user to move it. Default `--backup-dir` to a durable folder beside the last-sync store.
 110. Restore step 1's `ts semantic backup --fresh` exit 3, the usual case there, prints "Export it again and merge again before importing", which is Step 11's advice and wrong for a restore.
@@ -21650,7 +21651,19 @@ Added 2026-12-21. Sources: the reviews and converter audits at heads `c37fad31`,
 113. Spotter in sibling in-place paths: Tableau (`ts-convert-from-tableau/SKILL.md:1396-1397`) says to preserve the setting but gives no step to read it; Looker (`ts-convert-from-looker/SKILL.md:564`) re-imports onto a guid with no `spotter_config`. dbt is BL-728.
 114. Casts to text: Tableau maps `STR(x)` and Qlik `Text()` to `to_string ( x )`; Qlik's `Text(OrderDate)` gives a one-argument `to_string` on a date, which ThoughtSpot rejects. Snowflake refuses, Databricks refuses over an aggregate (item 66 covers those two).
 115. I1 in examples: the Snowflake worked example (`ts-from-snowflake-dunder.md:168`, `:182`) shows three formulas with no paired column; so do `lookml-tml-rules.md:128` and `:170`, `tableau-tml-rules.md:155` (which also references `[Base Metric]` by display name) and `ts-from-snowflake-rules.md:867`. Add the columns or mark them as excerpts.
-116. ts-convert-from-databricks-mv `SKILL.md` is ~24,400 estimated tokens against the 25,000 hard limit. Move a template or table to `references/` before phase 2 edits it.
+116. ts-convert-from-databricks-mv `SKILL.md` is ~24,970 estimated tokens against the 25,000 hard limit after fix round 4, so the next addition trips the gate. Move a template or table to `references/` before phase 2 edits it.
+117. **The restore can reset Spotter, with the user's consent (re-review at `56d38044`, Blocker 2; the user waived it 2026-12-23).** `update-mode.md` "Undo an update import" step 1 restores the backup's `properties.spotter_config` when the user agrees. A route that keeps the current setting: import a copy of `{backup model}` whose only change is `spotter_config` taken from `pre-restore.json`, leaving the backup unedited.
+118. **A Table re-pointed in ThoughtSpot fails every sync, mode c included. Target: 2027-01-15.** A regression from `2f0c8ca7`, deferred by the user 2026-12-23. When the base's `fqn` equals the build's, the source did not move: say ThoughtSpot re-pointed the table, and in mode c keep it with no error (`merge.py` `_table_fqn_rows`).
+119. **A `fqn` override is not tied to the GUID it approved. Target: 2027-01-15.** Deferred by the user 2026-12-23. `./merged-overrides.json` sits in the shared directory and is never cleared, so a stale `take: proposed` from an earlier sync can approve a new Table no one checked. Have the override name the GUID it approves and refuse a mismatch, or start each sync with an empty overrides file.
+120. `ts semantic merge --help` (`commands/semantic.py:388-392`) and `report.py:53-54` omit the moved-table cause of exit 3.
+121. The `fqn` row's `why` and error print a literal `--profile {profile}` (`merge.py:291-292`), though the command is given `--profile`. Item 108's "the engine is never given the profile" holds for `merge_bundles` only.
+122. The restore's own backup goes to `{work}/pre-restore/` with no note to move it out of a scratchpad, as Step 11's backup has (`update-mode.md:198-199`).
+123. Restore step 1 names a list whose length changed and stops there, so other edits to that list show nowhere (`backup.py` `_walk_lists`, lines 49-52). I.e. a description set on an existing column after the import: the live record shows `model.columns (10 entries, now 11)` hiding it (open item #3).
+124. Open item #3 reads VERIFIED, but its run had no join and did not fire the Spotter gate (`open-items.md:202-203`, `:214`). Re-run on a Model with a join, or narrow the criterion.
+125. Item 110 also applies to restore step 4: its exit 3 prints the same Step 11 advice (`commands/semantic_backup.py:155-158`).
+126. A moved table that mode a also drops still raises the moved-table error (audit N4 at `56d38044`).
+127. dbt's in-place update re-points a moved model's Table with no check: BL-741.
+128. `ts security column-rules get` drops a table with no rules from its output (`csr_plan.normalise_fetch_response`), though the API returns an entry with `column_security_rules: []`. So "read, and no rules" looks like "no row". 10U.3 counts it as none only when the export holds the old Table's TML; ts-object-model-aggregates Step 6e's outcome "every requested table present with no rules" cannot be observed at all, so followed literally it blocks on every unsecured table. Have `get` report each table it read.
 
 ### Do
 
@@ -21852,3 +21865,11 @@ applies.
 **What.** Both dbt paths that update a Model in place import TML with no `properties.spotter_config`: `ts dbt build-model --model-guid` (`tools/ts-cli/ts_cli/commands/dbt.py`, around lines 774-776 and 834) and `ts dbt-export build-model --model-guid --import` (`tools/ts-cli/ts_cli/commands/dbt_export.py`, around 908-909 and 959-973). ts-convert-from-dbt documents both as in-place re-runs (`SKILL.md` around lines 885 and 1088). An import without the key turns Spotter on (ts-convert-from-databricks-mv open item #2, D1, live 2026-12-10), so a Model the user turned Spotter off on gets it back on each dbt resync. That breaks the rule the semantic-sync work set: an update never changes the Spotter setting.
 
 **Do.** Export the Model before the in-place import and carry its `spotter_config` block across, as Tableau's `--existing-guid` path does; with no key in the export, ask, as ts-convert-from-snowflake-sv does. Test both commands with Spotter off.
+
+## BL-741 — dbt in-place updates re-point a moved model's Table with no column-security check `Tier 2`
+
+**Filed:** 2026-12-23. **Source:** the re-review of PR #804 at `56d38044` (a Should-fix predating that PR) and the converter audit's N5. **Target:** 2027-01-15.
+
+**What.** `ts dbt build-model --model-guid` resolves each Table again by name, and when several share the name it picks by `db`, `schema` and `db_table` (`tools/ts-cli/ts_cli/commands/dbt.py`, around lines 452-512 and 796-804). So a dbt model moved to another schema re-points to the Table at the new location, with no decision row and no check. Column security rules and column-level sharing on the old Table do not follow; RLS declared in dbt is re-applied (around line 820). Snowflake Mode C and Tableau `--existing-guid` keep the existing Tables, so they do not re-point. Read, not run.
+
+**Do.** Stop on a re-pointed Table until the user decides, as ts-convert-from-databricks-mv's 10U.3 does after PR #804: read column security rules (an error is unknown), ask about column-level sharing, and keep the old Table on unknown or unsure.
