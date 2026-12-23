@@ -101,6 +101,12 @@ If has_base is false and an item row reads "not in ThoughtSpot":
 
 For each table:{key} fqn row (an error until an override decides it, Step 10U.3):
   ⚠ {name}: keeps the old Table {current}; the build names {proposed}
+    What changes:        {the row's why: its opening, which compares the two Table
+                          objects (for two SQL Views, their queries)}
+    take current keeps:  {the row's why: its last sentence, "Take current keeps …"}
+    {two SQL Views whose queries differ:
+     "⚠ take current keeps the old query: the Model's numbers stay as they were,
+        not as the Metric View now defines them"}
     Read from ThoughtSpot:
       RLS rules (the export):  {"yes: {rule names}" | "none in its TML" |
                                 "UNKNOWN: the export lacks its TML"}

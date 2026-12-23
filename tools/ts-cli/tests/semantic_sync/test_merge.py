@@ -1374,10 +1374,12 @@ _GUARD_WORDS = {"none shown": "the old Table's column security rules",
                 "no table tml": "is not in the export"}
 
 
-def _moved_onto(current, mode, *, base=None, overrides=None):
+def _moved_onto(current, mode, *, base=None, overrides=None, proposed_tables=None,
+                identity=None):
     proposed = _source(_on_table(model_doc(guid=None), "ORDERS", MOVED_FQN))
     return merge_bundles(proposed=proposed, current=current, base=base, mode=mode,
-                         source=SOURCE, confirm_clear=True, overrides=overrides)
+                         source=SOURCE, confirm_clear=True, overrides=overrides,
+                         proposed_tables=proposed_tables, identity=identity)
 
 
 @pytest.mark.parametrize("security", tuple(_GUARD_WORDS))
@@ -1426,19 +1428,30 @@ def test_column_security_rules_in_the_export_do_not_clear_the_error():
 # its table. The SQL View is a Table object like any other: its security cannot be read
 # from the export either, so the row fails closed as well, an override on each run.
 
-def _sql_view(rls=False) -> dict:
+OLD_QUERY = "SELECT * FROM acme.sales.orders"
+_KEEPS_OLD_QUERY = f"Take current keeps the old SQL View and its query: {OLD_QUERY}"
+
+
+def _sql_view(rls=False, query=OLD_QUERY, guid=ORDERS_FQN) -> dict:
     body = {"name": "ORDERS", "connection": {"name": "ACME_CONNECTION"},
-            "sql_query": "SELECT * FROM acme.sales.orders", "sql_view_columns": []}
+            "sql_view_columns": []}
+    if query is not None:
+        body["sql_query"] = query
     if rls:
         body["rls_rules"] = copy.deepcopy(RLS)
-    return {"guid": ORDERS_FQN, "sql_view": body}
+    return {"guid": guid, "sql_view": body}
 
 
-def _on_sql_view(rls=False) -> Bundle:
+def _on_sql_view(rls=False, query=OLD_QUERY) -> Bundle:
     items = export_items(model_doc(), (table_doc("CUSTOMERS"),))
-    items.append({"type": "sql_view", "guid": ORDERS_FQN, "tml": _sql_view(rls),
+    items.append({"type": "sql_view", "guid": ORDERS_FQN, "tml": _sql_view(rls, query),
                   "info": {"name": "ORDERS"}})
     return bundle_from_export(items)
+
+
+def _built_view(query) -> list[dict]:
+    """--proposed-tables: the SQL View this run's Step 5T imported."""
+    return [_sql_view(query=query, guid=MOVED_FQN)]
 
 
 @pytest.mark.parametrize("rls", (False, True), ids=("no RLS shown", "RLS"))
@@ -1450,8 +1463,13 @@ def test_a_new_sql_view_fails_closed_in_every_mode(mode, with_base, rls):
     row = _row(report, ORDERS_TABLE, "fqn")
     assert row.needs_decision and row.result == ORDERS_FQN
     assert _table_fqn(merged, "ORDERS") == ORDERS_FQN
-    assert "a SQL View source gets a new SQL View on each build" in row.why
-    assert "may have moved" not in row.why
+    # PR #804 re-review 3: without the build's SQL View (--proposed-tables), the queries
+    # cannot be compared, and the row says so, and what take current keeps
+    assert f"the build replaces ThoughtSpot's SQL View {ORDERS_FQN}" in row.why
+    assert ("The two queries could not be compared: --proposed-tables does not carry "
+            f"{MOVED_FQN}") in row.why
+    assert row.why.endswith(_KEEPS_OLD_QUERY)
+    assert "same" not in row.why and "may have moved" not in row.why
     assert len(report.errors) == 1 and report.errors[0].startswith(f"{ORDERS_TABLE}:")
     assert "column-level sharing cannot be read from the export" in report.errors[0]
     assert ("RLS rules the new Table will not have" in report.errors[0]) == rls
@@ -1464,6 +1482,138 @@ def test_an_override_decides_a_new_sql_view(take, expected):
     overrides = [{"item_key": ORDERS_TABLE, "property": "fqn", "take": take}]
     merged, report, _ = _moved_onto(_on_sql_view(), "b", overrides=overrides)
     assert _table_fqn(merged, "ORDERS") == expected and report.errors == []
+
+
+# --- what take current keeps, and the two queries (PR #804 re-review 3, item 2) -----------
+# A SQL View source gets an fqn row on every build. take current keeps the old SQL View
+# with exit 0, and so its old query: a filter the Metric View gained since would go on
+# being ignored, with no sign. So the row compares the two queries (whitespace collapsed,
+# nothing else) and says what take current keeps; never "the same" unless both were read.
+
+SHIPPED = "SELECT * FROM (SELECT * FROM acme.sales.orders) _mv WHERE status = 'shipped'"
+
+
+@pytest.mark.parametrize("mode", MODES)
+def test_two_sql_views_with_the_same_query_say_so(mode):
+    spaced = "SELECT *\n  FROM   acme.sales.orders "
+    _, report, _ = _moved_onto(_on_sql_view(), mode, proposed_tables=_built_view(spaced))
+    row = _row(report, ORDERS_TABLE, "fqn")
+    assert row.needs_decision and row.result == ORDERS_FQN and len(report.errors) == 1
+    assert f"The two queries are the same (whitespace ignored): {OLD_QUERY}" in row.why
+    assert row.why.endswith("Take current keeps the old SQL View, which runs the same query")
+    assert "differ" not in row.why and "could not be compared" not in row.why
+
+
+@pytest.mark.parametrize("mode", MODES)
+def test_two_sql_views_whose_queries_differ_show_both(mode):
+    _, report, _ = _moved_onto(_on_sql_view(), mode, proposed_tables=_built_view(SHIPPED))
+    row = _row(report, ORDERS_TABLE, "fqn")
+    assert row.needs_decision and row.result == ORDERS_FQN and len(report.errors) == 1
+    assert "and the queries differ" in row.why
+    assert f"ThoughtSpot's SQL View {ORDERS_FQN} runs: {OLD_QUERY}." in row.why
+    assert f"The build's runs: {SHIPPED}." in row.why
+    assert row.why.endswith(
+        "Take current keeps the old SQL View and its old query, so the Model's numbers stay "
+        "as they were, not as the Metric View now defines them")
+    assert "are the same" not in row.why
+    assert "what take current keeps" in report.errors[0]
+
+
+@pytest.mark.parametrize("query", ("SELECT * FROM acme.sales.orders WHERE 1 = 1",
+                                   "select * from acme.sales.orders"),
+                         ids=("a filter", "case only"))
+def test_any_change_but_whitespace_is_a_difference(query):
+    _, report, _ = _moved_onto(_on_sql_view(), "b", proposed_tables=_built_view(query))
+    assert "and the queries differ" in _row(report, ORDERS_TABLE, "fqn").why
+
+
+@pytest.mark.parametrize("old, new, lacks", (
+    (None, SHIPPED, f"ThoughtSpot's SQL View {ORDERS_FQN} has no sql_query"),
+    ("  ", SHIPPED, f"ThoughtSpot's SQL View {ORDERS_FQN} has no sql_query"),
+    (OLD_QUERY, None, f"the build's new SQL View {MOVED_FQN} has no sql_query")),
+    ids=("old absent", "old blank", "new absent"))
+def test_an_unreadable_query_could_not_be_compared(old, new, lacks):
+    _, report, _ = _moved_onto(_on_sql_view(query=old), "b",
+                               proposed_tables=_built_view(new))
+    row = _row(report, ORDERS_TABLE, "fqn")
+    assert f"The two queries could not be compared: {lacks}" in row.why
+    assert "are the same" not in row.why and "differ" not in row.why
+    keeps = (_KEEPS_OLD_QUERY if old == OLD_QUERY else
+             "Take current keeps the old SQL View and whatever query it runs: the export "
+             "carries no sql_query for it")
+    assert row.why.endswith(keeps)
+    assert row.result == ORDERS_FQN and len(report.errors) == 1
+
+
+def test_proposed_tables_without_the_build_view_could_not_be_compared():
+    other = [_sql_view(query=OLD_QUERY, guid="00000000-0000-4000-8000-0000000000aa")]
+    _, report, _ = _moved_onto(_on_sql_view(), "b", proposed_tables=other)
+    row = _row(report, ORDERS_TABLE, "fqn")
+    assert "could not be compared: --proposed-tables does not carry" in row.why
+    assert "are the same" not in row.why
+
+
+def test_a_sql_view_replaced_by_a_table_says_so():
+    # the build's Table object is a Table: from --proposed-tables, or from where the
+    # source says the table is (the identity's `tables`)
+    built = table_doc("ORDERS")
+    built["guid"] = MOVED_FQN
+    built["table"].update(db="ACME_NEW", schema="SALES", db_table="ORDERS")
+    identity = {"tables": {"ORDERS": ["acme_new", "sales", "orders"]}}
+    for kwargs, at in (({"proposed_tables": [built]}, "ACME_NEW.SALES.ORDERS"),
+                       ({"identity": identity}, "acme_new.sales.orders")):
+        _, report, _ = _moved_onto(_on_sql_view(), "b", **kwargs)
+        row = _row(report, ORDERS_TABLE, "fqn")
+        assert (f"the build replaces ThoughtSpot's SQL View {ORDERS_FQN} with a Table "
+                f"{MOVED_FQN} at {at}") in row.why
+        assert "new SQL View" not in row.why and "could not be compared" not in row.why
+        assert row.why.endswith(_KEEPS_OLD_QUERY)
+        assert row.result == ORDERS_FQN and len(report.errors) == 1
+
+
+def test_a_table_replaced_by_a_sql_view_says_so():
+    _, report, _ = _moved_onto(_current(), "b", proposed_tables=_built_view(SHIPPED))
+    row = _row(report, ORDERS_TABLE, "fqn")
+    assert (f"the build replaces ThoughtSpot's Table {ORDERS_FQN} (ACME.SALES.ORDERS) with "
+            f"a SQL View {MOVED_FQN}, which runs: {SHIPPED}") in row.why
+    assert row.why.endswith(
+        "Take current keeps the old Table at ACME.SALES.ORDERS, the old location")
+    assert "may have moved" not in row.why
+
+
+@pytest.mark.parametrize("identity, where", (
+    (None, "the source may have moved to another db or schema"),
+    ({"tables": {"ORDERS": ["acme_new", "sales", "orders"]}},
+     f"with a Table {MOVED_FQN} at acme_new.sales.orders")),
+    ids=("source location unknown", "source location known"))
+def test_a_moved_table_says_take_current_keeps_the_old_location(identity, where):
+    _, report, _ = _moved_onto(_current(), "b", identity=identity)
+    row = _row(report, ORDERS_TABLE, "fqn")
+    assert f"ThoughtSpot's Table {ORDERS_FQN} (ACME.SALES.ORDERS)" in row.why
+    assert where in row.why
+    assert row.why.endswith(
+        "Take current keeps the old Table at ACME.SALES.ORDERS, the old location")
+    assert "SQL View" not in row.why
+    assert row.result == ORDERS_FQN and len(report.errors) == 1
+
+
+def test_a_moved_table_not_in_the_export_keeps_whatever_it_reads():
+    current = bundle_from_export(export_items(model_doc()))
+    _, report, _ = _moved_onto(current, "b", proposed_tables=_built_view(SHIPPED))
+    row = _row(report, ORDERS_TABLE, "fqn")
+    assert (f"ThoughtSpot's Table {ORDERS_FQN} is not in the export, so what it reads "
+            f"cannot be shown; the build names a SQL View {MOVED_FQN}") in row.why
+    assert row.why.endswith(f"Take current keeps ThoughtSpot's Table {ORDERS_FQN}, "
+                            "whatever it reads")
+
+
+@pytest.mark.parametrize("take, expected", (("current", ORDERS_FQN), ("proposed", MOVED_FQN)))
+def test_an_override_still_decides_a_differing_sql_view(take, expected):
+    overrides = [{"item_key": ORDERS_TABLE, "property": "fqn", "take": take}]
+    merged, report, _ = _moved_onto(_on_sql_view(), "c", overrides=overrides,
+                                    proposed_tables=_built_view(SHIPPED))
+    assert _table_fqn(merged, "ORDERS") == expected and report.errors == []
+    assert "and the queries differ" in _row(report, ORDERS_TABLE, "fqn").why
 
 
 def test_the_export_keeps_its_other_documents():

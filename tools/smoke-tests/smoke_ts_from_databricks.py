@@ -386,9 +386,10 @@ def _check_tables_matched_by_location():
     # take proposed waits on every unknown or unsure answer
     for needle in ("no mode takes the new Table by default, whatever the export shows",
                    "This holds for a SQL View too", "an override on each run",
+                   "### Check the old Table before take proposed",
                    "ts security column-rules get {old Table guid} --profile {profile}",
-                   "A non-zero exit is unknown, never none",
-                   "is none only when the export has the old Table's TML",
+                   "| Non-zero exit | Unknown, never \"none\"",
+                   "| Exit 0, no row for the old Table | None, only when the export",
                    "`ts share status --columns` is no evidence",
                    "the user says whether the old Table uses it: Y, N or unsure",
                    "every RLS rule, column security rule and column grant",
@@ -400,9 +401,10 @@ def _check_tables_matched_by_location():
     step = _procedure()
     report = step[step.find("#### 10U.3"):step.find("#### 10U.4")]
     for needle in ("Before writing `take: proposed`",
+                   "update-mode.md#check-the-old-table-before-take-proposed",
                    "ts security column-rules get {old Table guid} --profile {profile}",
-                   "Unknown, never \"none\"", "Exit 0, no row for the old Table",
-                   "Do not use\n     `ts share status --columns` as evidence",
+                   "a CSR read\n  that fails (non-zero exit) is unknown, never \"none\"",
+                   "Do not use\n  `ts share status --columns` as evidence",
                    "(Y / N / unsure)",
                    "Never write `take: proposed` while RLS or CSR is unknown",
                    "what was read from ThoughtSpot, and\n  what is the user's word",
@@ -410,9 +412,24 @@ def _check_tables_matched_by_location():
         assert needle in report, f"10U.3's moved-table bullet does not say {needle!r}"
     assert "ts share status {old Table guid}" not in report, \
         "10U.3 still reads column-level sharing with ts share status"
+    # PR #804 re-review 3, item 2: take current on a SQL View keeps the old query, so the
+    # row compares the two queries and says what take current keeps
+    for needle in ("`take: current` keeps the old one, and with it the old query",
+                   "could not be compared, never \"the same\"", "`--proposed-tables`",
+                   "it is not the routine choice for a SQL View whose query changed"):
+        assert needle in section, \
+            f"update-mode.md's moved-table section does not say {needle!r}"
+    merge_step = step[step.find("#### 10U.1"):step.find("#### 10U.2")]
+    assert '--proposed-tables "{work}/proposed-tables.json"' in merge_step, \
+        "10U.1 does not pass Step 5T's new SQL View to the merge"
+    for needle in ("Its `why` says what `take: current` keeps",
+                   "SQL View whose queries differ** keeps the old query",
+                   "do not offer it as the\n  routine choice"):
+        assert needle in report, f"10U.3 does not say {needle!r}"
     template = _reference("console-templates.md")
     for needle in ("Read from ThoughtSpot:", "The user's word, not read from ThoughtSpot:",
-                   "UNKNOWN: could not read"):
+                   "UNKNOWN: could not read", "take current keeps:",
+                   "take current keeps the old query"):
         assert needle in template, f"the Step 10U template does not say {needle!r}"
     assert "from ts share status" not in template, \
         "the Step 10U template still reads column grants with ts share status"

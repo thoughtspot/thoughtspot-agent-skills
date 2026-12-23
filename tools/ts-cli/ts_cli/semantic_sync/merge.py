@@ -32,7 +32,10 @@ last sync, its formula ids already those ThoughtSpot holds, so base items match 
    default: security lives on the Table object, and the export never shows the old
    Table's column security rules or column-level sharing, so the row keeps current's and
    is a report error until an override decides it, in every mode and for a SQL View too
-   (W11; PR #804 re-review 2, item 1). Its origin still comes from `resolve.py`. A
+   (W11; PR #804 re-review 2, item 1). Its `why` reads both Table objects and says what
+   take current keeps; for two SQL Views, whether their queries are the same, differ or
+   could not be compared (`table_objects.moved_why`; re-review 3). Its origin still
+   comes from `resolve.py`. A
    proposed table with no `fqn` names no Table object, so current's stays, with no row.
    When the source says where a table is (the identity's `tables`), a table with no such
    row whose Table object, per the export, reads another location is a report error: the
@@ -263,8 +266,8 @@ def _write(ctx: _Ctx, entry: _Entry, row: Row, res: Resolution, supplied: bool) 
 
 # --- a table's Table object ----------------------------------------------------------------
 
-def _table_fqn_rows(ctx: _Ctx, current: Bundle, proposed: Bundle,
-                    base: Bundle | None) -> None:
+def _table_fqn_rows(ctx: _Ctx, current: Bundle, proposed: Bundle, base: Bundle | None,
+                    built_tables: list[dict], locations: dict) -> None:
     """A `table:{key}` / `fqn` row for each current table whose proposed namesake names
     another Table object: the source table moved (another db, schema or table) under the
     same name, the build found another Table for it, or a SQL View source got a new SQL
@@ -272,7 +275,11 @@ def _table_fqn_rows(ctx: _Ctx, current: Bundle, proposed: Bundle,
     Table object, where the export cannot show all of it. So no mode takes the new Table
     by default: the row keeps current's, needs a decision, and is a report error until an
     override decides it (fail closed, W11). Its origin is resolved as for a property the
-    source supplies."""
+    source supplies. Its `why` reads both Table objects: the export's, and the build's
+    from `built_tables` (`--proposed-tables`) or, for a table, where the source says it
+    is (`locations`).
+    It says what take current keeps; for two SQL Views, whether their queries are the
+    same, differ or could not be compared (PR #804 re-review 3)."""
     proposed_tables = {table_key(t): t for t in tables_of(proposed)}
     base_tables = {table_key(t): t for t in tables_of(base)}
     for table in tables_of(current):
@@ -286,16 +293,17 @@ def _table_fqn_rows(ctx: _Ctx, current: Bundle, proposed: Bundle,
         res = resolve_property(FQN, mode=ctx.mode, supplied=True, base=old, current=cur,
                                proposed=prop, has_base=ctx.has_base)
         row_key = f"{TABLE_PREFIX}{key}"
-        moved, reason = moved_why([*current.tables, *current.associated], cur)
+        moved, keeps, reason = moved_why([*current.tables, *current.associated], cur,
+                                         built_tables, prop, locations.get(key))
         ref = cur if not is_missing(cur) else "{old Table guid}"
         check = security_check(ref)
         why = (f"{moved}. {reason}. {check}. No mode takes the new Table by default: "
                "recreate the old Table's security on the new Table, then override with take "
-               "proposed; or take current")
+               f"proposed. {keeps}")
         ctx.table_errors[row_key] = (
             f"{row_key}: the new Table {prop} may lack security the old Table {ref} "
             f"carries. {reason}. {check}. Then decide its fqn row with an override before "
-            "importing")
+            "importing; the row's why says what take current keeps")
         ctx.rows.append(Row(row_key, str(table.get("name") or key), FQN, old, cur, prop,
                             cur, res.origin, why, needs_decision=True))
         ctx.table_sides[row_key] = {"current": cur, "proposed": prop}
@@ -451,8 +459,11 @@ def _check_args(mode: str, source: str) -> None:
 def merge_bundles(*, proposed: Bundle, current: Bundle, base: Bundle | None, mode: str,
                   source: str, identity: dict | None = None,
                   base_identity: dict | None = None, overrides: list[dict] | None = None,
-                  confirm_clear: bool = False) -> tuple[Bundle, Report, dict]:
+                  confirm_clear: bool = False,
+                  proposed_tables: list[dict] | None = None) -> tuple[Bundle, Report, dict]:
     """Merge `proposed` into `current` under master `mode` (see the module docstring).
+    `proposed_tables`: TML documents of Table objects the build names that the export
+    lacks (Step 5T's new SQL View), read only to describe a `fqn` row.
     Returns the merged bundle, the report, and the merged identity map
     `{source_name: formula_id}` for every proposed formula `identity` names, which the
     last-sync store saves. Raises MergeError on invalid input, an override naming no row,
@@ -464,7 +475,8 @@ def merge_bundles(*, proposed: Bundle, current: Bundle, base: Bundle | None, mod
                             proposed.instructions, proposed.guid)
     ctx = _Ctx(mode, SUPPLIES[source], base is not None, confirm_clear)
     entries = _plan(ctx, proposed, current, base)
-    _table_fqn_rows(ctx, current, proposed, base)
+    locations = (identity or {}).get("tables") or {}
+    _table_fqn_rows(ctx, current, proposed, base, proposed_tables or [], locations)
     _apply_overrides(ctx, entries, overrides)
     _drop_orphan_formula_columns(ctx, entries)
     merged, dropped = merged_bundle(entries, current, proposed, base, mode, ctx.fqns)
@@ -472,7 +484,7 @@ def merge_bundles(*, proposed: Bundle, current: Bundle, base: Bundle | None, mod
     check_filter_columns(merged)
     removals = [key for key in current.items if entries[key].raw is None]
     removals += _table_rows(ctx, dropped, proposed, base)
-    errors = _location_errors(ctx, current, (identity or {}).get("tables"))
+    errors = _location_errors(ctx, current, locations)
     errors += list(ctx.table_errors.values())
     report = Report(mode, ctx.has_base, ctx.rows, removals=removals,
                     errors=errors + dangling_refs(merged))

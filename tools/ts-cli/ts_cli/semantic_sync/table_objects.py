@@ -34,14 +34,17 @@ def _body(docs: list[dict], fqn) -> dict | None:
     return None
 
 
-def location(docs: list[dict], fqn) -> tuple[str, ...] | None:
-    """(`db`, `schema`, `db_table`) of Table object `fqn`, or None when the export does not
-    carry it or it names no full location (a SQL View has none)."""
-    body = _body(docs, fqn)
-    if body is None:
+def _parts(body: dict | None) -> tuple[str, ...] | None:
+    if not isinstance(body, dict):
         return None
     parts = tuple(str(body.get(k) or "") for k in LOCATION_KEYS)
     return parts if all(parts) else None
+
+
+def location(docs: list[dict], fqn) -> tuple[str, ...] | None:
+    """(`db`, `schema`, `db_table`) of Table object `fqn`, or None when the export does not
+    carry it or it names no full location (a SQL View has none)."""
+    return _parts(_body(docs, fqn))
 
 
 def same_location(have, want) -> bool:
@@ -85,16 +88,109 @@ def security_check(ref: str) -> str:
             "restricts columns by sharing")
 
 
-def moved_why(docs: list[dict], fqn) -> tuple[str, str]:
-    """Why the build names another Table object than ThoughtSpot's `fqn` for a table, and
-    what `fqn` may carry that the new one will not have (`security_reason`, capitalised)."""
-    if is_sql_view(docs, fqn):
-        moved = ("the build names another Table object for this table than ThoughtSpot's "
-                 "SQL View: a SQL View source gets a new SQL View on each build")
-    else:
-        parts = location(docs, fqn)
-        where = f" ({'.'.join(parts)})" if parts else ""
-        moved = (f"the source's build names another Table object for this table than "
-                 f"ThoughtSpot's{where}: it may have moved to another db or schema")
+def _doc(docs: list[dict], fqn) -> tuple[str | None, dict | None]:
+    """(root, body) of the document whose guid is `fqn`: root `table` or `sql_view`."""
+    for doc in docs:
+        if not isinstance(doc, dict) or not isinstance(fqn, str) or doc.get("guid") != fqn:
+            continue
+        for root in ROOTS:
+            if isinstance(doc.get(root), dict):
+                return root, doc[root]
+    return None, None
+
+
+def sql_query(body: dict | None) -> str | None:
+    """A SQL View's `sql_query` with its whitespace collapsed, the one normalisation the
+    comparison makes; None when there is none to read."""
+    query = body.get("sql_query") if isinstance(body, dict) else None
+    return " ".join(query.split()) if isinstance(query, str) and query.strip() else None
+
+
+def _label(fqn) -> str:
+    return f" {fqn}" if isinstance(fqn, str) and fqn.strip() else ""
+
+
+def _keeps_view(old_query: str | None) -> str:
+    if old_query is None:
+        return ("Take current keeps the old SQL View and whatever query it runs: the "
+                "export carries no sql_query for it")
+    return f"Take current keeps the old SQL View and its query: {old_query}"
+
+
+def _new_side(prop, new_root, new_body, new_at) -> str:
+    """The build's Table object, as far as `--proposed-tables` and the source tell."""
+    if new_root == "sql_view":
+        query = sql_query(new_body)
+        runs = f", which runs: {query}" if query else ", which has no sql_query to read"
+        return f"a SQL View{_label(prop)}{runs}"
+    if new_at:
+        return f"a Table{_label(prop)} at {'.'.join(new_at)}"
+    return f"another Table object{_label(prop)}"
+
+
+def _from_sql_view(cur, old_body, prop, new_root, new_body, new_at) -> tuple[str, str]:
+    """ThoughtSpot's Table object is a SQL View: compare its query with the build's."""
+    old_query = sql_query(old_body)
+    held = f"ThoughtSpot's SQL View{_label(cur)}"
+    if new_root != "sql_view":
+        unseen = ("" if new_root or new_at else ". The two queries could not be compared: "
+                  f"--proposed-tables does not carry{_label(prop) or ' it'}")
+        return (f"the build replaces {held} with {_new_side(prop, new_root, new_body, new_at)}"
+                f"{unseen}", _keeps_view(old_query))
+    new_query = sql_query(new_body)
+    built = f"the build's new SQL View{_label(prop)}"
+    if old_query is None or new_query is None:
+        lacks = held if old_query is None else built
+        return (f"{built} replaces {held}. The two queries could not be compared: {lacks} "
+                "has no sql_query to read", _keeps_view(old_query))
+    if old_query == new_query:
+        return (f"{built} replaces {held}. The two queries are the same (whitespace "
+                f"ignored): {old_query}",
+                "Take current keeps the old SQL View, which runs the same query")
+    return (f"{built} replaces {held}, and the queries differ. {held} runs: {old_query}. "
+            f"The build's runs: {new_query}",
+            "Take current keeps the old SQL View and its old query, so the Model's numbers "
+            "stay as they were, not as the Metric View now defines them")
+
+
+def _from_table(cur, old_body, prop, new_root, new_body, new_at) -> tuple[str, str]:
+    """ThoughtSpot's Table object is a Table, or one the export does not carry."""
+    held = f"ThoughtSpot's Table{_label(cur)}"
+    new = _new_side(prop, new_root, new_body, new_at)
+    if old_body is None:
+        return (f"{held} is not in the export, so what it reads cannot be shown; the build "
+                f"names {new}", f"Take current keeps {held}, whatever it reads")
+    old_at = _parts(old_body)
+    if old_at is None:
+        return (f"the build replaces {held} with {new}",
+                f"Take current keeps {held}, wherever it reads")
+    at = ".".join(old_at)
+    keeps = f"Take current keeps the old Table at {at}, the old location"
+    if new_root != "sql_view" and new_at and same_location(old_at, new_at):
+        return (f"{held} and the build's Table{_label(prop)} both read {at}: two Table "
+                "objects at one location", keeps)
+    if new_root == "sql_view" or new_at:
+        return f"the build replaces {held} ({at}) with {new}", keeps
+    return (f"the build names another Table object{_label(prop)} for this table than "
+            f"{held} ({at}): the source may have moved to another db or schema", keeps)
+
+
+def moved_why(docs: list[dict], fqn, new_docs: list[dict] | None = None, prop=None,
+              source_at=None) -> tuple[str, str, str]:
+    """Why the build names Table object `prop` for a table ThoughtSpot reads from `fqn`,
+    what `take: current` keeps, and what `fqn` may carry that `prop` will not have
+    (`security_reason`, capitalised). `docs` is the export; `new_docs` the build's Table
+    objects (`--proposed-tables`), and `source_at` where the source says the table is.
+    Both sides are read, so a SQL View replaced by a Table, or the reverse, is told as
+    such. For two SQL Views the queries are compared, whitespace collapsed: "the same",
+    "differ" with both shown, or "could not be compared", never "the same" by default
+    (PR #804 re-review 3)."""
+    old_root, old_body = _doc(docs, fqn)
+    new_root, new_body = _doc(new_docs or [], prop)
+    new_at = None
+    if new_root != "sql_view":  # a Table: where its TML says, else where the source is
+        new_at = _parts(new_body) or (tuple(str(p) for p in source_at) if source_at else None)
+    side = _from_sql_view if old_root == "sql_view" else _from_table
+    moved, keeps = side(fqn, old_body, prop, new_root, new_body, new_at)
     reason = security_reason(docs, fqn)
-    return moved, f"{reason[0].upper()}{reason[1:]}"
+    return moved, keeps, f"{reason[0].upper()}{reason[1:]}"

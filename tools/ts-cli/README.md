@@ -4009,6 +4009,7 @@ ts semantic merge \
 | `--proposed` | yes | The source's Model TML, as `ts databricks build-model` writes it without `--profile` |
 | `--identity` | yes | The build-model summary JSON; its `source_identity` is read. The object alone works too: `{"source", "formulas": {formula id: source name}, "columns"}`, with an optional `"tables": {table key: [catalog, schema, table]}`. It must name every formula in `--proposed`, or the merge exits 1 naming the ones it misses |
 | `--current` | yes | ThoughtSpot's Model now: the `ts tml export {guid} --fqn --associated --parse` output |
+| `--proposed-tables` | no | Table objects the build names that `--current` lacks, i.e. a SQL View the build imported: the `ts tml export {guid} --parse` output. A table's `fqn` row reads them to compare two SQL Views' queries |
 | `--source` | yes | The source platform, `databricks`. Any other value exits 1 |
 | `--mode` | no | `a`, `b` (the default) or `c`, below |
 | `--profile`, `--org` | no | Read the base from the last-sync store for this profile, Org and the current Model's guid. Give both or neither |
@@ -4088,8 +4089,13 @@ keeps the old one and the report lists an error until an override decides the ro
 the export lacks its Table TML. It names `ts security column-rules get` for the column
 security rules, where a failed read counts as unknown, never none. No command reads
 column-level sharing reliably: `ts share status --columns` lists grants, and prints `[]`
-when it cannot read them. So the `why` says the user must confirm that half. A build that
-names no `fqn` for a table, or the same one, leaves ThoughtSpot's, with no row.
+when it cannot read them. So the `why` says the user must confirm that half. The `why`
+reads both Table objects: the build's from `--proposed-tables`, or for a table, from the
+identity's `tables`. It ends with what `take: current` keeps: the old Table at the old
+location, or the old SQL View and its query. For two SQL Views it compares their
+`sql_query`, with whitespace collapsed and nothing else: the same, differ (both shown),
+or could not be compared, when either one is missing. A build that names no `fqn` for a
+table, or the same one, leaves ThoughtSpot's, with no row.
 Then, when `--identity` says where the table's source is (`tables`) and the export's Table
 TML puts ThoughtSpot's Table elsewhere (`db`, `schema`, `db_table`, case ignored), the
 report lists an error: the build kept the old Table of a moved source. A Table the

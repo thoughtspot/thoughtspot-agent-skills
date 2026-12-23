@@ -871,6 +871,61 @@ def test_merge_exits_3_until_a_moved_table_is_decided(tmp_path, tables, rls, gua
     assert "**Do not import" not in _steps(out)
 
 
+_BUILT_VIEW = "00000000-0000-4000-8000-00000000b0ff"
+_BUILT_QUERY = "SELECT * FROM acme_new.sales.orders WHERE status = 'shipped'"
+
+
+def _built_view_export(path: Path) -> Path:
+    """--proposed-tables: what `ts tml export {guid} --parse` prints for Step 5T's view."""
+    doc = {"guid": _BUILT_VIEW, "sql_view": {"name": "ORDERS", "sql_query": _BUILT_QUERY,
+                                              "connection": {"name": "ACME_CONNECTION"}}}
+    return _json(path, [{"type": "sql_view", "guid": _BUILT_VIEW, "tml": doc,
+                         "info": {"name": "ORDERS"}}])
+
+
+def test_merge_reads_the_build_view_from_proposed_tables(tmp_path):
+    # PR #804 re-review 3, item 2: the fqn row reads both Table objects, the build's from
+    # --proposed-tables, and says what take current keeps
+    moved = _source_doc()
+    next(t for t in moved["model"]["model_tables"] if t["name"] == "ORDERS")["fqn"] = (
+        _BUILT_VIEW)
+    built = _built_view_export(tmp_path / "proposed-tables.json")
+    result, out = _merge(tmp_path, moved, _imported(_source_doc()), "--proposed-tables",
+                         str(built), run=msg_runner)
+    assert result.exit_code == 3, result.output
+    row = _row(json.loads(result.stdout), "table:ORDERS", "fqn")
+    assert (f"the build replaces ThoughtSpot's Table {TABLE_GUIDS['ORDERS']} "
+            f"(ACME.SALES.ORDERS) with a SQL View {_BUILT_VIEW}, which runs: "
+            f"{_BUILT_QUERY}") in row["why"]
+    assert row["why"].endswith(
+        "Take current keeps the old Table at ACME.SALES.ORDERS, the old location")
+    # without the flag the row still comes, and cannot describe the new side
+    result, out = _merge(tmp_path, moved, _imported(_source_doc()), out="no-flag",
+                         run=msg_runner)
+    row = _row(json.loads(result.stdout), "table:ORDERS", "fqn")
+    assert f"another Table object {_BUILT_VIEW}" in row["why"]
+    assert "SQL View" not in row["why"]
+
+
+@pytest.mark.parametrize("content", ("{}", "[1]", "not json"),
+                         ids=("an object", "not items", "not json"))
+def test_merge_refuses_unreadable_proposed_tables(tmp_path, content):
+    bad = tmp_path / "proposed-tables.json"
+    bad.write_text(content, encoding="utf-8")
+    result, out = _merge(tmp_path, _source_doc(), _imported(_source_doc()),
+                         "--proposed-tables", str(bad), run=msg_runner)
+    assert result.exit_code == 1, result.output
+    assert "--proposed-tables" in result.output
+    _assert_no_outputs(out)
+
+
+def test_merge_refuses_a_missing_proposed_tables_file(tmp_path):
+    result, out = _merge(tmp_path, _source_doc(), _imported(_source_doc()),
+                         "--proposed-tables", str(tmp_path / "absent.json"), run=msg_runner)
+    assert result.exit_code == 1, result.output
+    _assert_no_outputs(out)
+
+
 @pytest.mark.parametrize("tables", ({"ORDERS": "a.b.c"}, {"ORDERS": ["a", "b"]},
                                     {"ORDERS": ["a", "", "c"]}, ["ORDERS"]))
 def test_an_identity_with_malformed_tables_exits_1(tmp_path, tables):

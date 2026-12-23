@@ -216,6 +216,19 @@ def _current_bundle(path: str, instructions) -> Bundle:
         _fail(f"--current {path}: {exc}")
 
 
+def _proposed_tables(path: str | None) -> list[dict]:
+    """The TML documents of `--proposed-tables`: the JSON array `ts tml export --parse`
+    prints for the Table objects the build names that the export lacks (Step 5T's new
+    SQL View). The merge reads them only to describe a table's `fqn` row."""
+    if path is None:
+        return []
+    items = _read_json(path, "--proposed-tables")
+    if not isinstance(items, list) or not all(isinstance(it, dict) for it in items):
+        _fail(f"--proposed-tables {path} is not the JSON array `ts tml export --parse` "
+              "prints")
+    return [it["tml"] for it in items if isinstance(it.get("tml"), dict)]
+
+
 def _merge_inputs(proposed: str, identity: str, current: str, instructions_current,
                   instructions_proposed, overrides, source: str) -> _MergeInputs:
     ids = _read_identity(identity, source)
@@ -339,6 +352,11 @@ def merge(
         ..., "--current",
         help="ThoughtSpot's Model now: the JSON `ts tml export {guid} --fqn --associated "
              "--parse` prints."),
+    proposed_tables: Optional[str] = typer.Option(
+        None, "--proposed-tables",
+        help="Table objects the build names that --current lacks, i.e. a SQL View the "
+             "build imported: the JSON `ts tml export {guid} --parse` prints. A table's "
+             "fqn row then compares the two SQL Views' queries."),
     instructions_current: Optional[str] = typer.Option(
         None, "--instructions-current",
         help="ThoughtSpot's Spotter instructions: a JSON list of strings."),
@@ -397,13 +415,15 @@ def merge(
     _check_base_options(profile, org, base)
     inputs = _merge_inputs(proposed, identity, current, instructions_current,
                            instructions_proposed, overrides, source)
+    built_tables = _proposed_tables(proposed_tables)
     warnings: list[str] = []
     base_bundle, base_identity = _load_base(profile, org, base, inputs, warnings)
     try:
         merged, report, merged_identity = merge_bundles(
             proposed=inputs.proposed, current=inputs.current, base=base_bundle, mode=mode,
             source=source, identity=inputs.identity, base_identity=base_identity,
-            overrides=inputs.overrides, confirm_clear=confirm_clear)
+            overrides=inputs.overrides, confirm_clear=confirm_clear,
+            proposed_tables=built_tables)
     except ValueError as exc:  # MergeError, or a value the merge could not place
         _fail(f"merge failed: {exc}")
     report.warnings = warnings
