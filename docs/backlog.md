@@ -21853,7 +21853,6 @@ Added 2026-12-21. Sources: the reviews and converter audits at heads `c37fad31`,
 142. The design spec (`docs/superpowers/specs/2026-12-04-semantic-sync-design.md`, its Snowflake supplies row, the phase 2 merge and "Spotter instructions get and set") and BL-030's scope plan for phase 2 to merge and write Spotter instructions. The user's requirement is that no sync modifies Spotter settings. Settle it with the user in the spec revision before phase 2 (audit at `6da2dfbe`, S-1).
 143. Unrelated, found by the audit at `6da2dfbe`: `agents/shared/mappings/ts-snowflake/ts-snowflake-formula-translation.md` tells the agent to use `sql_*_aggregate_op` when translating from a Semantic View, without the review flag PT1 requires.
 144. Both Databricks smoke tests (`smoke_ts_from_databricks.py`, `smoke_ts_to_databricks.py`) say the SQL warehouse must be on the Preview channel. `agents/shared/schemas/databricks-metric-view.md` records Metric Views as GA since 2026-04-02, with no Preview channel required. Drop the note (PR #805).
-145. `smoke_ts_from_databricks.py`'s usage lines name a Metric View, `acme_demo.sales.ecommerce_transactions_basic_sales_metrics_view`, that exists in no workspace. A `<catalog>.<schema>.<metric_view>` placeholder would say what to pass (PR #805).
 
 ### Do
 
