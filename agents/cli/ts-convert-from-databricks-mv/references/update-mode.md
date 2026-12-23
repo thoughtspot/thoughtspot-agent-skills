@@ -114,7 +114,8 @@ A build that kept the old Table anyway is a report error (exit 3): build-model's
 Find or create the Table at the source's location (Step 8), then build and merge again.
 A SQL View source (Step 5T) has no location, so nothing is compared.
 Step 5T imports a new SQL View on each run, so every update lists a `fqn` row for it, which needs an override on each run (below): `take: proposed` moves the Model to the new SQL View, `take: current` keeps the old one, and with it the old query.
-So the row compares the two queries, with whitespace collapsed and nothing else: the same, differ (both shown), or could not be compared.
+So the row compares the two queries as written, ends trimmed: the same (identical text), differ only in whitespace, differ, or could not be compared, with both queries shown JSON-quoted.
+Whitespace counts, since inside a quoted value or a backtick name it is data, and a newline ends a `--` comment.
 The merge reads the new SQL View from `--proposed-tables`, the export of the SQL View Step 5T imported (SKILL.md Step 10U.1); without it, or when either SQL View has no `sql_query`, the queries could not be compared, never "the same".
 When they differ, `take: current` keeps the old query, so the Model's numbers stay as they were, not as the Metric View now defines them: i.e. a filter the Metric View gained is ignored.
 Tell the user so; it is not the routine choice for a SQL View whose query changed.
@@ -154,13 +155,16 @@ Two of its three parts are read from ThoughtSpot; the third is the user's word:
    | Rows whose `table_guid` is the old Table | Those columns are restricted to their `group_names` |
    | Exit 0, no row for the old Table | None, only when the export (or step 1's export) has the old Table's TML. The command prints no row for a table with no rules, and none for a guid it cannot resolve either. Without that TML, unknown |
 
+   When CSR is unknown, the user may confirm instead: that the old Table has no column security rules, or that each is recreated on the new Table (`/ts-security-columns` can find out).
+   Record that as the user's word, never as a read, as ts-object-model-aggregates Step 6e does.
+   Without it, CSR stays unknown.
 3. **Column-level sharing**, the user's word: no command reads it reliably, so the user says whether the old Table uses it: Y, N or unsure.
    `ts share status --columns` is no evidence. It lists grants, so an unsecured Table returns a row per column for its admins and owner.
    It also prints `[]` with exit 0 when it cannot read the permissions (the ts-object-model-aggregates Step 6e finding).
    On unsure, `/ts-security-columns` can find out.
 
 Recreate on the new Table every RLS rule, column security rule and column grant the old one has, then take it.
-Never take it while RLS or CSR is unknown, or the user is unsure.
+Never take it while RLS is unknown, CSR is unknown and not confirmed by the user, or the user is unsure.
 The row then stays undecided and the merge stops (exit 3), unless the user chooses `take: current`, knowing what it keeps.
 
 ### Override the row

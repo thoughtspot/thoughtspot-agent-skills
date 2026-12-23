@@ -383,7 +383,8 @@ def _check_tables_matched_by_location():
     # PR #804 re-review 3: CSR is read, and a failed read is unknown, never none;
     # column-level sharing has no reliable read (`ts share status --columns` lists grants,
     # and prints [] with exit 0 when it cannot read them), so it is the user's word, and
-    # take proposed waits on every unknown or unsure answer
+    # take proposed waits on every unknown or unsure answer; an unknown CSR read only
+    # gives way to the user's confirmation, recorded as their word (PR #804 re-review 4)
     for needle in ("no mode takes the new Table by default, whatever the export shows",
                    "This holds for a SQL View too", "an override on each run",
                    "### Check the old Table before take proposed",
@@ -393,7 +394,10 @@ def _check_tables_matched_by_location():
                    "`ts share status --columns` is no evidence",
                    "the user says whether the old Table uses it: Y, N or unsure",
                    "every RLS rule, column security rule and column grant",
-                   "Never take it while RLS or CSR is unknown, or the user is unsure"):
+                   "When CSR is unknown, the user may confirm instead",
+                   "Record that as the user's word, never as a read",
+                   "Never take it while RLS is unknown, CSR is unknown and not confirmed "
+                   "by the user, or the user is unsure"):
         assert needle in section, \
             f"update-mode.md's moved-table section does not say {needle!r}"
     assert "ts share status {old Table guid}" not in section, \
@@ -406,7 +410,9 @@ def _check_tables_matched_by_location():
                    "a CSR read\n  that fails (non-zero exit) is unknown, never \"none\"",
                    "Do not use\n  `ts share status --columns` as evidence",
                    "(Y / N / unsure)",
-                   "Never write `take: proposed` while RLS or CSR is unknown",
+                   "CSR unknown: the user confirms the old Table has\n    no rules or each "
+                   "is recreated, recorded as their word",
+                   "Never write `take: proposed` while RLS is unknown",
                    "what was read from ThoughtSpot, and\n  what is the user's word",
                    "is an error (exit 3) until an override"):
         assert needle in report, f"10U.3's moved-table bullet does not say {needle!r}"

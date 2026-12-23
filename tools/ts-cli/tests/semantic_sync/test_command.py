@@ -896,7 +896,7 @@ def test_merge_reads_the_build_view_from_proposed_tables(tmp_path):
     row = _row(json.loads(result.stdout), "table:ORDERS", "fqn")
     assert (f"the build replaces ThoughtSpot's Table {TABLE_GUIDS['ORDERS']} "
             f"(ACME.SALES.ORDERS) with a SQL View {_BUILT_VIEW}, which runs: "
-            f"{_BUILT_QUERY}") in row["why"]
+            f"{json.dumps(_BUILT_QUERY)}") in row["why"]
     assert row["why"].endswith(
         "Take current keeps the old Table at ACME.SALES.ORDERS, the old location")
     # without the flag the row still comes, and cannot describe the new side

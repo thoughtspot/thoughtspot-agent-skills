@@ -19,6 +19,8 @@ confirms it (PR #804 re-review 3).
 """
 from __future__ import annotations
 
+import json
+
 ROOTS = ("table", "sql_view")  # the root key of a Table object's TML
 LOCATION_KEYS = ("db", "schema", "db_table")
 
@@ -50,12 +52,6 @@ def location(docs: list[dict], fqn) -> tuple[str, ...] | None:
 def same_location(have, want) -> bool:
     """Two (db, schema, table) locations, compared ignoring case, as Databricks names are."""
     return [str(p).casefold() for p in have] == [str(p).casefold() for p in want]
-
-
-def is_sql_view(docs: list[dict], fqn) -> bool:
-    """Table object `fqn` is a SQL View, per the export."""
-    return any(isinstance(doc, dict) and fqn and doc.get("guid") == fqn
-               and isinstance(doc.get("sql_view"), dict) for doc in docs)
 
 
 def security_reason(docs: list[dict], fqn) -> str:
@@ -100,10 +96,21 @@ def _doc(docs: list[dict], fqn) -> tuple[str | None, dict | None]:
 
 
 def sql_query(body: dict | None) -> str | None:
-    """A SQL View's `sql_query` with its whitespace collapsed, the one normalisation the
-    comparison makes; None when there is none to read."""
+    """A SQL View's `sql_query` with its ends trimmed, and no other change; None when there
+    is none to read. Whitespace inside a quoted value or a backtick name is data, and a
+    newline ends a `--` comment, so collapsing it could call two queries that run
+    differently "the same" (PR #804 re-review 4)."""
     query = body.get("sql_query") if isinstance(body, dict) else None
-    return " ".join(query.split()) if isinstance(query, str) and query.strip() else None
+    return query.strip() if isinstance(query, str) and query.strip() else None
+
+
+def _shown(query: str) -> str:
+    """A query as the `why` shows it: JSON-quoted, so its whitespace and newlines show."""
+    return json.dumps(query, ensure_ascii=False)
+
+
+def _spaced_alike(a: str, b: str) -> bool:
+    return " ".join(a.split()) == " ".join(b.split())
 
 
 def _label(fqn) -> str:
@@ -114,14 +121,14 @@ def _keeps_view(old_query: str | None) -> str:
     if old_query is None:
         return ("Take current keeps the old SQL View and whatever query it runs: the "
                 "export carries no sql_query for it")
-    return f"Take current keeps the old SQL View and its query: {old_query}"
+    return f"Take current keeps the old SQL View and its query: {_shown(old_query)}"
 
 
 def _new_side(prop, new_root, new_body, new_at) -> str:
     """The build's Table object, as far as `--proposed-tables` and the source tell."""
     if new_root == "sql_view":
         query = sql_query(new_body)
-        runs = f", which runs: {query}" if query else ", which has no sql_query to read"
+        runs = f", which runs: {_shown(query)}" if query else ", which has no sql_query to read"
         return f"a SQL View{_label(prop)}{runs}"
     if new_at:
         return f"a Table{_label(prop)} at {'.'.join(new_at)}"
@@ -144,11 +151,17 @@ def _from_sql_view(cur, old_body, prop, new_root, new_body, new_at) -> tuple[str
         return (f"{built} replaces {held}. The two queries could not be compared: {lacks} "
                 "has no sql_query to read", _keeps_view(old_query))
     if old_query == new_query:
-        return (f"{built} replaces {held}. The two queries are the same (whitespace "
-                f"ignored): {old_query}",
+        return (f"{built} replaces {held}. The two queries are the same: {_shown(old_query)}",
                 "Take current keeps the old SQL View, which runs the same query")
-    return (f"{built} replaces {held}, and the queries differ. {held} runs: {old_query}. "
-            f"The build's runs: {new_query}",
+    both = f"{held} runs: {_shown(old_query)}. The build's runs: {_shown(new_query)}"
+    if _spaced_alike(old_query, new_query):
+        return (f"{built} replaces {held}, and the queries differ only in whitespace, which "
+                "changes what runs when it is inside a quoted value or a backtick name, or "
+                f"ends a -- comment. {both}",
+                "Take current keeps the old SQL View and its old query, which runs "
+                "differently from the build's if the whitespace that differs is inside a "
+                "quoted value or a backtick name, or ends a -- comment")
+    return (f"{built} replaces {held}, and the queries differ. {both}",
             "Take current keeps the old SQL View and its old query, so the Model's numbers "
             "stay as they were, not as the Metric View now defines them")
 
@@ -182,9 +195,10 @@ def moved_why(docs: list[dict], fqn, new_docs: list[dict] | None = None, prop=No
     (`security_reason`, capitalised). `docs` is the export; `new_docs` the build's Table
     objects (`--proposed-tables`), and `source_at` where the source says the table is.
     Both sides are read, so a SQL View replaced by a Table, or the reverse, is told as
-    such. For two SQL Views the queries are compared, whitespace collapsed: "the same",
-    "differ" with both shown, or "could not be compared", never "the same" by default
-    (PR #804 re-review 3)."""
+    such. For two SQL Views the queries are compared as written (ends trimmed): "the
+    same" only for identical text, "differ only in whitespace" or "differ" with both shown
+    JSON-quoted, or "could not be compared", never "the same" by default (PR #804
+    re-reviews 3 and 4)."""
     old_root, old_body = _doc(docs, fqn)
     new_root, new_body = _doc(new_docs or [], prop)
     new_at = None

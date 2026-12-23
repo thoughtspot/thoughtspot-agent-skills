@@ -4093,8 +4093,10 @@ when it cannot read them. So the `why` says the user must confirm that half. The
 reads both Table objects: the build's from `--proposed-tables`, or for a table, from the
 identity's `tables`. It ends with what `take: current` keeps: the old Table at the old
 location, or the old SQL View and its query. For two SQL Views it compares their
-`sql_query`, with whitespace collapsed and nothing else: the same, differ (both shown),
-or could not be compared, when either one is missing. A build that names no `fqn` for a
+`sql_query` as written, ends trimmed: the same (identical text), differ only in
+whitespace (inside a quoted value or a backtick name, or after a `--` comment, it changes
+what runs), differ, or could not be compared, when either one is missing. Both queries
+show JSON-quoted. A build that names no `fqn` for a
 table, or the same one, leaves ThoughtSpot's, with no row.
 Then, when `--identity` says where the table's source is (`tables`) and the export's Table
 TML puts ThoughtSpot's Table elsewhere (`db`, `schema`, `db_table`, case ignored), the

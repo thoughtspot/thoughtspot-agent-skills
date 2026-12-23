@@ -1429,7 +1429,7 @@ def test_column_security_rules_in_the_export_do_not_clear_the_error():
 # from the export either, so the row fails closed as well, an override on each run.
 
 OLD_QUERY = "SELECT * FROM acme.sales.orders"
-_KEEPS_OLD_QUERY = f"Take current keeps the old SQL View and its query: {OLD_QUERY}"
+_KEEPS_OLD_QUERY = f"Take current keeps the old SQL View and its query: {json.dumps(OLD_QUERY)}"
 
 
 def _sql_view(rls=False, query=OLD_QUERY, guid=ORDERS_FQN) -> dict:
@@ -1487,19 +1487,20 @@ def test_an_override_decides_a_new_sql_view(take, expected):
 # --- what take current keeps, and the two queries (PR #804 re-review 3, item 2) -----------
 # A SQL View source gets an fqn row on every build. take current keeps the old SQL View
 # with exit 0, and so its old query: a filter the Metric View gained since would go on
-# being ignored, with no sign. So the row compares the two queries (whitespace collapsed,
-# nothing else) and says what take current keeps; never "the same" unless both were read.
+# being ignored, with no sign. So the row compares the two queries as written (ends
+# trimmed) and says what take current keeps; never "the same" unless both were read and
+# their text is identical (whitespace can be data: re-review 4). Queries show JSON-quoted.
 
 SHIPPED = "SELECT * FROM (SELECT * FROM acme.sales.orders) _mv WHERE status = 'shipped'"
 
 
 @pytest.mark.parametrize("mode", MODES)
 def test_two_sql_views_with_the_same_query_say_so(mode):
-    spaced = "SELECT *\n  FROM   acme.sales.orders "
-    _, report, _ = _moved_onto(_on_sql_view(), mode, proposed_tables=_built_view(spaced))
+    trimmed = f"\n  {OLD_QUERY}  \n"  # only the ends differ
+    _, report, _ = _moved_onto(_on_sql_view(), mode, proposed_tables=_built_view(trimmed))
     row = _row(report, ORDERS_TABLE, "fqn")
     assert row.needs_decision and row.result == ORDERS_FQN and len(report.errors) == 1
-    assert f"The two queries are the same (whitespace ignored): {OLD_QUERY}" in row.why
+    assert f"The two queries are the same: {json.dumps(OLD_QUERY)}" in row.why
     assert row.why.endswith("Take current keeps the old SQL View, which runs the same query")
     assert "differ" not in row.why and "could not be compared" not in row.why
 
@@ -1510,8 +1511,8 @@ def test_two_sql_views_whose_queries_differ_show_both(mode):
     row = _row(report, ORDERS_TABLE, "fqn")
     assert row.needs_decision and row.result == ORDERS_FQN and len(report.errors) == 1
     assert "and the queries differ" in row.why
-    assert f"ThoughtSpot's SQL View {ORDERS_FQN} runs: {OLD_QUERY}." in row.why
-    assert f"The build's runs: {SHIPPED}." in row.why
+    assert f"ThoughtSpot's SQL View {ORDERS_FQN} runs: {json.dumps(OLD_QUERY)}." in row.why
+    assert f"The build's runs: {json.dumps(SHIPPED)}." in row.why
     assert row.why.endswith(
         "Take current keeps the old SQL View and its old query, so the Model's numbers stay "
         "as they were, not as the Metric View now defines them")
@@ -1524,7 +1525,29 @@ def test_two_sql_views_whose_queries_differ_show_both(mode):
                          ids=("a filter", "case only"))
 def test_any_change_but_whitespace_is_a_difference(query):
     _, report, _ = _moved_onto(_on_sql_view(), "b", proposed_tables=_built_view(query))
-    assert "and the queries differ" in _row(report, ORDERS_TABLE, "fqn").why
+    why = _row(report, ORDERS_TABLE, "fqn").why
+    assert "and the queries differ. " in why and "only in whitespace" not in why
+
+
+# Whitespace is data inside a quoted value or a backtick name, and a newline ends a `--`
+# comment: each pair below runs differently, and none may read "the same" (re-review 4).
+@pytest.mark.parametrize("old, new", (
+    ("SELECT * FROM t WHERE region = 'North  East'",
+     "SELECT * FROM t WHERE region = 'North East'"),
+    ("SELECT `order  id` FROM t", "SELECT `order id` FROM t"),
+    ("SELECT * FROM t -- recent\nWHERE day > '2026-01-01'",
+     "SELECT * FROM t -- recent WHERE day > '2026-01-01'"),
+    ("SELECT *\n  FROM   acme.sales.orders", OLD_QUERY)),
+    ids=("quoted value", "backtick name", "comment newline", "layout only"))
+def test_queries_that_differ_only_in_whitespace_are_not_the_same(old, new):
+    _, report, _ = _moved_onto(_on_sql_view(query=old), "b",
+                               proposed_tables=_built_view(new))
+    row = _row(report, ORDERS_TABLE, "fqn")
+    assert "and the queries differ only in whitespace" in row.why
+    assert f"runs: {json.dumps(old)}. The build's runs: {json.dumps(new)}" in row.why
+    assert "are the same" not in row.why and "runs the same query" not in row.why
+    assert row.why.endswith("or ends a -- comment")
+    assert row.result == ORDERS_FQN and len(report.errors) == 1
 
 
 @pytest.mark.parametrize("old, new, lacks", (
@@ -1575,7 +1598,7 @@ def test_a_table_replaced_by_a_sql_view_says_so():
     _, report, _ = _moved_onto(_current(), "b", proposed_tables=_built_view(SHIPPED))
     row = _row(report, ORDERS_TABLE, "fqn")
     assert (f"the build replaces ThoughtSpot's Table {ORDERS_FQN} (ACME.SALES.ORDERS) with "
-            f"a SQL View {MOVED_FQN}, which runs: {SHIPPED}") in row.why
+            f"a SQL View {MOVED_FQN}, which runs: {json.dumps(SHIPPED)}") in row.why
     assert row.why.endswith(
         "Take current keeps the old Table at ACME.SALES.ORDERS, the old location")
     assert "may have moved" not in row.why

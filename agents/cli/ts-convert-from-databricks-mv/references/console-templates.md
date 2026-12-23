@@ -113,12 +113,14 @@ For each table:{key} fqn row (an error until an override decides it, Step 10U.3)
       Column security rules:   {"none" | "{column} → [{groups}]" per row |
                                 "UNKNOWN: could not read ({stderr line})"}
     The user's word, not read from ThoughtSpot:
+      Column security rules:   {"no rules" | "recreated on the new Table" |
+                                "not confirmed"}          # only when the read is UNKNOWN
       Column-level sharing:    {"N" | "Y, recreated on the new Table" |
                                 "Y, not recreated yet" | "unsure"}
     Recreate each on the new Table first, then: {item key} fqn proposed
     Or keep the old Table:                      {item key} fqn current
-    Not proposed while a line reads UNKNOWN, unsure or not recreated yet:
-    the row stays undecided and the merge stops (exit 3).
+    Not proposed while RLS reads UNKNOWN, or a line reads not confirmed,
+    unsure or not recreated yet: the row stays undecided and the merge stops (exit 3).
 
 Formula expressions (R1, approve each):
   {item name}: current {current} → result {result}
