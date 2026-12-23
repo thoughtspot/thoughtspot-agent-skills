@@ -812,6 +812,10 @@ def test_merge_lists_a_moved_source_table_as_a_decision(tmp_path):
         assert row["result"] == old and "ACME.SALES.ORDERS" in row["why"]
         assert len(report["errors"]) == 1
         assert "column-level sharing cannot be read" in report["errors"][0]
+        # PR #804 re-review 3: the CSR read is named; sharing is the user's word
+        for text in (row["why"], report["errors"][0]):
+            assert f"ts security column-rules get {old} --profile {{profile}}" in text
+            assert "share status" not in text
         assert _orders_fqn(out) == old
         assert "**Do not import" in _steps(out)
     overrides = _json(tmp_path / "take.json",

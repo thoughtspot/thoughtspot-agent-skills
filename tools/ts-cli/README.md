@@ -4085,9 +4085,11 @@ mode; an override on it picks the Table. Security lives on the Table object, and
 cannot tell whether the old Table has them. So no mode takes the new Table: the row
 keeps the old one and the report lists an error until an override decides the row. Its
 `why` names the old Table's RLS rules when the export shows them (`rls_rules`), or says
-the export lacks its Table TML, and gives the commands that read the rest
-(`ts security column-rules get` and `ts share status --columns`). A build that names no
-`fqn` for a table, or the same one, leaves ThoughtSpot's, with no row.
+the export lacks its Table TML. It names `ts security column-rules get` for the column
+security rules, where a failed read counts as unknown, never none. No command reads
+column-level sharing reliably: `ts share status --columns` lists grants, and prints `[]`
+when it cannot read them. So the `why` says the user must confirm that half. A build that
+names no `fqn` for a table, or the same one, leaves ThoughtSpot's, with no row.
 Then, when `--identity` says where the table's source is (`tables`) and the export's Table
 TML puts ThoughtSpot's Table elsewhere (`db`, `schema`, `db_table`, case ignored), the
 report lists an error: the build kept the old Table of a moved source. A Table the

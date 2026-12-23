@@ -101,12 +101,18 @@ If has_base is false and an item row reads "not in ThoughtSpot":
 
 For each table:{key} fqn row (an error until an override decides it, Step 10U.3):
   ⚠ {name}: keeps the old Table {current}; the build names {proposed}
-    RLS rules on the old Table: {per the row's why: "yes", "none in its TML", or
-                                 "cannot be read: the export lacks its TML"}
-    Column security rules: {from ts security column-rules get}
-    Column grants: {from ts share status --columns}
+    Read from ThoughtSpot:
+      RLS rules (the export):  {"yes: {rule names}" | "none in its TML" |
+                                "UNKNOWN: the export lacks its TML"}
+      Column security rules:   {"none" | "{column} → [{groups}]" per row |
+                                "UNKNOWN: could not read ({stderr line})"}
+    The user's word, not read from ThoughtSpot:
+      Column-level sharing:    {"N" | "Y, recreated on the new Table" |
+                                "Y, not recreated yet" | "unsure"}
     Recreate each on the new Table first, then: {item key} fqn proposed
     Or keep the old Table:                      {item key} fqn current
+    Not proposed while a line reads UNKNOWN, unsure or not recreated yet:
+    the row stays undecided and the merge stops (exit 3).
 
 Formula expressions (R1, approve each):
   {item name}: current {current} → result {result}

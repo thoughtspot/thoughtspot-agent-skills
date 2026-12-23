@@ -13,7 +13,9 @@ may drop security, which lives on the Table object, not on the Model (W11). Ther
 a reason: the export may show RLS rules, and it never shows column security rules or
 column-level sharing, since `ts tml export` requests neither. So the merge treats every
 change of Table object as one that may drop security, and fails closed (PR #804
-re-review 2, item 1).
+re-review 2, item 1). `security_check`: what to read before taking the new Table. Column
+security rules have a read that fails loudly; column-level sharing has none, so the user
+confirms it (PR #804 re-review 3).
 """
 from __future__ import annotations
 
@@ -67,6 +69,20 @@ def security_reason(docs: list[dict], fqn) -> str:
     if body.get("rls_rules"):
         return f"the old Table carries RLS rules the new Table will not have, and its {unread}"
     return f"the old Table's {unread}"
+
+
+def security_check(ref: str) -> str:
+    """How to check the old Table `ref` before taking the new one. Column security rules
+    can be read: `ts security column-rules get` exits non-zero on a failed read, which is
+    unknown, never none (CSR is Beta and off on most clusters). Column-level sharing has
+    no reliable read: `ts share status --columns` lists grants, so an unsecured Table
+    returns many column rows, and a failed permissions read prints `[]` with exit 0. So
+    the user's word decides that half (the ts-object-model-aggregates Step 6e pattern;
+    PR #804 re-review 3)."""
+    return (f"Read its column security rules with `ts security column-rules get {ref} "
+            "--profile {profile}`; a failed read is unknown, never none. No command reads "
+            "column-level sharing reliably: the user must confirm whether the old Table "
+            "restricts columns by sharing")
 
 
 def moved_why(docs: list[dict], fqn) -> tuple[str, str]:

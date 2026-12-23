@@ -380,20 +380,42 @@ def _check_tables_matched_by_location():
     # Table, and the export never shows column security rules or column-level sharing, so
     # every fqn row fails closed, whatever the export shows
     section = moved.split("## A source table that moved", 1)[1].split("\n## ", 1)[0]
+    # PR #804 re-review 3: CSR is read, and a failed read is unknown, never none;
+    # column-level sharing has no reliable read (`ts share status --columns` lists grants,
+    # and prints [] with exit 0 when it cannot read them), so it is the user's word, and
+    # take proposed waits on every unknown or unsure answer
     for needle in ("no mode takes the new Table by default, whatever the export shows",
                    "This holds for a SQL View too", "an override on each run",
                    "ts security column-rules get {old Table guid} --profile {profile}",
-                   "ts share status {old Table guid} --columns --profile {profile}",
-                   "every RLS rule, column security rule and column grant"):
+                   "A non-zero exit is unknown, never none",
+                   "is none only when the export has the old Table's TML",
+                   "`ts share status --columns` is no evidence",
+                   "the user says whether the old Table uses it: Y, N or unsure",
+                   "every RLS rule, column security rule and column grant",
+                   "Never take it while RLS or CSR is unknown, or the user is unsure"):
         assert needle in section, \
             f"update-mode.md's moved-table section does not say {needle!r}"
+    assert "ts share status {old Table guid}" not in section, \
+        "update-mode.md still reads column-level sharing with ts share status"
     step = _procedure()
     report = step[step.find("#### 10U.3"):step.find("#### 10U.4")]
     for needle in ("Before writing `take: proposed`",
                    "ts security column-rules get {old Table guid} --profile {profile}",
-                   "ts share status {old Table guid} --columns --profile {profile}",
+                   "Unknown, never \"none\"", "Exit 0, no row for the old Table",
+                   "Do not use\n     `ts share status --columns` as evidence",
+                   "(Y / N / unsure)",
+                   "Never write `take: proposed` while RLS or CSR is unknown",
+                   "what was read from ThoughtSpot, and\n  what is the user's word",
                    "is an error (exit 3) until an override"):
         assert needle in report, f"10U.3's moved-table bullet does not say {needle!r}"
+    assert "ts share status {old Table guid}" not in report, \
+        "10U.3 still reads column-level sharing with ts share status"
+    template = _reference("console-templates.md")
+    for needle in ("Read from ThoughtSpot:", "The user's word, not read from ThoughtSpot:",
+                   "UNKNOWN: could not read"):
+        assert needle in template, f"the Step 10U template does not say {needle!r}"
+    assert "from ts share status" not in template, \
+        "the Step 10U template still reads column grants with ts share status"
     exits = step[step.find("#### 10U.2"):step.find("#### 10U.3")]
     assert "`table:{key}` `fqn` row with no override" in exits, \
         "10U.2's exit-3 row does not list an undecided fqn row"

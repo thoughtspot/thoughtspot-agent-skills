@@ -67,7 +67,7 @@ from .rebuild import (
 from .report import ABSENT, ITEM, PRESENT, Report, Row
 from .resolve import MODES, Resolution, resolve_property, resolve_synonyms
 from .supplies import ITEM_PROPERTIES, SUPPLIES
-from .table_objects import location, moved_why, same_location
+from .table_objects import location, moved_why, same_location, security_check
 
 # MergeError and rewrite_formula_ids live in rebuild.py and formula_ids.py; callers import
 # them from here.
@@ -288,14 +288,13 @@ def _table_fqn_rows(ctx: _Ctx, current: Bundle, proposed: Bundle,
         row_key = f"{TABLE_PREFIX}{key}"
         moved, reason = moved_why([*current.tables, *current.associated], cur)
         ref = cur if not is_missing(cur) else "{old Table guid}"
-        check = (f"Check the old Table with `ts security column-rules get {ref} --profile "
-                 f"{{profile}}` and `ts share status {ref} --columns --profile {{profile}}`")
+        check = security_check(ref)
         why = (f"{moved}. {reason}. {check}. No mode takes the new Table by default: "
                "recreate the old Table's security on the new Table, then override with take "
                "proposed; or take current")
         ctx.table_errors[row_key] = (
             f"{row_key}: the new Table {prop} may lack security the old Table {ref} "
-            f"carries. {reason}. {check}, then decide its fqn row with an override before "
+            f"carries. {reason}. {check}. Then decide its fqn row with an override before "
             "importing")
         ctx.rows.append(Row(row_key, str(table.get("name") or key), FQN, old, cur, prop,
                             cur, res.origin, why, needs_decision=True))

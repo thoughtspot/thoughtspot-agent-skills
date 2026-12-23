@@ -1237,6 +1237,17 @@ def _table_fqn(bundle, table):
                 if t["name"] == table)
 
 
+def _assert_names_the_security_check(text, ref):
+    # PR #804 re-review 3: the CSR read is named, and a failed read is never "none";
+    # column-level sharing has no reliable read (`ts share status --columns` lists grants,
+    # and prints [] with exit 0 when it cannot read them), so the text names no command
+    # for it as proof and leaves that half to the user
+    assert f"ts security column-rules get {ref} --profile {{profile}}" in text
+    assert "a failed read is unknown, never none" in text
+    assert "the user must confirm whether the old Table restricts columns by sharing" in text
+    assert "share status" not in text
+
+
 @pytest.mark.parametrize("confirm_clear", (False, True))
 @pytest.mark.parametrize("with_base", (True, False))
 @pytest.mark.parametrize("mode", MODES)
@@ -1262,8 +1273,7 @@ def test_a_moved_source_table_fails_closed_in_every_mode(mode, with_base, confir
     assert "RLS" not in row.why
     for text in (row.why, report.errors[0]):
         assert "column security rules and column-level sharing cannot be read" in text
-        assert f"ts security column-rules get {ORDERS_FQN} --profile" in text
-        assert f"ts share status {ORDERS_FQN} --columns --profile" in text
+        _assert_names_the_security_check(text, ORDERS_FQN)
     assert "take proposed" in row.why
     assert len(report.errors) == 1 and report.errors[0].startswith(f"{ORDERS_TABLE}:")
     assert report.to_json()["summary"]["errors"] == 1
@@ -1384,6 +1394,7 @@ def test_a_moved_table_is_never_left_by_default(mode, with_base, security):
         assert _GUARD_WORDS[security].lower() in text.lower()
         assert "column-level sharing cannot be read from the export" in text
         assert ("RLS rules the new Table will not have" in text) == (security == "rls")
+        _assert_names_the_security_check(text, ORDERS_FQN)
     assert "take proposed" in row.why
 
 
@@ -1444,6 +1455,8 @@ def test_a_new_sql_view_fails_closed_in_every_mode(mode, with_base, rls):
     assert len(report.errors) == 1 and report.errors[0].startswith(f"{ORDERS_TABLE}:")
     assert "column-level sharing cannot be read from the export" in report.errors[0]
     assert ("RLS rules the new Table will not have" in report.errors[0]) == rls
+    for text in (row.why, report.errors[0]):
+        _assert_names_the_security_check(text, ORDERS_FQN)
 
 
 @pytest.mark.parametrize("take, expected", (("current", ORDERS_FQN), ("proposed", MOVED_FQN)))

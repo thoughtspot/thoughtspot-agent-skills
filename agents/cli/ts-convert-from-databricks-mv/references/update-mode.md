@@ -128,16 +128,26 @@ The row keeps the old Table, and the report lists an error (exit 3) until an ove
 This holds for a SQL View too.
 The row's `why` names the old Table's RLS rules when the export shows them, or says the export lacks its TML.
 
-Before any `take: proposed` on this row, check the old Table (the row's `current`):
+Before any `take: proposed` on this row, check the old Table (the row's `current`), as SKILL.md Step 10U.3 says.
+Two of its three parts are read from ThoughtSpot; the third is the user's word:
 
-```bash
-ts security column-rules get {old Table guid} --profile {profile}
-ts share status {old Table guid} --columns --profile {profile}
-```
+- **RLS rules:** the export shows them, and the row's `why` names them.
+- **Column security rules:** read them.
 
-The first lists the old Table's column security rules.
-The second lists who can see the Table and each of its columns, which shows its column-level sharing.
+  ```bash
+  ts security column-rules get {old Table guid} --profile {profile}
+  ```
+
+  A non-zero exit is unknown, never none: CSR is Beta and off by default.
+  Exit 0 with no row for the old Table is none only when the export has the old Table's TML.
+  The command prints no row for a table with no rules, and none for a guid it cannot resolve either.
+- **Column-level sharing:** no command reads it reliably, so the user says whether the old Table uses it: Y, N or unsure.
+  `ts share status --columns` is no evidence. It lists grants, so an unsecured Table returns a row per column for its admins and owner.
+  It also prints `[]` with exit 0 when it cannot read the permissions.
+
 Recreate on the new Table every RLS rule, column security rule and column grant the old one has, then take it.
+Never take it while RLS or CSR is unknown, or the user is unsure.
+The row then stays undecided and the merge stops (exit 3), unless the user chooses `take: current`, knowing it keeps the old Table.
 
 Override the row like any other: `take: current` keeps the old Table, `take: proposed` takes the new one.
 
