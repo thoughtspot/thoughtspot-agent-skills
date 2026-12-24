@@ -16012,6 +16012,8 @@ Follow-ups found here and **not filed** (reported for triage):
 
 **Absorbed BL-394 (2026-12-04).** Step 1 is BL-394's split of `impact_cmd`, still baselined at cc 195: pin the current JSON output with a characterisation test, split along the phases it already runs (resolve the column, collect dependents, per-type probes, classify, render), and delete the baseline entry. Then make the Set and error-handling changes above in the smaller functions.
 
+**Added 2026-12-25.** `ts-convert-to-dbt` (`SKILL.md`, about line 417) judges a removed column with `ts columns impact`, which reports nothing for a join between two Tables, row-level security on a joined Table, or another column's currency. A SQL View shows only in `broken_sql_views`. `ts metadata report` finds all four since ts-cli 0.232.1, so the two dbt skills can disagree. The step also reads only `objects`, which stays empty for a row-level or column security rule. Use the report there too.
+
 **Target:** 2027-01-15. *(Re-dated 2026-12-04: the 2026-11-30 target lapsed with the item not started; PASS 11 still matches COHORT_* header types, and this is the pre-deletion gate. Absorbs BL-394, the split that comes first.)*
 
 ## BL-454 — extend `tml_lint`: I6 and `db_column_name`, I10, I11 (with an owner-metadata exception), PT1 warning `Tier 2`
@@ -22183,6 +22185,9 @@ applies.
 ## BL-733 — Column impact reads a deprecated custom-action endpoint and cannot see its replacement `Tier 2`
 
 **Filed:** 2026-12-21. **Source:** 2026-12-21 external audit, findings 13.12 and 13.16.
+
+**Added 2026-12-25.** From ts-cli 0.232.1 a failed custom-actions check makes `ts metadata report` answer `UNVERIFIED`. So once 27.6 removes the endpoint, every column that would be `SAFE` or `LOW` is blocked. The change is needed before a cluster moves to 27.6.
+
 **Target:** 2027-04-30 for the change; by 2027-01-31 for the report caveat and the TML note.
 
 **What.**
@@ -22478,5 +22483,13 @@ Should-fixes, the scan Blockers of its second re-review, and the re-reviews' Nit
 6. **A false `STOP`:** the source Table's own RLS check ignores `table_paths[].table`.
 7. **Speed:** a column with about 720 dependents took 6 minutes, most of it probably alert exports, 10 Liveboards at a time in sequence. Try a few requests in parallel.
 8. **Smaller:** alerts are not tied to their Liveboard; `ts-convert-from-dbt` says the report covers Sets; a details answer without a header blocks the verdict but no longer names the joins and security rules it holds; a published Model, or its column, gets no warning about other Orgs; step 9 of `dependency-types.md` does not mention the Orgs; two test gaps in `report/source_table.py` (`signed_in is None`, and the GUID match in `_details`); one timed-out alert batch leaves the later ones unread; `parse_edoc` in `commands/tml.py` fails on a plain `=`; the sample in `dependency-types.md` shows Sets as checked.
+
+9. **From the converter audit of 2026-12-25**, all in `ts-convert-from-dbt/SKILL.md` unless named:
+   - Step 10.3 says a re-run settles a failed request. A refused one (HTTP 403) needs someone with access.
+   - Steps 10.1 and 10.3 need a column GUID, which the TML snapshot does not hold. With the Table's GUID, a column used in a join reads `LOW`.
+   - About line 919, a Model GUID always gives `UNVERIFIED`. About line 1158, a column that is gone cannot be resolved, so there is no report.
+   - `ts dbt build-model` writes every join inline, so item 3's missed Model join is the usual case for dbt.
+   - `ts columns impact` exits 1 with no JSON when the Model has no Spotter feedback (`commands/columns.py`, about line 350), and reads AI memory that holds a plain `=` as empty.
+   - `worked-examples/snowflake/ts-from-snowflake.md`, about line 478, joins to a table that the example does not list. `tableau-tml-rules.md`, about line 33, offers `COUNT_DISTINCT` as a column aggregation.
 
 **Target:** 2027-01-08

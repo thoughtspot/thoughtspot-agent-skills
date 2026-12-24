@@ -13,7 +13,7 @@ Skill-level changes are tracked in each skill's own `## Changelog` section.
 - fix: the report no longer gives `SAFE_TO_DROP` for a column of a Table that is published to other Orgs, since it cannot see use there. The verdict is `REVIEW_RECOMMENDED`, and a warning gives the number of Orgs
 - fix: the report blocks when the walk ends at `--depth` with a Model, View, Table, SQL View or Set still to follow
 - fix: one failed dependents request, or one Model that ThoughtSpot refuses, no longer ends the report or empties its other rows. It is named and blocks the verdict
-- fix: TML that holds ThoughtSpot's plain `=` no longer fails the report's alert, Model and feedback checks. `ts columns impact` and the other commands that share that reader gain the same
+- fix: TML that holds ThoughtSpot's plain `=` no longer fails the report's alert, Model and feedback checks. The other commands that share that reader gain the same, except the AI memory check of `ts columns impact`
 - feat: the report names the SQL Views to check, in the text, in markdown and in the JSON row's `matches`
 - perf: the report's SQL View scan lists SQL Views only, not every object in the Org. That listing was most of the time of a report on a large cluster
 - fix: `ts metadata report`, `ts metadata dependents` and `ts publish` expansion ask for up to 5000 dependents per object. ThoughtSpot returned 50 and did not say so
