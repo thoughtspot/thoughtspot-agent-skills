@@ -1,0 +1,282 @@
+"""A synthetic ThoughtSpot for the `ts metadata report` verdict tests.
+
+`Estate` holds objects and what each one uses, and answers the report's requests in the shapes
+ThoughtSpot uses. Faults are set per object or per step. `fired` names each fault that changed an
+answer, so a test knows which checks were incomplete without asking the report.
+"""
+from __future__ import annotations
+
+import json
+from contextlib import contextmanager
+from types import SimpleNamespace
+from typing import Dict, List, Optional, Set
+from unittest.mock import patch
+
+import yaml
+
+# kind -> (metadata type, subtype, TML key, bucket in a dependents answer)
+KINDS = {
+    "Table": ("LOGICAL_TABLE", "ONE_TO_ONE_LOGICAL", "table", "LOGICAL_TABLE"),
+    "Model": ("LOGICAL_TABLE", "WORKSHEET", "model", "LOGICAL_TABLE"),
+    "View": ("LOGICAL_TABLE", "AGGR_WORKSHEET", "view", "LOGICAL_TABLE"),
+    "SQL View": ("LOGICAL_TABLE", "SQL_VIEW", "sql_view", "LOGICAL_TABLE"),
+    "Answer": ("ANSWER", "", "answer", "QUESTION_ANSWER_BOOK"),
+    "Liveboard": ("LIVEBOARD", "", "liveboard", "PINBOARD_ANSWER_BOOK"),
+    "Set": ("LOGICAL_COLUMN", "", None, "COHORT"),
+    "Feedback": ("FEEDBACK", "", None, "FEEDBACK"),
+    "Column": ("LOGICAL_COLUMN", "", None, None),
+}
+
+NO_FEEDBACK = {"error": {"message": {"debug": {
+    "code": 10002, "debug": "No accessible metadata objects found for the provided input."}}}}
+
+RLS = {"rls_rules": {"table_paths": [{"id": "p1", "table": "ORDERS", "column": ["REGION"]}],
+                     "rules": [{"name": "by region", "expr": "[p1::REGION] = ts_groups"}]}}
+
+
+def _missing(guid: Optional[str]) -> dict:
+    """The refusal for a GUID that no longer exists. The schedules search does not name it."""
+    named = f" [{guid}]" if guid else ""
+    return {"error": {"message": {"debug": {
+        "code": 10002, "debug": f"Specified identifier{named} doesn't exist"}}}}
+
+
+class Estate:
+    def __init__(self):
+        self.kind: Dict[str, str] = {}
+        self.name: Dict[str, str] = {}
+        self.on: Dict[str, List[str]] = {}
+        self.owner: Dict[str, str] = {}
+        self.tml: Dict[str, dict] = {}
+        self.alerts: Dict[str, List[str]] = {}      # Liveboard -> columns its alerts filter on
+        self.csr: List[str] = []                    # columns of the Table with a security rule
+        self.actions: List[dict] = []
+        self.variables: Dict[str, List[dict]] = {}  # Model -> its formula variables
+        self.terms: Dict[str, List[dict]] = {}      # Model -> its feedback entries
+        self.memories: Dict[str, List[dict]] = {}   # Model -> its AI memories
+        # Faults
+        self.unlisted: Set[str] = set()     # left out of the dependents answer
+        self.hidden: Set[str] = set()       # some of its dependents are withheld
+        self.withheld: Set[str] = set()     # the objects withheld
+        self.locked: Set[str] = set()       # an error item in place of its TML
+        self.absent: Set[str] = set()       # left out of a TML export
+        self.ghosts: Set[str] = set()       # listed, but gone: refuses any batch it is in
+        self.broken: Dict[str, object] = {}         # step -> HTTP status, "network" or "shape"
+        self.broken_for: Dict[str, Set[str]] = {}   # step -> only when one of these is asked for
+        self.fired: Set[str] = set()
+        self.calls: List[tuple] = []
+
+    # ---- Building ----
+
+    def add(self, guid, kind, on=(), *, name=None, owner=None, **tml):
+        self.kind[guid], self.name[guid] = kind, name or guid.upper()
+        self.on[guid], self.tml[guid] = list(on), tml
+        self.owner[guid] = owner or "u1"
+        return self
+
+    def breaks(self, step, how=500, *guids):
+        self.broken[step] = how
+        self.broken_for[step] = set(guids)
+        return self
+
+    # ---- Requests ----
+
+    def post(self, path, json=None, raise_for_status=True, **_):
+        step, asked = self._step(path.replace("/api/rest/2.0", ""), json or {})
+        self.calls.append((step, asked, json))
+        status, body = self._answer(step, asked, json or {})
+        if status is None or (status != 200 and raise_for_status):
+            raise SystemExit(1)
+        return SimpleNamespace(status_code=status, ok=status == 200, json=lambda: body,
+                               text=str(body))
+
+    def _step(self, path, body):
+        if path == "/metadata/search":
+            asked = [m.get("identifier") for m in body["metadata"]]
+            if body.get("include_dependent_objects"):
+                return "dependents", asked
+            if asked == [None]:
+                return "sql list", []
+            return ("column" if body["metadata"][0].get("type") == "LOGICAL_COLUMN"
+                    else "resolve"), asked
+        if path == "/metadata/tml/export":
+            asked = [m["identifier"] for m in body["metadata"]]
+            kind = body["metadata"][0].get("type")
+            if kind in ("FEEDBACK", "LIVEBOARD"):
+                return {"FEEDBACK": "terms", "LIVEBOARD": "alerts"}[kind], asked
+            return ("tml" if body["export_associated"] else "sql export"), asked
+        if path == "/schedules/search":
+            return "schedules", [m["identifier"] for m in body["metadata"]]
+        if path == "/security/column/rules/fetch":
+            return "csr", [t["identifier"] for t in body["tables"]]
+        if path == "/template/variables/search":
+            return "variables", [body["value_scope"][0]["model_identifier"]]
+        if path == "/ai/memory/export":
+            return "memory", body["sources"][0]["identifiers"]
+        if path == "/customization/custom-actions/search":
+            return "actions", []
+        raise AssertionError(f"unexpected request {path}")
+
+    def _answer(self, step, asked, body):
+        how = self.broken.get(step)
+        only = self.broken_for.get(step) or set()
+        if how is not None and (not only or only & set(asked)):
+            self.fired.add(step)
+            if how == "network":
+                return None, None
+            if how == "shape":
+                return 200, {"unexpected": True}
+            return how, {"error": {"message": {"debug": {"code": 10000, "debug": "refused"}}}}
+        if step in ("alerts", "schedules") and self.ghosts & set(asked):
+            ghost = sorted(self.ghosts & set(asked))[0]
+            return 400, _missing(ghost if step == "alerts" else None)
+        return getattr(self, "_" + step.replace(" ", "_"))(asked, body)
+
+    # ---- Answers ----
+
+    def _rows(self, guids):
+        return [{"metadata_id": g, "metadata_name": self.name[g],
+                 "metadata_type": KINDS[self.kind[g]][0],
+                 "metadata_header": {"id": g, "name": self.name[g], "owner": self.owner[g],
+                                     "type": KINDS[self.kind[g]][1]}} for g in guids]
+
+    def _resolve(self, asked, _body):
+        return 200, self._rows([g for g in asked if g in self.kind])
+
+    def _column(self, asked, _body):
+        return 200, self._rows([g for g, k in self.kind.items()
+                                if k == "Column" and self.name[g] in asked])
+
+    def _sql_list(self, _asked, body):
+        every = [g for g, k in self.kind.items() if KINDS[k][0] == "LOGICAL_TABLE"]
+        start = body["record_offset"]
+        return 200, self._rows(every[start:start + body["record_size"]])
+
+    def users(self, guid):
+        """What uses an object. A Table is used by whatever uses one of its columns."""
+        targets = {guid} | {c for c, k in self.kind.items()
+                            if k == "Column" and self.owner[c] == guid}
+        return [g for g, on in self.on.items() if targets & set(on)]
+
+    def _dependents(self, asked, body):
+        size = body.get("dependent_objects_record_size", 50)
+        out = []
+        for guid in asked:
+            if guid in self.ghosts:
+                continue
+            if guid in self.unlisted:
+                self.fired.add(f"dependents:{guid}")
+                continue
+            out.append({"metadata_id": guid, "dependent_objects": self._users_of(guid, size)})
+        return 200, out
+
+    def _users_of(self, guid, size):
+        every = self.users(guid)
+        withheld = {g for g in every if g in self.withheld and guid in self.hidden}
+        listed = [g for g in every if g not in withheld]
+        counted = [g for g in listed if self.kind[g] != "Feedback"]
+        if len(counted) >= size or withheld:
+            self.fired.add(f"dependents:{guid}")
+        kept = counted[:size] + [g for g in listed if self.kind[g] == "Feedback"]
+        buckets: Dict[str, list] = {}
+        for g in kept:
+            buckets.setdefault(KINDS[self.kind[g]][3], []).append({"id": g, "name": self.name[g]})
+        # Live: a user who can see everything gets both flags true on an object with dependents.
+        return {"hasInaccessibleDependents": bool(every),
+                "areInaccessibleDependentsReturned": bool(every) and not withheld,
+                "dependents": {guid: buckets}}
+
+    def _documents(self, asked, dump, step):
+        docs = []
+        for guid in asked:
+            key = KINDS[self.kind[guid]][2]
+            info = {"id": guid, "name": self.name[guid], "type": key}
+            if guid in self.absent:
+                self.fired.add(f"{step}:{guid}")
+                continue
+            if guid in self.locked:
+                self.fired.add(f"{step}:{guid}")
+                status = {"status_code": "ERROR", "error_message": "FORBIDDEN no download access"}
+                docs.append({"info": {**info, "status": status}, "edoc": None})
+                continue
+            docs.append({"info": {**info, "status": {"status_code": "OK"}},
+                         "edoc": dump({"guid": guid, key: {"name": self.name[guid],
+                                                           **self.tml[guid]}})})
+        return docs
+
+    def _tml(self, asked, _body):
+        return 200, self._documents(asked, yaml.safe_dump, "tml")
+
+    def _sql_export(self, asked, _body):
+        return 200, self._documents(asked, json.dumps, "sql export")
+
+    def _alerts(self, asked, _body):
+        docs = self._documents(asked, yaml.safe_dump, "alerts")
+        for guid in asked:
+            if self.alerts.get(guid) and guid not in self.locked | self.absent:
+                # Live: an alert document carries no `info.id`.
+                docs.append({"info": {"type": "monitor_alert", "status": {"status_code": "OK"}},
+                             "edoc": yaml.safe_dump({"monitor_alert": [{
+                                 "guid": f"alert-{guid}", "name": "alert",
+                                 "personalised_view_info": {"filters": [
+                                     {"column": [f"M::{c}"]} for c in self.alerts[guid]]}}]})})
+        return 200, docs
+
+    def _terms(self, asked, _body):
+        entries = self.terms.get(asked[0])
+        if not entries:
+            return 400, NO_FEEDBACK
+        return 200, [{"info": {"id": asked[0]},
+                      "edoc": yaml.safe_dump({"nls_feedback": {"feedback": entries}})}]
+
+    def _memory(self, asked, _body):
+        return 200, {"content": yaml.safe_dump({"memories": self.memories.get(asked[0], [])})}
+
+    def _variables(self, asked, _body):
+        return 200, self.variables.get(asked[0], [])
+
+    def _csr(self, asked, _body):
+        return 200, [{"table_guid": asked[0], "column_security_rules": [
+            {"column": {"id": c, "name": c}, "groups": [{"name": "G"}]} for c in self.csr]}]
+
+    def _actions(self, _asked, _body):
+        return 200, self.actions
+
+    def _schedules(self, asked, _body):
+        return 200, []
+
+
+def column_estate() -> Estate:
+    """Column REGION of Table ORDERS, with nothing that uses it."""
+    return Estate().add("t", "Table", name="ORDERS").add("c", "Column", name="REGION", owner="t")
+
+
+@contextmanager
+def connected(estate):
+    """Run the report against `estate`, whose short ids stand for GUIDs."""
+    with patch("ts_cli.report.ThoughtSpotClient", return_value=estate), \
+            patch("ts_cli.report.resolver.looks_like_guid", return_value=True):
+        yield
+
+
+def report(estate, source="c", **kw) -> dict:
+    from ts_cli.report import build_report
+    with connected(estate):
+        return build_report(source, profile="test", **kw)
+
+
+def verdict(out) -> tuple:
+    return out["classification"]["aggregate"]["tag"], out["classification"]["recommendation"]
+
+
+def why(out) -> str:
+    return out["classification"]["aggregate"]["reason"]
+
+
+def row(out, name) -> dict:
+    return next(c for c in out["coverage"] if c["type"] == name)
+
+
+def asked(estate, step) -> List[List[str]]:
+    """What each request of a step asked for, in order."""
+    return [guids for name, guids, _ in estate.calls if name == step]

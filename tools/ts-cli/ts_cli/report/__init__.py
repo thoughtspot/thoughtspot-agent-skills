@@ -13,23 +13,15 @@ from .schema import (
     Report, CoverageEntry, Classification, RiskTag, SCHEMA_VERSION,
 )
 from .resolver import resolve_source, SourceUnresolvedError, SourceAmbiguousError
-from .walker import walk_dependents_recursive, row_to_entry
+from .reads import EXPORT_PATH, answer_list, is_alias_info, partial_hits, read_export
+from .walker import (
+    _PROBE_ERRORS, WalkRecord, _probe_error_text, walk_dependents_recursive, row_to_entry,
+)
 from .classifier import (
     aggregate_classification, AggregateInputs, build_matched_columns_map,
-    classify_dependent, DependentSignals,
+    classify_dependent, DependentSignals, dependents_gaps, finding_tags, hop_gap,
+    left_at_depth, missing_content, name_objects, unchecked_rows,
 )
-
-
-# ThoughtSpotClient ends a non-2xx response with SystemExit(1) (a BaseException),
-# so a probe guarded by `except Exception` let an HTTP error abort the whole
-# report instead of marking its row unchecked (PR #506 review, blocker 6).
-_PROBE_ERRORS = (Exception, SystemExit)
-
-
-def _probe_error_text(exc: BaseException) -> str:
-    if isinstance(exc, SystemExit):
-        return "API request failed (HTTP error details on stderr)"
-    return str(exc)
 
 
 def _now_iso() -> str:
@@ -96,27 +88,32 @@ def _deep_probe_coverage_rows(
     deep_active: bool,
     primary_probe_ok: bool,
     monitor_probe_ok: bool,
+    models_ok: bool,
+    alias_ok: bool,
 ) -> List[CoverageEntry]:
     """Coverage rows fed by the two deep-probe families.
 
     RLS rules / Joins / Spotter AI surface area / Column alias TML all come from the
     "primary" TML export/parse; Monitor alerts comes from the separate Liveboard TML
     export. A row is only checked=True when BOTH deep_active (the probe applies to
-    this source type) AND its backing probe's success flag are true.
+    this source type) AND its backing probe's success flag are true. `models_ok` and
+    `alias_ok` are the parts of the primary export that can fail on their own.
     """
     primary_checked = deep_active and primary_probe_ok
+    models_checked = primary_checked and models_ok
+    alias_checked = models_checked and alias_ok
     alerts_checked = deep_active and monitor_probe_ok
     return [
         CoverageEntry(type="RLS rules", checked=primary_checked, found=len(rls_hits),
                       reason=_probe_reason(primary_checked, deep_active)),
         CoverageEntry(type="Monitor alerts", checked=alerts_checked, found=len(alert_hits),
                       reason=_probe_reason(alerts_checked, deep_active)),
-        CoverageEntry(type="Column alias TML", checked=primary_checked, found=len(alias_hits),
-                      reason=_probe_reason(primary_checked, deep_active)),
-        CoverageEntry(type="Joins", checked=primary_checked, found=len(join_hits),
-                      reason=_probe_reason(primary_checked, deep_active)),
-        CoverageEntry(type="Spotter AI surface area", checked=primary_checked, found=len(ai_hits),
-                      reason=_probe_reason(primary_checked, deep_active)),
+        CoverageEntry(type="Column alias TML", checked=alias_checked, found=len(alias_hits),
+                      reason=_probe_reason(alias_checked, deep_active)),
+        CoverageEntry(type="Joins", checked=models_checked, found=len(join_hits),
+                      reason=_probe_reason(models_checked, deep_active)),
+        CoverageEntry(type="Spotter AI surface area", checked=models_checked, found=len(ai_hits),
+                      reason=_probe_reason(models_checked, deep_active)),
     ]
 
 
@@ -168,6 +165,8 @@ def build_coverage(
     monitor_probe_ok: bool,
     primary_probe_error: Optional[str] = None,
     monitor_probe_error: Optional[str] = None,
+    models_ok: bool = True,
+    alias_ok: bool = True,
 ) -> Tuple[List[CoverageEntry], List[str]]:
     """Build coverage rows + warnings from probe results and per-probe success flags.
 
@@ -193,6 +192,8 @@ def build_coverage(
         deep_active=deep_active,
         primary_probe_ok=primary_probe_ok,
         monitor_probe_ok=monitor_probe_ok,
+        models_ok=models_ok,
+        alias_ok=alias_ok,
     ))
     coverage.append(CoverageEntry(type="Column-level sharing (ACLs)", checked=False, found=0,
                                    informational=True, reason="not implemented in v1"))
@@ -274,6 +275,11 @@ class _ProbeState:
         # usage found" (2026-07 audit finding this module's docstrings cite).
         self.primary_probe_ok = True
         self.primary_probe_error: Optional[str] = None
+        # Parts of the primary export that can fail on their own inside an HTTP 200: the
+        # source's Table (RLS), the Models and Views (GUID -> why), and an alias document.
+        self.rls_error: Optional[str] = None
+        self.unread_models: dict = {}
+        self.alias_errors: list = []
         self.monitor_probe_ok = True
         self.monitor_probe_error: Optional[str] = None
         self.csr_probe_ok = True
@@ -295,6 +301,10 @@ class _ProbeState:
         self.formula_cascade_rows: list = []
         self.formula_cascade_ok = True
         self.formula_cascade_error: Optional[str] = None
+        # Where the dependents walk is incomplete, and the Liveboards refused as non-existent.
+        self.walk = WalkRecord()
+        self.gone: set = set()
+        self.alerts_asked: set = set()
 
 
 _TABLE_SUBTYPE = "ONE_TO_ONE_LOGICAL"
@@ -350,42 +360,21 @@ def _export_targets(scope: dict, dependents: list) -> List[dict]:
     return targets
 
 
-def _unique_docs(docs: list):
-    """Yield (info_type, filename, doc_guid, parsed) once per exported document.
-    Several requested objects can share an associated doc (two Models over one
-    table); counting it twice would double every hit in it."""
-    import yaml
-
-    seen = set()
-    for doc in docs or []:
-        edoc_str = doc.get("edoc") or ""
-        if not edoc_str:
-            continue
-        info = doc.get("info") or {}
-        info_type = (info.get("type") or "").upper()
-        filename = (info.get("filename") or "").lower()
-        doc_guid = info.get("id")
-        key = (doc_guid, info_type, filename)
-        if doc_guid and key in seen:
-            continue
-        seen.add(key)
-        yield info_type, filename, doc_guid, (yaml.safe_load(edoc_str) or {})
-
-
-def _probe_primary_doc(state, scope, info_type, filename, doc_guid, parsed,
-                       target_cols, physical_column) -> None:
+def _probe_primary_doc(state, scope, info, parsed, target_cols, physical_column) -> None:
     from . import tml_probes
 
-    if "COLUMN_ALIAS" in info_type or "alias" in filename:
+    doc_guid = info["id"]
+    info_type = (info.get("type") or "").upper()
+    if is_alias_info(info):
         state.alias_hits.extend(_tag_hits(
             tml_probes.find_alias_column_uses(parsed, target_cols), doc_guid))
     # RLS only from the scope's own table: the dependents' associated docs
     # bring other base tables, where a same-named column is a different column.
-    if info_type in ("TABLE", "LOGICAL_TABLE") and doc_guid == scope["table_guid"]:
+    if doc_guid == scope["table_guid"] and isinstance(parsed.get("table"), dict):
         rls = (tml_probes.list_rls_rules(parsed) if scope["kind"] == "table"
                else tml_probes.find_rls_column_uses(parsed, target_cols))
         state.rls_hits.extend(_tag_hits(rls, doc_guid))
-    if info_type in ("MODEL", "LOGICAL_MODEL", "WORKSHEET"):
+    if info_type in ("MODEL", "LOGICAL_MODEL", "WORKSHEET") or "model" in parsed:
         state.join_hits.extend(_tag_hits(
             tml_probes.find_join_column_uses(parsed, target_cols), doc_guid))
         state.ai_hits.extend(_tag_hits(
@@ -405,45 +394,58 @@ def _run_primary_probes(state, client, scope, dependents, target_cols, physical_
         state.primary_probe_ok = False
         state.primary_probe_error = scope["reason"]
         return
+    targets = _export_targets(scope, dependents)
     try:
-        resp = client.post("/api/rest/2.0/metadata/tml/export", json={
-            "metadata": _export_targets(scope, dependents),
+        read = read_export(answer_list(client.post(EXPORT_PATH, json={
+            "metadata": targets,
             "export_associated": True,
             "export_fqn": True,
             "edoc_format": "YAML",
             "export_options": {"export_with_column_aliases": True},
-        })
-        for info_type, filename, doc_guid, parsed in _unique_docs(resp.json()):
-            _probe_primary_doc(state, scope, info_type, filename, doc_guid, parsed,
-                               target_cols, physical_column)
+        })))
+        unread = read.unread(t["identifier"] for t in targets)
+        table, why = scope["table_guid"], unread.pop(scope["table_guid"], None)
+        if table and not any(info["id"] == table and isinstance(doc.get("table"), dict)
+                             for info, doc in read.documents):
+            state.rls_error = why or "its TML holds no Table"
+        if unread:      # no error text on the rows: `_export_warnings` names the objects once
+            state.unread_models = unread
+            state.variables_probe_ok = state.memory_probe_ok = state.formula_cascade_ok = False
+            state.formula_cascade_error = "Models or Views could not be read — see warnings"
+        state.alias_errors = [why for info, why in read.failed if is_alias_info(info)]
+        for info, parsed in read.documents:
+            _probe_primary_doc(state, scope, info, parsed, target_cols, physical_column)
     except _PROBE_ERRORS as exc:
         state.primary_probe_ok = False
         state.primary_probe_error = _probe_error_text(exc)
 
 
 def _run_monitor_alert_probe(state, client, dependents, target_cols) -> None:
-    """Monitor alerts: batch-export TML for all Liveboard dependents."""
-    from . import tml_probes
-    import yaml
+    """Monitor alerts: export the TML of each Liveboard dependent not asked for yet. Runs again
+    after the cascades, which find more Liveboards."""
+    from . import impact_probes, tml_probes
 
-    lb_guids = [dep.guid for dep in dependents if dep.type == "LIVEBOARD"]
-    if not lb_guids:
+    names = {dep.guid: dep.name for dep in dependents
+             if dep.type == "LIVEBOARD" and dep.guid not in state.alerts_asked}
+    if not names or not target_cols:
         return
+    state.alerts_asked.update(names)
     try:
-        a_resp = client.post("/api/rest/2.0/metadata/tml/export", json={
-            "metadata": [{"identifier": g, "type": "LIVEBOARD"} for g in lb_guids],
-            "export_associated": True,
-            "edoc_format": "YAML",
-        })
-        for doc in (a_resp.json() or []):
-            parsed = yaml.safe_load((doc.get("edoc") or "")) or {}
-            if "monitor_alert" in parsed:
-                doc_guid = (doc.get("info") or {}).get("id")
-                state.alert_hits.extend(_tag_hits(
-                    tml_probes.find_alert_column_uses(parsed, target_cols), doc_guid))
+        read = impact_probes.fetch_alert_documents(client, list(names), state.walk.unread)
+        state.gone |= read.gone
+        for info, parsed in read.documents:
+            state.alert_hits.extend(_tag_hits(
+                tml_probes.find_alert_column_uses(parsed, target_cols), info["id"]))
+        problems = _each_with_reason(read.unread, names) + read.failed
     except _PROBE_ERRORS as exc:
+        problems = [_probe_error_text(exc)]
+    if problems:
         state.monitor_probe_ok = False
-        state.monitor_probe_error = _probe_error_text(exc)
+        state.monitor_probe_error = "; ".join(filter(None, [state.monitor_probe_error] + problems))
+
+
+def _each_with_reason(unread: dict, names: dict) -> List[str]:
+    return [f"{name_objects([guid], names)}: {why}" for guid, why in sorted(unread.items())]
 
 
 def _run_per_model_probes(state, client, target_cols, physical_column) -> None:
@@ -479,6 +481,7 @@ def _run_per_model_probes(state, client, target_cols, physical_column) -> None:
             state.memory_hits.extend(
                 impact_probes.fetch_business_terms_and_ai_memory(client, doc_guid, target_cols))
         except _PROBE_ERRORS as exc:
+            state.memory_hits.extend(partial_hits(exc))
             state.memory_probe_ok = False
             state.memory_probe_error = _probe_error_text(exc)
         # Cascade (column_impact.py Pass 3): a formula referencing the dropped
@@ -491,27 +494,32 @@ def _run_per_model_probes(state, client, target_cols, physical_column) -> None:
 def _walk_formula_column(state, client, impact_probes, fname, doc_guid, parsed_model) -> None:
     """Cascade hop for one formula column: find its GUID on the Model, walk its
     dependents. A lookup that errors OR finds nothing leaves that formula's
-    Answers/Liveboards unwalked, so both warn and mark the "Formula column
+    Answers/Liveboards unwalked, and an incomplete answer leaves some out, so each warns and mark the "Formula column
     dependents" row unchecked. The empty case used to skip silently, reading as
     "nothing depends on this" (PR #506 review, 2026-10-08; blocker 6's class)."""
     owner = (parsed_model.get("model") or {}).get("name") if isinstance(parsed_model, dict) else None
     owner_label = f"Model {owner!r} ({doc_guid})" if owner else f"Model {doc_guid}"
+    walked, missing = "walked", "are"
     try:
         fguid = impact_probes.find_column_guid_by_name(client, fname, doc_guid)
         if not fguid:
             problem = "no column of that name was found on the Model by metadata search"
         else:
-            rows = impact_probes.walk_one_hop(client, fguid, "LOGICAL_COLUMN", 2)
+            record = WalkRecord()
+            rows = impact_probes.walk_one_hop(client, fguid, "LOGICAL_COLUMN", 2, record)
             state.formula_cascade_rows.extend(rows)
             state.extra_dependent_rows.extend(rows)
-            return
+            problem = hop_gap(record)
+            if not problem:
+                return
+            walked, missing = "walked in full", "may be"
     except _PROBE_ERRORS as exc:
         problem = _probe_error_text(exc)
     state.formula_cascade_ok = False
     state.formula_cascade_error = "see warnings"
     state.walk_warnings.append(
-        f"Dependents of formula column {fname!r} on {owner_label} could NOT be walked "
-        f"({problem}). Answers and Liveboards that use this formula are missing from the "
+        f"Dependents of formula column {fname!r} on {owner_label} could NOT be {walked} "
+        f"({problem}). Answers and Liveboards that use this formula {missing} missing from the "
         "dependents list; the 'Formula column dependents' row is UNVERIFIED (checked=False).")
 
 
@@ -539,19 +547,27 @@ def _run_sql_view_probe(state, client, deep_active, physical_column) -> None:
     from . import impact_probes
     try:
         state.sql_view_hits = impact_probes.fetch_sql_view_hits(client, physical_column)
-        for v in state.sql_view_hits:
-            if not v.get("guid"):
-                continue
-            try:
-                state.extra_dependent_rows.extend(
-                    impact_probes.walk_one_hop(client, v["guid"], "LOGICAL_TABLE", 1))
-            except _PROBE_ERRORS as exc:
-                state.walk_warnings.append(
-                    f"Dependents of SQL view {v.get('name') or v['guid']!r} could not be walked "
-                    f"({_probe_error_text(exc)}); the dependents list may be incomplete.")
     except _PROBE_ERRORS as exc:
+        state.sql_view_hits = partial_hits(exc)
         state.sql_view_probe_ok = False
         state.sql_view_probe_error = _probe_error_text(exc)
+    for view in state.sql_view_hits:
+        if view.get("guid"):        # without one, the scan already counts the view as unread
+            _walk_sql_view(state, client, impact_probes, view)
+
+
+def _walk_sql_view(state, client, impact_probes, view) -> None:
+    record = WalkRecord()
+    try:
+        state.extra_dependent_rows.extend(
+            impact_probes.walk_one_hop(client, view["guid"], "LOGICAL_TABLE", 1, record))
+        problem = hop_gap(record)
+    except _PROBE_ERRORS as exc:
+        problem = _probe_error_text(exc)
+    if problem:
+        state.walk_warnings.append(
+            f"Dependents of SQL view {view.get('name') or view['guid']!r} could not be walked in full "
+            f"({problem}); the dependents list may be incomplete.")
 
 
 def _merge_cascade_rows(dependents: list, state, with_deep: bool, physical_column) -> None:
@@ -578,8 +594,10 @@ def _run_custom_actions_and_schedules(state, client, dependents) -> None:
         state.actions_probe_error = _probe_error_text(exc)
     try:
         state.schedule_hits = impact_probes.fetch_scheduled_reports(
-            client, [d.guid for d in dependents if d.type == "LIVEBOARD"])
+            client, [d.guid for d in dependents if d.type == "LIVEBOARD" and d.guid not in state.gone],
+            state.walk.unread, state.gone)
     except _PROBE_ERRORS as exc:
+        state.schedule_hits = partial_hits(exc)
         state.schedules_probe_ok = False
         state.schedules_probe_error = _probe_error_text(exc)
 
@@ -605,7 +623,7 @@ def _security_coverage(coverage: List[CoverageEntry], scope: dict, state, with_d
         return None if ok else "probe failed — see warnings"
 
     rls_row = next(c for c in coverage if c.type == "RLS rules")
-    rls_reason = reason_for(state.primary_probe_ok)
+    rls_reason = reason_for(state.primary_probe_ok and not state.rls_error)
     rls_row.checked, rls_row.found, rls_row.reason = rls_reason is None, len(state.rls_hits), rls_reason
 
     csr_reason = reason_for(state.csr_probe_ok)
@@ -620,8 +638,9 @@ def _security_coverage(coverage: List[CoverageEntry], scope: dict, state, with_d
                         "The report cannot be SAFE until they are.")
     else:
         # A column source's primary-export failure is already warned by build_coverage.
-        if with_deep and scope["kind"] == "table" and not state.primary_probe_ok:
-            warnings.append(f"RLS probe failed: {state.primary_probe_error}. The 'RLS rules' row is "
+        export_failed = scope["kind"] == "table" and not state.primary_probe_ok
+        if with_deep and (export_failed or state.rls_error):
+            warnings.append(f"RLS probe failed: {state.rls_error or state.primary_probe_error}. The 'RLS rules' row is "
                             "UNVERIFIED (checked=False) — found=0 does NOT mean the table has no RLS.")
         if with_deep and not state.csr_probe_ok:
             warnings.append(f"Column security rules (CSR) probe failed: {state.csr_probe_error}. This row "
@@ -631,21 +650,26 @@ def _security_coverage(coverage: List[CoverageEntry], scope: dict, state, with_d
 
 def _extended_probe_map(state) -> dict:
     """Assemble the `probes` dict build_extended_coverage() expects from a _ProbeState."""
+    models_ok = state.primary_probe_ok and not state.unread_models
+
+    def explained(error: Optional[str]) -> bool:
+        # Skipped (not failed) when the Models could not be read: that failure's own warning
+        # already explains these rows, so don't repeat it.
+        return not state.primary_probe_ok or error is None
+
     return {
         "Model-level filters": {
-            "hits": state.model_filter_hits, "ok": state.primary_probe_ok,
+            "hits": state.model_filter_hits, "ok": models_ok,
             "error": state.primary_probe_error, "skip_warning": True},
         "Formula references": {
-            "hits": state.formula_hits, "ok": state.primary_probe_ok,
+            "hits": state.formula_hits, "ok": models_ok,
             "error": state.primary_probe_error, "skip_warning": True},
-        # Skipped (not failed) when the primary export failed: that failure's
-        # own warning already explains these rows, so don't repeat it.
         "Formula / template variables": {
             "hits": state.variable_hits, "ok": state.variables_probe_ok,
-            "error": state.variables_probe_error, "skip_warning": not state.primary_probe_ok},
+            "error": state.variables_probe_error, "skip_warning": explained(state.variables_probe_error)},
         "Business terms / AI memory": {
             "hits": state.memory_hits, "ok": state.memory_probe_ok,
-            "error": state.memory_probe_error, "skip_warning": not state.primary_probe_ok},
+            "error": state.memory_probe_error, "skip_warning": explained(state.memory_probe_error)},
         # Per-formula failures are already itemised in walk_warnings.
         "Formula column dependents": {
             "hits": state.formula_cascade_rows, "ok": state.formula_cascade_ok,
@@ -700,7 +724,65 @@ def _unverified_dependents(state: "_ProbeState") -> list:
                        + (f" ({state.formula_cascade_error})" if state.formula_cascade_error else ""))
     if state.walk_warnings:
         reasons.append(f"{len(state.walk_warnings)} dependency walk step(s) failed — see warnings")
+    if not state.sql_view_probe_ok:
+        reasons.append("SQL Views were not all searched"
+                       + (f" ({state.sql_view_probe_error})" if state.sql_view_probe_error else ""))
     return reasons
+
+
+def _object_names(source, dependents: list) -> dict:
+    names = {d.guid: d.name for d in dependents}
+    names[source.guid] = source.name
+    if source.parent:
+        names[source.parent["guid"]] = source.parent.get("name")
+    return names
+
+
+def _export_warnings(state, names: dict, deep_active: bool) -> List[str]:
+    """Names the Models and Views, and the alias documents, that the primary export left out."""
+    warnings = []
+    if state.unread_models:
+        rows = ("Joins, Spotter AI surface area, Column alias TML, Model-level filters, Formula "
+                "references, Formula / template variables, Business terms / AI memory and Formula "
+                "column dependents are UNVERIFIED (checked=False), and what" if deep_active else "What")
+        warnings.append(
+            f"{len(state.unread_models)} Model(s) or View(s) could not be read: "
+            + "; ".join(_each_with_reason(state.unread_models, names))
+            + f". {rows} uses their formulas may be missing from the dependents list.")
+    if state.alias_errors and deep_active:
+        warnings.append("Column alias TML could not be read: " + "; ".join(state.alias_errors)
+                        + ". This row is UNVERIFIED (checked=False).")
+    return warnings
+
+
+def _walk_findings(source, dependents: list, state, names: dict, max_depth: int) -> Tuple[list, list]:
+    """`(gap reasons, warnings)` for everything the dependents walk could not see."""
+    types = {d.guid: d.type for d in dependents}
+    reasons, warnings = dependents_gaps(state.walk, source.guid, types, names)
+    deleted = missing_content(state.walk, source.guid, types) | state.gone
+    if deleted:
+        warnings.append(f"{len(deleted)} Liveboard(s) or Answer(s) listed as dependents were not found, "
+                        f"so they may have been deleted: {name_objects(deleted, names)}.")
+    left = left_at_depth(state.walk, source.guid, types)
+    if left:
+        warnings.append(f"Not followed past --depth {max_depth}: {name_objects(left, names)}. "
+                        "What uses them is not in the dependents list.")
+    return reasons, warnings
+
+
+def _aggregate(source, dependents: list, coverage: list, state, unverified_security: list,
+               gap_reasons: list):
+    is_column = source.type == "LOGICAL_COLUMN"
+    return aggregate_classification(AggregateInputs(
+        per_dependent_tags=[d.risk for d in dependents],
+        rls_hits=state.rls_hits,
+        csr_hits=state.csr_hits,
+        unverified_security=unverified_security,
+        unverified_dependents=gap_reasons + _unverified_dependents(state),
+        unchecked=unchecked_rows(coverage) if is_column else [],
+        finding_tags=finding_tags(coverage, is_column=is_column, matched_actions=sum(
+            1 for action in state.action_hits if action["matched_guids"])),
+    ))
 
 
 def build_report(source_ref: str, *, profile: str, with_deep: bool = True, max_depth: int = 3) -> dict:
@@ -719,7 +801,8 @@ def build_report(source_ref: str, *, profile: str, with_deep: bool = True, max_d
     client = ThoughtSpotClient(resolve_profile(profile))
     source = resolve_source(source_ref, client)
 
-    raw_rows = walk_dependents_recursive(source, client, max_depth=max_depth)
+    state = _ProbeState()
+    raw_rows = walk_dependents_recursive(source, client, max_depth=max_depth, record=state.walk)
     dependents = [row_to_entry(r) for r in raw_rows]
 
     # Deep probes filter by column name; for table/model sources there is no
@@ -730,7 +813,6 @@ def build_report(source_ref: str, *, profile: str, with_deep: bool = True, max_d
     physical_column = source.name if target_cols else None
 
     scope = _security_scope(source)
-    state = _ProbeState()
     if with_deep:
         _run_primary_probes(state, client, scope, dependents, target_cols, physical_column)
         _run_monitor_alert_probe(state, client, dependents, target_cols)
@@ -741,6 +823,7 @@ def build_report(source_ref: str, *, profile: str, with_deep: bool = True, max_d
     _merge_cascade_rows(dependents, state, with_deep, physical_column)
 
     if deep_active:
+        _run_monitor_alert_probe(state, client, dependents, target_cols)
         _run_custom_actions_and_schedules(state, client, dependents)
 
     coverage, probe_warnings = build_coverage(
@@ -755,6 +838,8 @@ def build_report(source_ref: str, *, profile: str, with_deep: bool = True, max_d
         monitor_probe_ok=state.monitor_probe_ok,
         primary_probe_error=state.primary_probe_error,
         monitor_probe_error=state.monitor_probe_error,
+        models_ok=not state.unread_models,
+        alias_ok=not state.alias_errors,
     )
     csr_row, security_warnings, unverified_security = _security_coverage(
         coverage, scope, state, with_deep)
@@ -764,7 +849,10 @@ def build_report(source_ref: str, *, profile: str, with_deep: bool = True, max_d
         deep_active=deep_active, probes=_extended_probe_map(state))
     coverage.extend(extended_coverage)
     probe_warnings.extend(extended_warnings)
-    probe_warnings.extend(state.walk_warnings)
+    names = _object_names(source, dependents)
+    gap_reasons, gap_warnings = _walk_findings(source, dependents, state, names, max_depth)
+    probe_warnings.extend(
+        _export_warnings(state, names, deep_active) + state.walk_warnings + gap_warnings)
 
     # Attribute deep-probe hits back to the specific dependent that referenced the
     # column (see build_matched_columns_map docstring) — fixes the scope-filter bug
@@ -778,13 +866,7 @@ def build_report(source_ref: str, *, profile: str, with_deep: bool = True, max_d
 
     _classify_all_dependents(dependents, state)
 
-    agg = aggregate_classification(AggregateInputs(
-        per_dependent_tags=[d.risk for d in dependents],
-        rls_hits=state.rls_hits,
-        csr_hits=state.csr_hits,
-        unverified_security=unverified_security,
-        unverified_dependents=_unverified_dependents(state),
-    ))
+    agg = _aggregate(source, dependents, coverage, state, unverified_security, gap_reasons)
     classification = Classification(
         per_dependent=dependents,
         aggregate=agg.aggregate,

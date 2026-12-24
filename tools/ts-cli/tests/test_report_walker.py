@@ -124,3 +124,55 @@ class TestRowToEntry:
         }
         entry = row_to_entry(row)
         assert entry.owner is None
+
+
+class TestWalkRecord:
+    """What `fetch_level` notes about an answer. The live shape of an object without dependents
+    is a dict under its own GUID, with both flags false."""
+
+    def _record(self, body, guids=("g",)):
+        from ts_cli.report.walker import WalkRecord, fetch_level
+        client, record = MagicMock(), WalkRecord()
+        client.post.return_value = _resp(body)
+        rows = fetch_level(client, list(guids), "LOGICAL_TABLE", record)
+        return rows, record
+
+    def _item(self, has=False, returned=False, **buckets):
+        return {"metadata_id": "g", "dependent_objects": {
+            "hasInaccessibleDependents": has, "areInaccessibleDependentsReturned": returned,
+            "dependents": {"g": buckets}}}
+
+    def test_a_complete_answer_leaves_no_mark(self):
+        from ts_cli.report.walker import WalkRecord
+        assert self._record([self._item()])[1] == WalkRecord()
+        row = {"id": "a", "name": "A"}
+        rows, record = self._record([self._item(True, True, QUESTION_ANSWER_BOOK=[row])])
+        assert record == WalkRecord() and [r["guid"] for r in rows] == ["a"]
+
+    @pytest.mark.parametrize("returned", [False, None])
+    def test_withheld(self, returned):
+        assert self._record([self._item(True, returned)])[1].hidden == {"g"}
+
+    def test_missing(self):
+        assert self._record([self._item()], ("g", "h"))[1].unread == {"h"}
+        assert self._record([{"metadata_id": "g"}])[1].unread == {"g"}
+
+    @pytest.mark.parametrize("body", [{}, {"error": "x"}, None, "text"])
+    def test_not_a_list(self, body):
+        rows, record = self._record(body)
+        assert rows == [] and record.no_list == record.unread == {"g"}
+
+    def test_at_the_limit(self, monkeypatch):
+        monkeypatch.setattr("ts_cli.report.walker.DEPENDENTS_PER_OBJECT_LIMIT", 2)
+        rows = [{"id": "a", "name": "A"}, {"id": "b", "name": "B"}]
+        assert self._record([self._item(QUESTION_ANSWER_BOOK=rows[:1], FEEDBACK=rows)])[1].truncated == set()
+        assert self._record([self._item(QUESTION_ANSWER_BOOK=rows)])[1].truncated == {"g"}
+
+    def test_the_size_is_sent(self):
+        from ts_cli.commands.metadata import DEPENDENTS_PER_OBJECT_LIMIT
+        from ts_cli.report.walker import fetch_level
+        client = MagicMock()
+        client.post.return_value = _resp([])
+        fetch_level(client, ["g"], "LOGICAL_TABLE")
+        assert client.post.call_args.kwargs["json"]["dependent_objects_record_size"] == \
+            DEPENDENTS_PER_OBJECT_LIMIT == 5000

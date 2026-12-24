@@ -37,7 +37,7 @@ def _object_hit(guid="t-1", name="TBL", subtype="ONE_TO_ONE_LOGICAL"):
 
 
 def _no_dependents(guid="col-1"):
-    return _resp([{"metadata_id": guid, "dependent_objects": {"dependents": {}}}])
+    return _resp([{"metadata_id": guid, "dependent_objects": {"dependents": {guid: {}}}}])
 
 
 def _table_doc(guid="t-1", tml="table:\n  name: TBL\n"):

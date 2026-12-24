@@ -197,18 +197,16 @@ def _expand_dependents(client: ThoughtSpotClient, guids: List[str]) -> List[str]
     right. This is the upward walk that finds them. Order is preserved and the
     originals stay first.
     """
+    from ts_cli.commands.metadata import (_build_dependents_payload,
+                                          _normalize_dependents_response)
     found = list(guids)
     for guid in guids:
         try:
-            resp = client.post("/api/rest/2.0/metadata/search", json={
-                "metadata": [{"identifier": guid, "type": "LOGICAL_TABLE"}],
-                "include_dependent_objects": True,
-                "dependent_object_version": "V2",
-                "record_size": -1, "record_offset": 0})
+            resp = client.post("/api/rest/2.0/metadata/search",
+                               json=_build_dependents_payload([guid], "LOGICAL_TABLE"))
         except Exception as exc:
             print(f"Warning: could not walk dependents of {guid}: {exc}", file=sys.stderr)
             continue
-        from ts_cli.commands.metadata import _normalize_dependents_response
         for row in _normalize_dependents_response(resp.json()):
             if row["type"] in ("ANSWER", "LIVEBOARD") and row["guid"] not in found:
                 found.append(row["guid"])

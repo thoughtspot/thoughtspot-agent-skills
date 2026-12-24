@@ -182,3 +182,131 @@ class TestBuildMatchedColumnsMap:
         ]
         result = build_matched_columns_map(hits)
         assert result["ws-1"] == ["AMOUNT", "ZIPCODE"]
+
+
+# ---------------------------------------------------------------------------
+# The verdict rules for checks that did not complete and for finds
+# ---------------------------------------------------------------------------
+
+import pytest
+
+from ts_cli.report.classifier import (
+    dependents_gaps, finding_tags, hop_gap, left_at_depth, missing_content, unchecked_rows,
+)
+from ts_cli.report.schema import CoverageEntry
+from ts_cli.report.walker import WalkRecord
+
+
+def _verdict(**inputs):
+    out = aggregate_classification(AggregateInputs(**inputs))
+    return out.aggregate.tag, out.recommendation
+
+
+def _tag(tag, reason="r"):
+    return RiskTag(tag=tag, reason=reason)
+
+
+class TestUncheckedRows:
+    def test_only_checks_that_apply_and_failed(self):
+        rows = [CoverageEntry(type="Joins", checked=False, found=0),
+                CoverageEntry(type="Custom actions", checked=True, found=0),
+                CoverageEntry(type="RLS rules", checked=False, found=0),
+                CoverageEntry(type="Column security rules (CSR)", checked=False, found=0),
+                CoverageEntry(type="Scheduled reports", checked=False, found=0, informational=True)]
+        assert unchecked_rows(rows) == ["Joins"]
+
+    @pytest.mark.parametrize("tag,verdict", [
+        (None, ("UNVERIFIED", "BLOCKED_VERIFY_DEPENDENTS_FIRST")),
+        ("LOW", ("UNVERIFIED", "BLOCKED_VERIFY_DEPENDENTS_FIRST")),
+        ("MEDIUM", ("MEDIUM", "PLAN_REQUIRED")),
+        ("HIGH", ("HIGH", "PLAN_REQUIRED_WITH_PER_VIZ_DECISIONS"))])
+    def test_block_safe_and_low_only(self, tag, verdict):
+        assert _verdict(per_dependent_tags=[_tag(tag)] if tag else [], unchecked=["Joins"]) == verdict
+
+    @pytest.mark.parametrize("tag", ["LOW", "HIGH"])
+    def test_a_gap_in_the_dependents_blocks_at_any_tag(self, tag):
+        assert _verdict(per_dependent_tags=[_tag(tag)], unverified_dependents=["x"]) == (
+            "UNVERIFIED", "BLOCKED_VERIFY_DEPENDENTS_FIRST")
+
+    def test_security_comes_first(self):
+        assert _verdict(unverified_security=["x"], unverified_dependents=["y"], unchecked=["z"]) == (
+            "UNVERIFIED", "BLOCKED_VERIFY_SECURITY_FIRST")
+
+
+class TestFindingTags:
+    def _tags(self, type_, found, **kw):
+        row = CoverageEntry(type=type_, checked=True, found=found,
+                            informational=type_ == "Scheduled reports")
+        return [(t.tag, t.reason) for t in finding_tags([row], is_column=True, **kw)]
+
+    def test_a_sql_view_needs_a_plan(self):
+        [(tag, reason)] = self._tags("SQL views", 2)
+        assert tag == "MEDIUM" and "2 SQL View(s)" in reason and "text match" in reason
+
+    def test_any_other_find_is_low(self):
+        assert self._tags("Monitor alerts", 3) == [("LOW", "Monitor alerts: 3 found")]
+        assert self._tags("Monitor alerts", 0) == []
+
+    @pytest.mark.parametrize("type_", ["Scheduled reports", "RLS rules", "Answers", "Spotter feedback"])
+    def test_rows_with_their_own_rule_add_nothing(self, type_):
+        assert self._tags(type_, 1) == []
+
+    def test_custom_actions_count_only_when_they_match_a_dependent(self):
+        assert self._tags("Custom actions", 4) == []
+        assert self._tags("Custom actions", 4, matched_actions=1) == [("LOW", "Custom actions: 1 found")]
+
+    def test_a_whole_table_is_at_least_low(self):
+        [tag] = finding_tags([], is_column=False)
+        assert tag.tag == "LOW" and "SQL Views are not searched" in tag.reason
+
+    def test_the_reason_names_each_find_at_the_top_risk(self):
+        out = aggregate_classification(AggregateInputs(
+            per_dependent_tags=[_tag("LOW", "a use"), _tag("LOW", "a use")],
+            finding_tags=[_tag("LOW", "an alert"), _tag("LOW", "a variable")]))
+        assert out.aggregate.reason == "a use; an alert; a variable"
+        out = aggregate_classification(AggregateInputs(
+            per_dependent_tags=[_tag("LOW", "a use")], finding_tags=[_tag("MEDIUM", "a SQL View")]))
+        assert (out.aggregate.tag, out.aggregate.reason) == ("MEDIUM", "a SQL View")
+
+
+class TestDependentsGaps:
+    TYPES = {"m": "LOGICAL_TABLE", "s": "SET", "lb": "LIVEBOARD", "a": "ANSWER"}
+    NAMES = {"m": "Sales", "lb": "Board"}
+
+    def _gaps(self, source="c", **record):
+        return dependents_gaps(WalkRecord(**record), source, self.TYPES, self.NAMES)
+
+    def test_a_complete_walk_has_none(self):
+        assert self._gaps() == ([], [])
+
+    def test_a_missing_object_is_a_gap_unless_it_is_content(self):
+        reasons, warnings = self._gaps(unread={"m", "s", "lb", "a"})
+        assert len(reasons) == len(warnings) == 1 and reasons[0].startswith("2 object(s)")
+        assert "'Sales' (m)" in warnings[0] and "lb" not in warnings[0]
+        assert self._gaps(unread={"lb", "a"}) == ([], [])
+
+    def test_a_missing_source_is_a_gap_whatever_it_is(self):
+        assert self._gaps(source="lb", unread={"lb"})[0]
+
+    @pytest.mark.parametrize("kind", ["hidden", "truncated", "no_list"])
+    def test_the_other_kinds_are_gaps_for_every_type(self, kind):
+        for guid in ("m", "lb"):
+            reasons, warnings = self._gaps(**{kind: {guid}})
+            assert len(reasons) == 1 and f"({guid})" in warnings[0]
+
+    def test_an_answer_that_was_not_a_list_is_reported_once(self):
+        assert len(self._gaps(no_list={"m"}, unread={"m"})[0]) == 1
+
+    def test_a_source_never_asked_about_is_a_gap(self):
+        assert self._gaps(unwalked={"c"})[0]
+        assert self._gaps(unwalked={"m"})[0] == []
+
+    def test_what_is_only_a_warning(self):
+        record = WalkRecord(unread={"m", "lb"}, unwalked={"c", "m", "a"})
+        assert missing_content(record, "c", self.TYPES) == {"lb"}
+        assert left_at_depth(record, "c", self.TYPES) == {"m"}
+
+    def test_one_hop(self):
+        assert hop_gap(WalkRecord()) == ""
+        assert "missing" in hop_gap(WalkRecord(unread={"x"}))
+        assert hop_gap(WalkRecord(unread={"x"}, no_list={"x"})) == "ThoughtSpot's answer was not a list"

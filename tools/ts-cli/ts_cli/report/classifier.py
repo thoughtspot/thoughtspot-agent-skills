@@ -5,9 +5,10 @@ Pure functions; consume walker/tml_probes outputs and produce RiskTag values.
 from __future__ import annotations
 
 from dataclasses import dataclass, field
-from typing import Dict, List
+from typing import Dict, Iterable, List, Optional, Tuple
 
-from .schema import DependentEntry, RiskTag
+from .schema import CoverageEntry, DependentEntry, RiskTag
+from .walker import DEPENDENTS_PER_OBJECT_LIMIT, WalkRecord
 
 
 @dataclass
@@ -71,6 +72,10 @@ class AggregateInputs:
     # cascade failed). Same principle as unverified_security: an approval to drop
     # must never rest on a list with known holes (PR #506 review, 2026-10-07).
     unverified_dependents: List[str] = field(default_factory=list)
+    # The other checks that apply to the source and did not complete (`unchecked_rows`).
+    unchecked: List[str] = field(default_factory=list)
+    # What the checks' own finds require at least (`finding_tags`): most are not dependents.
+    finding_tags: List[RiskTag] = field(default_factory=list)
 
 
 @dataclass
@@ -79,9 +84,8 @@ class AggregateResult:
     recommendation: str
 
 
-def aggregate_classification(inp: AggregateInputs) -> AggregateResult:
-    """Compute the top-level aggregate tag + recommendation."""
-    # STOP wins outright if either RLS or CSR are present.
+def _blocked(inp: AggregateInputs) -> Optional[AggregateResult]:
+    """The verdicts that hold whatever the dependents' risk."""
     if inp.rls_hits or inp.csr_hits:
         reasons = []
         if inp.rls_hits:
@@ -106,16 +110,131 @@ def aggregate_classification(inp: AggregateInputs) -> AggregateResult:
                               reason="dependents incomplete — " + "; ".join(inp.unverified_dependents)),
             recommendation="BLOCKED_VERIFY_DEPENDENTS_FIRST",
         )
-    if not inp.per_dependent_tags:
+    return None
+
+
+def aggregate_classification(inp: AggregateInputs) -> AggregateResult:
+    """Compute the top-level aggregate tag + recommendation.
+
+    A gap in the security checks or in the dependents list blocks at any risk. Any other check
+    that did not complete blocks SAFE and LOW: MEDIUM and HIGH already ask for a plan, and what
+    the check might have found would only add to it.
+    """
+    blocked = _blocked(inp)
+    if blocked:
+        return blocked
+    tags = inp.per_dependent_tags + inp.finding_tags
+    top = max((t.tag for t in tags), key=lambda tag: _TAG_ORDER.get(tag, 0), default="SAFE")
+    if inp.unchecked and top in ("SAFE", "LOW"):
         return AggregateResult(
-            aggregate=RiskTag(tag="SAFE", reason="No dependents found"),
-            recommendation="SAFE_TO_DROP",
+            aggregate=RiskTag(tag="UNVERIFIED", reason="not checked — " + ", ".join(inp.unchecked)),
+            recommendation="BLOCKED_VERIFY_DEPENDENTS_FIRST",
         )
-    max_tag = max(inp.per_dependent_tags, key=lambda t: _TAG_ORDER.get(t.tag, 0))
+    # The dependents' reasons are a few fixed texts, so the first will do; each find has its own.
+    reasons = ([t.reason for t in inp.per_dependent_tags if t.tag == top][:1]
+               + [t.reason for t in inp.finding_tags if t.tag == top])
     return AggregateResult(
-        aggregate=RiskTag(tag=max_tag.tag, reason=max_tag.reason),
-        recommendation=_TAG_TO_RECOMMENDATION[max_tag.tag],
+        aggregate=RiskTag(tag=top, reason="; ".join(reasons) or "No dependents found"),
+        recommendation=_TAG_TO_RECOMMENDATION[top],
     )
+
+
+SQL_VIEWS_ROW = "SQL views"
+CUSTOM_ACTIONS_ROW = "Custom actions"
+# Rows with a verdict of their own: STOP when found, BLOCKED_VERIFY_SECURITY_FIRST when unchecked.
+SECURITY_ROWS = ("RLS rules", "Column security rules (CSR)")
+# Rows that count the dependents list, where each entry carries its own tag.
+DEPENDENT_ROWS = ("Models / Views / Tables", "Answers", "Liveboards", "Sets / Cohorts",
+                  "Spotter feedback")
+
+
+def unchecked_rows(coverage: Iterable[CoverageEntry]) -> List[str]:
+    """The checks of a column source that did not complete, security ones aside. A row that can
+    never apply to the source type is not a failure, so call this for a column source only."""
+    return [row.type for row in coverage
+            if not row.checked and not row.informational and row.type not in SECURITY_ROWS]
+
+
+def finding_tags(coverage: Iterable[CoverageEntry], *, is_column: bool,
+                 matched_actions: int = 0) -> List[RiskTag]:
+    """The least risk each check's own finds allow.
+
+    `matched_actions` replaces the Custom actions count: an action on every visualization is
+    found for every column, so it says nothing about this one unless it matches a dependent.
+    """
+    if not is_column:
+        return [RiskTag(tag="LOW", reason="SQL Views are not searched for a whole Table, so one "
+                                          "that reads it would not show here")]
+    tags = []
+    for row in coverage:
+        found = matched_actions if row.type == CUSTOM_ACTIONS_ROW else row.found
+        if not found or row.informational or row.type in SECURITY_ROWS + DEPENDENT_ROWS:
+            continue
+        if row.type == SQL_VIEWS_ROW:
+            tags.append(RiskTag(tag="MEDIUM", reason=(
+                f"{found} SQL View(s) name the source column (a text match, so check each)")))
+        else:
+            tags.append(RiskTag(tag="LOW", reason=f"{row.type}: {found} found"))
+    return tags
+
+
+# Each kind of gap a `WalkRecord` holds, in words.
+_GAP_TEXT = {
+    "no_list": "ThoughtSpot's answer was not a list",
+    "unread": "missing from ThoughtSpot's answer",
+    "truncated": (f"at the limit of {DEPENDENTS_PER_OBJECT_LIMIT} dependents per object, "
+                  "so more may exist"),
+    "hidden": "with dependents this user is not allowed to see",
+}
+# Liveboards and Answers have no dependents of their own, so one that is missing hides nothing.
+# ThoughtSpot can list Liveboards that no longer exist.
+CONTENT_TYPES = ("ANSWER", "LIVEBOARD")
+
+
+def name_objects(guids: Iterable[str], names: Dict[str, str]) -> str:
+    return ", ".join(f"{names[g]!r} ({g})" if names.get(g) else str(g)
+                     for g in sorted(guids, key=str))
+
+
+def _gap_guids(record: WalkRecord, source_guid: str, types: Dict[str, str]) -> Dict[str, set]:
+    unread = record.unread - record.no_list - missing_content(record, source_guid, types)
+    if source_guid in record.unwalked:      # --depth 0: nothing was asked about it
+        unread.add(source_guid)
+    return {"no_list": record.no_list, "unread": unread,
+            "truncated": record.truncated, "hidden": record.hidden}
+
+
+def dependents_gaps(record: WalkRecord, source_guid: str, types: Dict[str, str],
+                    names: Dict[str, str]) -> Tuple[List[str], List[str]]:
+    """What a walk's record means: `(reasons, warnings)`. Each reason goes to
+    `AggregateInputs.unverified_dependents`, so it blocks the verdict; its warning names the
+    objects. `types` and `names` are the dependents' types and names, by GUID."""
+    reasons, warnings = [], []
+    for kind, guids in _gap_guids(record, source_guid, types).items():
+        if guids:
+            reasons.append(f"{len(guids)} object(s) {_GAP_TEXT[kind]}")
+            warnings.append("The dependents list may be incomplete: "
+                            f"{name_objects(guids, names)} ({_GAP_TEXT[kind]}).")
+    return reasons, warnings
+
+
+def missing_content(record: WalkRecord, source_guid: str, types: Dict[str, str]) -> set:
+    """Liveboards and Answers absent from the answer: they may have been deleted."""
+    return {g for g in record.unread - record.no_list
+            if g != source_guid and types.get(g) in CONTENT_TYPES}
+
+
+def left_at_depth(record: WalkRecord, source_guid: str, types: Dict[str, str]) -> set:
+    """Models, Views, Tables and Sets the walk found at its last level and so did not follow."""
+    return {g for g in record.unwalked if g != source_guid and types.get(g) not in CONTENT_TYPES}
+
+
+def hop_gap(record: WalkRecord) -> str:
+    """Why the answer for the one object of a single hop is incomplete, or ""."""
+    unread = record.unread - record.no_list
+    gaps = {"no_list": record.no_list, "unread": unread,
+            "truncated": record.truncated, "hidden": record.hidden}
+    return "; ".join(_GAP_TEXT[kind] for kind, guids in gaps.items() if guids)
 
 
 def build_matched_columns_map(*hit_lists: List[dict]) -> Dict[str, List[str]]:
