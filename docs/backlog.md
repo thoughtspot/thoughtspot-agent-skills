@@ -416,8 +416,9 @@ are roughly ordered by value÷effort.
 | BL-741 | dbt in-place updates re-point a moved model's Table with no column-security check | 2027-01-15 |
 | BL-742 | The aggregate RLS dedup collapses rules that differ only inside a quoted value | 2027-01-15 |
 | BL-743 | Step 5T writes a SQL View's query as a double-quoted YAML string, which folds newlines, so a `--` comment can swallow the rest of the query | 2027-01-15 |
-| BL-744 | Semantic sync design spec leftovers: a source item re-pointing a column needs a decision (BL-718's class), Databricks option (D), the Feedback schema's "upserts" | 2027-01-31 |
+| BL-744 | Semantic sync design spec leftovers: three waived Blockers in the feedback and restore requirements, reference questions under two rules, a source item re-pointing a column (BL-718's class), Databricks option (D) | 2027-01-31 |
 | BL-745 | Model-coach can delete every feedback entry when its dependents lookup misses the feedback object, and reports none lost | 2027-01-31 |
+| BL-746 | Snowflake Step 12.5 replaces an existing Model's whole feedback with its verified queries; dependency-manager REMOVE drops feedback entries by substring | 2027-01-31 |
 | BL-732 | `ts spotter answer` wraps `ai/answer/create`, deprecated in 26.12 and removed July 2027 | 2027-05-31 (README note 2027-01-31) |
 | BL-733 | `ts columns impact` custom-action pass reads an endpoint removed in 27.6 and cannot see code-based actions; Model TML `action_object_associations[]` lifecycle | 2027-04-30 (report caveat 2027-01-31) |
 | BL-734 | Date-format scan exports one Model, and one Table, per request | 2027-01-31 |
@@ -1667,7 +1668,7 @@ only in `model.description`. The `ts` command this item adds (overlaps BL-311's
 `setNLInstructions` wrapper — do it once) should be called from both from-converters and
 from `ts-link-semantic-layer`, behind the BL-318 keep/discard check.
 
-**Decision 2026-12-24 (BL-719 item 142): no sync changes Spotter instructions.** A converter or `ts link` may write the source's instructions on a first build, when the Model has none to change. A resync, BL-318's included, never writes them: it reads them and lists any difference from the source in its report (the semantic sync design spec, "Spotter settings"). So the converters call only `get` on a resync. Model-coach, run by the user to coach Spotter, still writes through `set` with get-and-merge.
+**Decision 2026-12-24 (BL-719 item 142): no sync changes Spotter instructions.** A converter or `ts link` may write the source's instructions on a first build, when the Model has none to change. A resync, BL-318's included, never writes them: it reads them and lists any difference from the source in its report (the semantic sync design spec, "Spotter settings"). So the converters call only `get` on a resync. Model-coach, run by the user to coach Spotter, will write through `set` with get-and-merge.
 
 **Note (2026-10-29 full audit, `docs/audit/2026-10-29-full.md` finding 5.2) — BL-311 merged in.** `setNLInstructions` is still implemented only as the private `_set_instructions` in `link.py`, and model-coach still ships the manual-paste step while citing an open item this section records as verified. Add a public `ts models instructions get|set` with get-and-merge (the replace-vs-append question above), call it from `ts link` and switch model-coach to it. BL-311 was a duplicate of this item and is closed into it; its second-order point comes with it: `ai/memory/export`/`import` (Spotter memory, 26.8.0.cl) appears nowhere in `agents/` or `tools/`, so `ts-migrate-orgs` and `ts-publish-orgs` leave it behind when they move a Model. The overdue target below is re-dated or closed under BL-476, not here.
 
@@ -12477,6 +12478,7 @@ third spelling cannot appear.
 
 **Filed:** 2026-09-28.
 **Source:** a cross-converter review of re-run behaviour, prompted by the `ts-link-*` design.
+**Decision 2026-12-24 (BL-719 item 142):** no resync writes Spotter instructions. Where this item lists instructions among the edits to diff, a resync reads and reports them only; "discard" never applies the source's instructions over ThoughtSpot's (see BL-030 and the semantic sync design spec, "Spotter settings").
 
 **Problem.** After a first conversion, users add content in ThoughtSpot: column
 descriptions, synonyms, `ai_context`, table `rls_rules`, extra formulas/columns,
@@ -22414,7 +22416,15 @@ Should-fixes, the scan Blockers of its second re-review, and the re-reviews' Nit
 
 6. **More wording:** spell out OKF (Open Knowledge Format); Databricks Step 8B also creates a Table for a source new to the Metric View, without Step 8A's plan confirmation; the control panel's HTML page, multi-Model runs, history and health have no phase yet.
 
-**Do.** Fold 1, 2, 4, 5 and 6 into the spec before phase 2's plan; fix 3 in its own small PR.
+7. **Three Blockers from the third review, waived by the user on 2026-12-24 to ship the spec; settle them before phase 2 writes any feedback.**
+   - *A skipped reference-question write still moves the base.* After an unknown read or a failed two-user probe, the sync imports the rest and saves the proposed bundle, reference questions included, as the next base. The next sync then reports the source's question as "deleted in ThoughtSpot" and keeps the stale one. The new record should keep the last record's reference questions, or none, when the write was skipped.
+   - *The no-objects answer does not prove "no entries".* A Table, a View and a wrong identifier answer the same 400; a Model with Spotter off may too. `cascade.py` also counts codes 14531 and 13006 as none, so the spec's "cascade.py makes this split today" is wrong. Count "none" only for a read of the Model GUID the write targets, from the export the merge read, with Spotter on; write reference questions only to a Spotter-on Model; correct BL-745's Do to match.
+   - *A restore may undo a newer edit and tell the user afterwards.* A phase 3 restore could put back an older, looser Table RLS rule. A restore should check each object again just before writing it, and ask before undoing a change made since its backup, as phase 1's undo does.
+   - Or make reference questions report-only, like the Spotter instructions, until a feedback-write design is reviewed.
+8. **"No feedback entry is lost" cannot be met by the API** (no append, no conditional write): state the window between the last read and the write, and record the product ask, as risk 1 does.
+9. **Third-review wording:** "mode a never clears a property that only another source supplies" is false for hidden and format on a Databricks Model (say "just because another source supplies it"); `ts semantic backup` compares two exports and keeps the merge's, it exports nothing; phase 1's backup is the whole `--associated` export, only the check and the restore cover just the Model; in phase 1 Steps 5T, 8B and 8C write before the mark; say whether the feedback "object" means the collection or the reference questions; the Spotter rule still reads as an absolute beside the restore exception; BL-030's note should say model-coach "will write" through `set`.
+
+**Do.** Fold 1, 2 and 4 to 9 into the spec before phase 2's plan; fix 3 in its own small PR.
 
 ## BL-745 — Model-coach can delete every feedback entry when its lookup misses the feedback object `Tier 2`
 
@@ -22423,3 +22433,15 @@ Should-fixes, the scan Blockers of its second re-review, and the re-reviews' Nit
 **What.** `ts-object-model-coach` finds a Model's feedback object through `ts metadata dependents` (`agents/cli/ts-object-model-coach/SKILL.md` Step 2b). A live probe saw that lookup miss a Model's feedback (`agents/cli/ts-dependency-manager/references/open-items.md`, the lookup table under #29). When it finds none, the coach proceeds with zero existing entries, then imports a Feedback TML, which replaces the whole collection. Its confirmation step then says it "re-includes the 0 existing entries so none are lost". So on a build where the lookup misses, a coach run deletes every business term and user entry and tells the user nothing was lost. `ts tml export --type FEEDBACK` refuses a Model GUID and points the user to the same dependents lookup (`tools/ts-cli/ts_cli/commands/tml.py`), though the 400 it describes is the no-feedback answer.
 
 **Do.** Read the feedback by exporting the Model's GUID as type `FEEDBACK`. Treat as "no feedback" only a 400 whose message says no accessible metadata objects were found, and anything else as unknown, as `ts_cli/dependency/cascade.py` does. Stop the coach's import on unknown. Let `ts tml export --type FEEDBACK` take a Model GUID on that basis. Test a lookup that finds nothing on a Model that has entries.
+
+## BL-746 — Snowflake Step 12.5 and dependency-manager REMOVE delete feedback entries `Tier 2`
+
+**Filed:** 2026-12-24. **Source:** the third `pr-ready` re-review of the semantic sync design spec revision (outside that PR's diff). **Target:** 2027-01-31.
+
+**What.**
+
+1. **Snowflake Step 12.5** imports a Feedback TML holding only the Semantic View's verified queries (`agents/cli/ts-convert-from-snowflake-sv/SKILL.md` Step 12.5). It runs whenever the view has verified queries, after Step 11, and Step 11 also updates an existing Model in place (`--existing-guid`). A Feedback import replaces the whole collection, so on that path every business term, user entry and earlier reference question is deleted, with no read and no report.
+2. **`ts-dependency-manager` REMOVE** drops every feedback entry whose JSON contains the removed column's name as a substring (`tools/ts-cli/ts_cli/dependency/mutate.py`): removing a column named `id` drops every entry, since each entry has an `"id"` key, and removing `Sales` drops an entry that uses `[Total Sales]`. It writes back Step 4's copy, so entries added since are deleted too.
+3. `tools/ts-cli/README.md` advertises `ts tml export <model> --type FEEDBACK`, which the command refuses (see BL-745).
+
+**Do.** Step 12.5: on an existing Model, read the collection first (as BL-745 describes) and write it back with the verified queries merged in, or skip with a report line. REMOVE: match a column only as a bracketed reference in the entry's search tokens or formula fields, never anywhere in its JSON, and re-read before writing. Test a column named `id`, and `Sales` beside `[Total Sales]`.
