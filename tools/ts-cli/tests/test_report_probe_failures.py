@@ -144,6 +144,10 @@ class TestNotDeepActiveIsNotAProbeFailure:
 # build_report — full pipeline, mocked ThoughtSpotClient
 # ---------------------------------------------------------------------------
 
+_NO_JOINS = _resp([{"metadata_id": "t-1", "metadata_header": {"id": "t-1"}, "metadata_detail": {
+    "columns": [], "relationships": [], "destinationRelationships": []}}])
+
+
 class TestBuildReportPropagatesProbeFailures:
     @patch("ts_cli.report.ThoughtSpotClient")
     def test_primary_probe_exception_sets_checked_false_and_warning(self, MockClient):
@@ -160,6 +164,7 @@ class TestBuildReportPropagatesProbeFailures:
         #   so this and custom-actions are the only later deep_active probes
         #   that still fire; both succeed here so they don't add extra warnings)
         # Call 6: custom actions search
+        # Call 7: the table's own details (no joins)
         client.post.side_effect = [
             _resp([{
                 "metadata_id": "g-1", "metadata_name": "Col",
@@ -170,11 +175,12 @@ class TestBuildReportPropagatesProbeFailures:
                 "metadata_id": "t-1", "metadata_name": "T", "metadata_type": "LOGICAL_TABLE",
                 "metadata_header": {"id": "t-1", "name": "T", "type": "ONE_TO_ONE_LOGICAL"},
             }]),
-            _resp([{"metadata_id": "g-1", "dependent_objects": {"dependents": {}}}]),
+            _resp([{"metadata_id": "g-1", "dependent_objects": {"dependents": {"g-1": {}}}}]),
             RuntimeError("boom"),
             _resp([]),
             _resp([]),
             _resp([]),
+            _NO_JOINS,
         ]
 
         out = build_report(uuid, profile="test", with_deep=True)
@@ -208,6 +214,7 @@ class TestBuildReportPropagatesProbeFailures:
         # Call 6: SQL-views org-wide search (empty)
         # Call 7: custom actions search (empty)
         # Call 8: scheduled reports search, scoped to lb-1 (empty)
+        # Call 9: the table's own details (no joins)
         client.post.side_effect = [
             _resp([{
                 "metadata_id": "g-1", "metadata_name": "Col",
@@ -226,12 +233,14 @@ class TestBuildReportPropagatesProbeFailures:
                     },
                 },
             }]),
-            _resp([{"info": {"type": "model"}, "edoc": "column_alias:\n  columns: []\n"}]),
+            _resp([{"info": {"type": "model"}, "edoc": "column_alias:\n  columns: []\n"},
+                   {"info": {"type": "table", "id": "t-1"}, "edoc": "table:\n  name: T\n"}]),
             RuntimeError("monitor export exploded"),
             _resp([]),
             _resp([]),
             _resp([]),
             _resp([]),
+            _NO_JOINS,
         ]
 
         out = build_report(uuid, profile="test", with_deep=True, max_depth=1)

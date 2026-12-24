@@ -1035,14 +1035,20 @@ and dormancy — so a dependent that's only ever referenced on a chart's x/y
 axis, or whose object simply hasn't been touched recently, won't be flagged
 as HIGH/LOW on those grounds specifically; it will still surface as a
 dependent via the underlying walk, just without that particular risk
-upgrade. Do not proceed past a STOP finding without explicit user
-confirmation.
+upgrade.
+
+**Treat `classification.aggregate.tag` `UNVERIFIED` like `STOP`.** It means a check did not
+complete, so `found: 0` may only mean "did not look". Do not proceed past either one without
+explicit user confirmation, given after they have seen the reason and the warnings. A re-run
+settles a failed request. Otherwise the reason says what to check.
 
 Present every predicted removal and its impact report to the user:
 
 ```
 The following columns will likely be dropped by this resync:
   {model_name}.{column_name} — {risk level}: used by {N} Answers, {N} Liveboards
+    Why: {classification.aggregate.reason}
+    Warnings: {each entry of warnings[], or "none"}
     {list dependents, flag RLS rules prominently}
 
 Proceed with resync anyway? [Y / N]
@@ -1172,6 +1178,7 @@ object itself.
 
 | Version | Date | Summary |
 |---|---|---|
+| 1.1.5 | 2026-12-24 | **Step 10.3 treats an `UNVERIFIED` impact report like `STOP`.** It needs the user's explicit confirmation before the resync, and each predicted removal now shows the report's reason and warnings. `ts metadata report` gives `UNVERIFIED` more often since ts-cli 0.232.1. |
 | 1.1.4 | 2026-11-27 | **A change of meaning needs approval (R1, BL-640).** If a converted formula was edited by hand during the run to get past an import error, a lint finding or a number mismatch, and its meaning now differs from the source, the step before import lists each one (source, formula, the difference) and waits for the user to approve it. The rule is in `ts-model-conversion-invariants.md` R1. |
 | 1.1.3 | 2026-11-18 | **`ts_calendar_type` values corrected.** The tag table called the value "a calendar name"; it now gives the product owner's ruling: `calendar`, `fiscal` and `default` name code-based calendars, and any other value names a connection-scoped custom calendar. |
 | 1.1.2 | 2026-11-04 | **`ts_formula` measures declare an aggregation.** A MEASURE `ts_formula` column with no `ts_aggregation` now gets one from `spotql_ops.formula_aggregation` (SUM, or for a bare `group_aggregate` / `last_value` the re-aggregation its inner aggregate implies); a declared `ts_aggregation` is kept (BL-509). |

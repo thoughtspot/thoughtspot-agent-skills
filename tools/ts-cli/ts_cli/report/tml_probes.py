@@ -5,7 +5,12 @@ and return structured findings. No HTTP calls inside this module.
 """
 from __future__ import annotations
 
-from typing import Iterable, List, Optional
+from typing import Any, Iterable, List, Optional
+
+
+def _names(value: Any) -> List[str]:
+    """The column names in a TML value that holds a list of them, or a single one."""
+    return [v for v in (value if isinstance(value, list) else [value]) if isinstance(v, str)]
 
 
 def find_rls_column_uses(table_tml: dict, target_columns: Iterable[str]) -> List[dict]:
@@ -20,7 +25,7 @@ def find_rls_column_uses(table_tml: dict, target_columns: Iterable[str]) -> List
     for rule in rls.get("rules", []):
         expr = rule.get("expr", "")
         for path_id, p in paths.items():
-            for col in p.get("column", []):
+            for col in _names(p.get("column")):
                 if col not in targets:
                     continue
                 if f"{path_id}::{col}" in expr or f"[{col}]" in expr:
@@ -39,9 +44,62 @@ def list_rls_rules(table_tml: dict) -> List[dict]:
     find_rls_column_uses, with `column` naming each column the rule's paths list.
     """
     rls = (table_tml.get("table") or {}).get("rls_rules") or {}
-    path_cols = sorted({c for p in rls.get("table_paths", []) for c in p.get("column", [])})
+    path_cols = sorted({c for p in rls.get("table_paths", []) for c in _names(p.get("column"))})
     return [{"rule_name": rule.get("name"), "path_id": None, "column": ", ".join(path_cols),
              "expr": rule.get("expr", "")} for rule in rls.get("rules", [])]
+
+
+def find_rls_path_uses(table_tml: dict, source_name: str,
+                       columns: Optional[Iterable[str]]) -> List[dict]:
+    """Security rules of another Table that reach Table `source_name`: a `table_paths` entry whose
+    `table` is that Table and whose `column` list holds one of `columns` (any column when None).
+
+    An entry without a `join_path` is about the Table the rule is on, so on a Table that shares
+    the source's name (another connection's) it is about that Table's own column.
+    """
+    table = table_tml.get("table") or {}
+    rls = table.get("rls_rules") or {}
+    same_name = table.get("name") == source_name
+    hits = []
+    for path in rls.get("table_paths") or []:
+        if path.get("table") != source_name or (same_name and not path.get("join_path")):
+            continue
+        found = _names(path.get("column"))
+        if columns is not None:
+            found = [c for c in found if c in set(columns)]
+            if not found:
+                continue
+        hits.append(_rls_path_hit(path, rls.get("rules") or [], found))
+    return hits
+
+
+def _rls_path_hit(path: dict, rules: List[dict], columns: List[str]) -> dict:
+    using = [r for r in rules if f"[{path.get('id')}::" in (r.get("expr") or "")]
+    return {"rule_name": ", ".join(r.get("name") or "?" for r in using) or None,
+            "path_id": path.get("id"), "column": ", ".join(columns),
+            "expr": "; ".join(r["expr"] for r in using)}
+
+
+def warehouse_name(table_tml: dict, column: str) -> Optional[str]:
+    """`db_column_name` of the Table column called `column`, or None when the TML has none."""
+    for c in (table_tml.get("table") or {}).get("columns") or []:
+        if c.get("name") == column:
+            return c.get("db_column_name") or None
+    return None
+
+
+def find_currency_uses(table_tml: dict, names: Iterable[str]) -> List[str]:
+    """The Table's columns that take their currency from the column with one of `names`."""
+    wanted = set(names)
+    return [c.get("name") or "?" for c in (table_tml.get("table") or {}).get("columns") or []
+            if wanted & set(_names(((c.get("properties") or {}).get("currency_type") or {}).get("column")))]
+
+
+def find_table_join_uses(table_tml: dict, table_name: str, names: Iterable[str]) -> List[str]:
+    """The names of the joins this Table declares whose condition uses a column of `table_name`."""
+    refs = [f"[{table_name}::{n}]" for n in names]
+    return [join.get("name") for join in (table_tml.get("table") or {}).get("joins_with") or []
+            if any(ref in (join.get("on") or "") for ref in refs)]
 
 
 def find_alert_column_uses(
@@ -61,7 +119,7 @@ def find_alert_column_uses(
     for alert in alert_tml.get("monitor_alert", []) or []:
         viz_id = (alert.get("metric_id") or {}).get("pinboard_viz_id", {}).get("viz_id", "")
         for j, filt in enumerate(alert.get("personalised_view_info", {}).get("filters", [])):
-            for col_ref in filt.get("column", []):
+            for col_ref in _names(filt.get("column")):
                 if "::" not in col_ref:
                     continue
                 tbl, col = col_ref.rsplit("::", 1)
@@ -148,15 +206,12 @@ def find_model_filter_column_uses(model_tml: dict, target_columns: Iterable[str]
     """Return model-level filters[] entries referencing a target column.
 
     Distinct from find_join_column_uses (joins_with[].on) — a Model's own
-    top-level filters[] block applies a filter across the whole model.
+    top-level filters[] block applies a filter across the whole model. Its `column` is a list.
     """
     targets = set(target_columns)
-    hits = []
-    for filt in (model_tml.get("model") or {}).get("filters", []) or []:
-        col = filt.get("column")
-        if col in targets:
-            hits.append({"column": col, "oper": filt.get("oper"), "values": filt.get("values")})
-    return hits
+    return [{"column": col, "oper": filt.get("oper"), "values": filt.get("values")}
+            for filt in (model_tml.get("model") or {}).get("filters", []) or []
+            for col in _names(filt.get("column")) if col in targets]
 
 
 def find_sql_view_column_uses(sql_view_doc: dict, physical_column: str) -> Optional[dict]:

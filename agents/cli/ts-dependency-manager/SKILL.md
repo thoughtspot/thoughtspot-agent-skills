@@ -618,7 +618,8 @@ Then parse the JSON. Key fields:
 
 - `source` — `{ "input", "guid", "type", "name", "parent" }`
 - `dependents[]` — flat list, each with `guid / name / type / hops / owner / modified_at / risk{tag,reason} / matched_columns[]`
-- `coverage[]` — `[{ "type", "checked", "found", "reason?" }, ...]`
+- `coverage[]` — `[{ "type", "checked", "found", "reason?", "note?", "matches?" }, ...]`. `note` says
+  what a check that was made does not cover. `matches` lists the SQL Views to check by hand
 - `classification` — `{ "per_dependent", "aggregate{tag,reason}", "recommendation" }`
 
 Where the skill needs to filter by audit-scope (specific columns vs whole-object), it does so over the dependents list after parsing — the CLI returns everything the source touches.
@@ -689,24 +690,57 @@ When `classification.aggregate.tag == "STOP"`, surface to the user:
 For Audit mode, stop after this step. For Remove / Repoint, proceed to Step 6 only if the user explicitly accepts the STOP impact.
 
 When `classification.aggregate.tag == "UNVERIFIED"`, part of the check did not complete,
-so the report **cannot** say the change is safe. The recommendation says which part:
-`BLOCKED_VERIFY_SECURITY_FIRST` — the RLS or column-security check did not run;
-`BLOCKED_VERIFY_DEPENDENTS_FIRST` — the dependents list is incomplete (a formula
-column's dependents could not be walked, or a walk step failed — the "Formula column
-dependents" coverage row is then `checked: false`, and each failure is a warning). Either
-way the report **cannot** say the change is safe — `found: 0` on an unchecked row means "did not
-look", not "none". Surface to the user:
+so the report **cannot** say the change is safe: `found: 0` on an unchecked row means "did
+not look", not "none". The recommendation says which part:
 
-> ⚠️ SECURITY NOT VERIFIED — `{recommendation}`
+- `BLOCKED_VERIFY_SECURITY_FIRST` — the RLS or column-security check did not complete. The source
+  is a Model or a Model's column, or something could not be read: the Table's TML or joins, the
+  column security rules, or a Table joined to it.
+- `BLOCKED_VERIFY_DEPENDENTS_FIRST` — the dependents list is incomplete. ThoughtSpot left out or
+  withheld some, a request failed, the walk ended at `--depth`, a Model's TML did not come back,
+  or the SQL View scan was partial. It is also the verdict when another check of a column did not
+  complete and nothing found is `MEDIUM` or `HIGH`.
+
+`warnings[]` names each object or check. Surface to the user, with those warnings:
+
+> ⚠️ NOT VERIFIED — `{recommendation}`
 >
 > {reason}
 >
-> Check these rules before removing anything. For a Model or a Model's column, run the
-> report on the underlying table's column (the rules live there). For a failed probe,
-> see `warnings[]` and re-run.
+> Check these before removing anything. For a Model or a Model's column, run the
+> report on the underlying table's column (the security rules live there). For a failed
+> probe, re-run. For the --depth limit, re-run with a larger `--depth`. For an object this user
+> may not read, ask someone who can to run the report.
 
 Handle it exactly like STOP: stop after this step in Audit mode, and for Remove /
 Repoint proceed to Step 6 only if the user explicitly accepts the unverified impact.
+
+### What the other verdicts do not cover
+
+Show `warnings[]` with any verdict, and the aggregate `reason`:
+
+- A `MEDIUM` or `HIGH` verdict can stand on a check that did not complete.
+- "SQL View(s) name the source column" is a text match. Those SQL Views are not in
+  `dependents[]`, so check each one by hand before removing the column. The warning names up to
+  20; the "SQL views" row's `matches` holds them all.
+- "join(s) between Tables use the source column" names joins that are not in `dependents[]`
+  either. Remove or repoint each join in its Table first.
+- "not shown to be an administrator" is `LOW` where an administrator might get `SAFE`. Ask an
+  administrator to run the report before removing the column.
+- "is published, so N other Org(s) can use it too" means that use in those Orgs is not in the
+  report. Ask someone who can see them before removing the column or the Table.
+- A whole Table is at least `LOW`, because SQL Views are not searched for it.
+- "may have been deleted" names Liveboards or Answers that ThoughtSpot lists but could not find.
+
+The report does not read these. For a column, check them by hand before Step 6:
+
+- The formulas, filters and joins inside a View.
+- Uses of a Model column that has another name than the source column.
+- Alerts that show the column without filtering on it.
+- What is built on a matching SQL View, past its direct dependents.
+- RLS that reaches the column through more than one join, on a Table that is neither joined to the
+  source's Table nor under one of its Models.
+- Sets: the "Sets / Cohorts" row is `checked: false`. `ts sets inventory` lists a Model's Sets.
 
 ---
 
@@ -1405,6 +1439,7 @@ rm -f /tmp/ts_dep_*.yaml
 
 | Version | Date | Summary |
 |---|---|---|
+| 1.6.1 | 2026-12-24 | **Step 5: more incomplete checks now give `UNVERIFIED`** (ts-cli 0.232.1). A column report blocks when dependents are missing, withheld, cut short or past `--depth`, or when a check that applies did not complete and nothing found is `MEDIUM` or `HIGH`. Table joins, a joined Table's RLS, currency columns and SQL Views that use the warehouse name now count. A whole Table is at least `LOW`, and so is a column that nothing uses when the user is not shown to be an administrator or when other Orgs have its Table. The stop message covers both `BLOCKED_VERIFY_*` recommendations. A new section says what to show with the other verdicts, and what the report does not read. |
 | 1.6.0 | 2026-10-30 | **New mode D — Delete with dependents (administrators only), Step 3-D.** Deletes one Table, Model, View or column and everything built on it in a single server-side cascade, through the new `ts dependency cascade-preview` (dry run; takes a name and `--column`) and `cascade-delete`. Nothing can be skipped: role check → dry run shown in full (full GUIDs, owners, Orgs; other users' and unknown owners counted) → mandatory backup → typed `DELETE` → the command refuses unless the backup is from this cluster and Org, every file is readable, nothing changed since it was taken (each object's server time is recorded at backup), every object is visible to the existence check, and a fresh dry run still matches it → the delete is sent once → which objects are actually gone is checked, never assumed. The scope is every object the server's answer names, widened by the dry run of every Table, Model and View it lists. A delete that would also remove a Model's or View's reusable Sets or Spotter feedback — which the server deletes without listing them — is refused (`BLOCKED`); a cluster with the API switched off reports `NOT_AVAILABLE`. D5 says what a rollback does not restore (sharing, ownership, alerts, aliases, column security). Step 11's rollback now restores each object after the objects it references, skips a deleted object that still exists, and refuses a backup from another cluster or Org. Audit mode can add the server's full deletion chain for administrators. Folds in the separate `ts-dependency-cleanup` skill proposed in PR #666 (its rollback re-linking, SQL View restore order and failing rollback exit code are carried over), through the `ts` CLI instead of raw `curl` and a session cookie. Live-tested on a test cluster (open-items #26); a cascade that includes a Liveboard fails server-side there (#27); a whole-object delete removes Sets and feedback unlisted, so it is refused (#29). Requires ts-cli v0.206.0. |
 | 1.5.0 | 2026-10-12 | **Column security rules are walked; an unchecked security row, or an incomplete dependents list (`BLOCKED_VERIFY_DEPENDENTS_FIRST`, new "Formula column dependents" row), now blocks `SAFE`** (open-item #9, BL-289; PR #506 review blockers 1 and 6). `ts metadata report` resolves a column GUID's owning table from its header `owner`, exports that table for `rls_rules` (the export API rejects a column GUID outright, so column reports used to abort) and fetches its column security rules; a whole-table source counts every rule on the table. A Model, or a Model's column, reports both rows unchecked because the rules live on base tables. Any unchecked RLS/CSR row gives the new `UNVERIFIED` verdict (`BLOCKED_VERIFY_SECURITY_FIRST`), which Step 5 handles like STOP. All live-verified on embed-1 staging against a real RLS rule and a real CSR rule. |
 | 1.4.3 | 2026-09-22 | **Open-item #9 resolved; the column-alias "cannot retrieve" claim retired, the CSR one corrected rather than retired (audit 5.2 / 5.3).** #9 called CSR retrieval the open question, on the accurate-but-incomplete observation that a plain `--associated` export returns no CSR. It needs a second option alongside it — `export_options.export_column_security_rules: true` (Beta, 10.12+) — and ships as `ts security column-rules export`/`get`. Separately, `dependency-types.md` row 10 called column-alias retrieval "No on this build" citing a non-existent open-item #10, when `ts alias export` retrieves it via `export_with_column_aliases: true`; row 10 is now Implementable and the alias doc is no longer listed as skipped. Five dangling citations resolved in all — the `#12` reference behind "drop model-level filters" is replaced by the real mechanism (`error_code 14518`, surfaced upstream as a YAML syntax error). Both #10 and #12 once existed and were deleted as resolved in 2026-06 without updating their inbound references — `check_open_item_citations.py` now makes that a commit failure. **CSR's status is corrected, not promoted:** it is now retrievable, but `ts metadata report` still does not probe it (`csr_hits` is declared and never populated), so row 9 stays Partial for that reason instead of the retired one. BL-289 tracks wiring the walk. |

@@ -37,11 +37,17 @@ def _object_hit(guid="t-1", name="TBL", subtype="ONE_TO_ONE_LOGICAL"):
 
 
 def _no_dependents(guid="col-1"):
-    return _resp([{"metadata_id": guid, "dependent_objects": {"dependents": {}}}])
+    return _resp([{"metadata_id": guid, "dependent_objects": {"dependents": {guid: {}}}}])
 
 
 def _table_doc(guid="t-1", tml="table:\n  name: TBL\n"):
     return {"info": {"type": "table", "id": guid, "name": "TBL"}, "edoc": tml}
+
+
+def _table_details(guid="t-1", **details):
+    """The Table's own details, asked for last: they hold its joins with other Tables."""
+    return _resp([{"metadata_id": guid, "metadata_header": {"id": guid}, "metadata_detail": {
+        "columns": [], "relationships": [], "destinationRelationships": [], **details}}])
 
 
 def _coverage(out, row_type):
@@ -147,11 +153,15 @@ def test_no_dependents_and_both_security_checks_ran_is_safe(MockClient):
 
     client.post.side_effect = [
         _column_hit(name="X"), _object_hit(), _no_dependents(),
-        _resp([_table_doc()]),  # primary TML export — table with no rls_rules
+        # primary TML export — table with no rls_rules
+        _resp([_table_doc(tml="table:\n  name: TBL\n  columns:\n  - {name: X, db_column_name: X}\n")]),
         _resp([{"table_guid": "t-1", "column_security_rules": []}]),  # CSR fetch
         _resp([]),  # SQL-views search
         _resp([]),  # custom actions search
+        _table_details(),
     ]
+    client.get.return_value = MagicMock(     # auth/session/user
+        status_code=200, json=lambda: {"id": "u-1", "privileges": ["ADMINISTRATION"]})
 
     out = build_report(_GUID, profile="test", with_deep=True, max_depth=1)
 
@@ -306,11 +316,13 @@ def test_whole_table_source_counts_every_rule(MockClient):
             {"column": {"name": "a", "id": "c-a"}, "groups": [{"name": "G1"}]},
             {"column": {"name": "b", "id": "c-b"}, "groups": [{"name": "G2"}]},
         ]}]),
+        _table_details(),
     ]
 
     out = build_report(_GUID, profile="test", with_deep=True, max_depth=1)
 
-    assert _coverage(out, "RLS rules") == {"type": "RLS rules", "checked": True, "found": 1}
+    row = _coverage(out, "RLS rules")
+    assert (row["checked"], row["found"]) == (True, 1)
     assert _coverage(out, "Column security rules (CSR)")["found"] == 2
     assert out["classification"]["aggregate"]["tag"] == "STOP"
 

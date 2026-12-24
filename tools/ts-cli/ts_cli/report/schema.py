@@ -100,6 +100,8 @@ class CoverageEntry:
     found: int = 0
     informational: bool = False
     reason: Optional[str] = None     # only set when checked=False
+    note: Optional[str] = None       # what a check that was made does not cover
+    matches: Optional[List[dict]] = None    # {"guid", "name"} of objects to check by hand
 
     def to_dict(self):
         d = {"type": self.type, "checked": self.checked, "found": self.found}
@@ -107,6 +109,10 @@ class CoverageEntry:
             d["informational"] = True
         if self.reason is not None:
             d["reason"] = self.reason
+        if self.note is not None:
+            d["note"] = self.note
+        if self.matches:
+            d["matches"] = self.matches
         return d
 
 

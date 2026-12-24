@@ -691,3 +691,19 @@ def test_classification_is_case_insensitive():
     """The message casing is not part of any contract."""
     assert classify_unpublish_failure("IS NOT PUBLISHED TO ANY ORGS") == ALREADY_DONE
     assert classify_unpublish_failure("HAVE DEPENDENTS PRESENT") == CONNECTION_IN_USE
+
+
+def test_expanding_dependents_asks_for_as_many_as_the_report_does():
+    """The API returns 50 dependents per object unless the request names a size."""
+    from unittest.mock import MagicMock
+    from ts_cli.commands.metadata import DEPENDENTS_PER_OBJECT_LIMIT
+    from ts_cli.commands.publish_planning import _expand_dependents
+    client = MagicMock()
+    client.post.return_value.json.return_value = [{"metadata_id": "t", "dependent_objects": {
+        "dependents": {"t": {"QUESTION_ANSWER_BOOK": [{"id": "a", "name": "A"}]}}}}]
+    assert _expand_dependents(client, ["t"]) == ["t", "a"]
+    assert client.post.call_args.kwargs["json"] == {
+        "metadata": [{"identifier": "t", "type": "LOGICAL_TABLE"}],
+        "include_dependent_objects": True, "dependent_object_version": "V2",
+        "dependent_objects_record_size": DEPENDENTS_PER_OBJECT_LIMIT,
+        "record_size": -1, "record_offset": 0}

@@ -52,6 +52,8 @@ def render_text(report: Report) -> str:
             suffix = "  (informational)"
         if not c.checked and c.reason:
             suffix = f"  ({c.reason})"
+        if c.note:
+            suffix += f"  ({c.note})"
         lines.append(f"  {mark} {c.type:<32} found: {c.found}{suffix}")
     lines.append("")
 
@@ -108,6 +110,8 @@ def render_md(report: Report) -> str:
             notes.append("informational")
         if not c.checked and c.reason:
             notes.append(c.reason)
+        if c.note:
+            notes.append(c.note)
         lines.append(f"| {c.type} | {check} | {c.found} | {' / '.join(notes)} |")
     lines.append("")
 

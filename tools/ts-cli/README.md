@@ -372,7 +372,76 @@ ts metadata report <source>... --profile <name> [--format json|text|md] [--fast]
 
 RLS rules and column security rules (CSR) are read from the source's **owning table** — for a column GUID, the table its metadata header's `owner` names. A whole-table source counts every rule on the table. A Model, or a column that belongs to a Model, cannot be checked this way (its rules live on base tables), so both rows report `checked: false`.
 
-`classification.aggregate.tag` is `STOP` when a rule is found, and `UNVERIFIED` when part of the check did not complete: recommendation `BLOCKED_VERIFY_SECURITY_FIRST` when the RLS or CSR check did not run, `BLOCKED_VERIFY_DEPENDENTS_FIRST` when the dependents list is incomplete — a formula column's dependents could not be walked (its column lookup now pages through every result, and an empty lookup warns; coverage row "Formula column dependents") or a walk step failed. A report is never `SAFE`, `LOW`, `MEDIUM` or `HIGH` on an unchecked security row or an incomplete dependents list. Otherwise it is the highest per-dependent tag, or `SAFE` with no dependents.
+#### Verdict
+
+`classification.aggregate` holds the verdict. The first row that fits wins:
+
+| Tag | Recommendation | When |
+|---|---|---|
+| `STOP` | `BLOCKED_RESOLVE_RLS_FIRST` | An RLS rule or CSR covers the source |
+| `UNVERIFIED` | `BLOCKED_VERIFY_SECURITY_FIRST` | The RLS or CSR check did not complete (below) |
+| `UNVERIFIED` | `BLOCKED_VERIFY_DEPENDENTS_FIRST` | The dependents list is incomplete (below) |
+| `UNVERIFIED` | `BLOCKED_VERIFY_DEPENDENTS_FIRST` | Another check of a column did not complete, and nothing found is `MEDIUM` or `HIGH` |
+| `HIGH`, `MEDIUM`, `LOW` | `PLAN_REQUIRED_WITH_PER_VIZ_DECISIONS`, `PLAN_REQUIRED`, `REVIEW_RECOMMENDED` | The highest risk among the dependents and the finds (below) |
+| `SAFE` | `SAFE_TO_DROP` | A column, with those checks complete, nothing found, a user shown to be an administrator, and a Table that no other Org has |
+
+A user who is not shown to be an administrator gets `LOW` instead of `SAFE`. ThoughtSpot does not say what it hides from them. The report reads the user's privileges from ThoughtSpot, and a failed read counts as "not shown".
+
+#### When a security check did not complete
+
+One of these is enough:
+
+- `--fast` was given.
+- The source is a Model or a column of a Model. Its rules live on the base Tables.
+- The TML of the source's Table did not come back, or the column security rules could not be read.
+- The Table's joins could not be read, so the Tables to check are unknown.
+- The TML of a Table joined to the source's Table, or of a Table under one of its Models, did not come back.
+
+#### When the dependents list is incomplete
+
+One of these is enough:
+
+- ThoughtSpot's answer is not a list, or leaves out the source or a Model, View, Table or Set it was asked about. A Liveboard or Answer it leaves out is a warning only, since it may have been deleted.
+- An object has 5000 dependents or more, feedback not counted. That is the most the report asks for.
+- ThoughtSpot says it withheld dependents from this user.
+- The walk ended at `--depth` (3 levels by default) with a Model, View, Table, SQL View or Set still to follow. Liveboards and Answers have no dependents, so they do not count.
+- A request for dependents failed. It asks for up to 100 objects, and only those are missing. If ThoughtSpot does not answer at all, the walk stops there. A refused credential ends the command.
+- The TML of a Model or View did not come back, or came back in the older Worksheet format.
+- The dependents of a formula column or a SQL View could not be read.
+- The SQL View scan failed or was partial. The hits it did find are kept.
+- The column's name in the warehouse could not be read, so SQL Views were searched for its display name only.
+
+#### Finds that are not dependents
+
+These raise the verdict too:
+
+- A join between Tables on the column is `HIGH`. The report reads the source Table's own joins, and those other Tables declare to it.
+- A column of the same Table that takes its currency from the source column makes it at least `MEDIUM`.
+- A SQL View whose text names the column is at least `MEDIUM`. The scan looks for the display name and the warehouse name (`db_column_name`), and ignores case. It is a text match, so check each one: `warnings[]` names up to 20, and the "SQL views" row's `matches` holds them all.
+- Any other row with `found` above 0 is at least `LOW`. A custom action shown on every visualization counts only when it is also tied to a dependent.
+- A whole Table is at least `LOW`, because SQL Views are not searched for it. Its joins with other Tables are listed as a reason.
+
+#### What the report does not read
+
+Check these by hand. A warning says so with a `LOW`, `MEDIUM` or `HIGH` verdict on a column:
+
+- The formulas, filters and joins inside a View.
+- Uses of a Model column that has another name than the source column. Aliases, filters, alerts, business terms and the like are matched on the source column's own name.
+- Alerts that show the column without filtering on it.
+- What is built on a matching SQL View, past its direct dependents.
+
+A View, or a Model that renames the column, is itself a dependent, so none of these leads to `SAFE_TO_DROP`.
+
+#### Other limits
+
+- RLS on other Tables is read on the Tables joined to the source's Table, and on the Tables under its Models. A rule that reaches the column through more than one join, on a Table outside those, is not found. The "RLS rules" row says so in its `note`.
+- "Sets / Cohorts" is `checked: false` unless the source is a Set, because ThoughtSpot does not list the Sets built on a Model. `ts sets inventory` lists them.
+- "Sets / Cohorts", "Column-level sharing (ACLs)" and "Scheduled reports" are informational. They do not change the verdict.
+- The report covers the Org the profile signs in to. When the source's Table is published, other Orgs can use it unseen, so nothing found is `LOW` instead of `SAFE`. A warning gives the number of those Orgs with any verdict, once the Table's details were read.
+- One object that ThoughtSpot refuses makes it refuse the whole request (HTTP 400 or 404). When the refusal says which object does not exist, the report leaves that one out and asks for the rest. That takes at most one more request for each such object.
+- When the refusal does not say which object it is about, the report asks again in halves, with up to 200 further requests. That is the limit for the Model export, the neighbouring Tables, the SQL Views and the schedules. The alert check can run twice, so its limit is 400. What is still unread after that counts as not checked.
+- A Liveboard is taken as deleted, which is a warning only, when ThoughtSpot says so in one of two ways. Either code 10002 with a text that says it does not exist, or code 13003 with "Unable to find object corresponding to the guid" and its GUID. Code 10002 alone also covers other refusals.
+- Alerts are read for 10 Liveboards at a time, one request after the other, because ThoughtSpot exports the objects under them too. On one cluster 10 Liveboards took 7.6 seconds.
 
 Output schema: defined in code at `tools/ts-cli/ts_cli/report/schema.py` (the `DependentEntry` / `RiskTag` dataclasses).
 

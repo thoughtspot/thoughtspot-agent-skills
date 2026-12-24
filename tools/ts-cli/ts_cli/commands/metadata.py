@@ -345,6 +345,12 @@ _BUCKET_TO_TYPE = {
 }
 
 
+# The most dependents one answer holds per object. The API's own default is 50, and nothing in
+# the answer says when it cut a list. FEEDBACK entries are not counted. Checked live 2026-12-24:
+# 5000 is accepted, and an object with 354 dependents took no longer than at 50.
+DEPENDENTS_PER_OBJECT_LIMIT = 5000
+
+
 def _build_dependents_payload(guids: List[str], type_str: str) -> dict:
     """Build the request body for the v2 dependents query.
 
@@ -355,6 +361,7 @@ def _build_dependents_payload(guids: List[str], type_str: str) -> dict:
         "metadata":                  [{"identifier": g, "type": type_str} for g in guids],
         "include_dependent_objects": True,
         "dependent_object_version":  "V2",
+        "dependent_objects_record_size": DEPENDENTS_PER_OBJECT_LIMIT,
         "record_size":               -1,
         "record_offset":             0,
     }
