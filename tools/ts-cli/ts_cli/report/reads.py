@@ -20,14 +20,19 @@ EXPORT_PATH = "/api/rest/2.0/metadata/tml/export"
 MISSING = "missing from ThoughtSpot's answer"
 OBJECTS_PER_EXPORT = 50
 
-# One object ThoughtSpot refuses makes it refuse the whole request, so a refused batch is asked
-# for again in halves. This caps the requests one check spends on that, on top of its batches.
-MAX_SPLIT_REQUESTS = 50
+# One object ThoughtSpot refuses makes it refuse the whole request, with one of these statuses.
+# The rest is then asked for again: without the object, when the refusal says which one does not
+# exist, or else in halves. The first settles one object a request. The second is capped for each
+# check, on top of its batches: 29 refused among 108 in one request take up to 178.
+_REFUSED = (400, 404)
+MAX_SPLIT_REQUESTS = 200
 
-# How ThoughtSpot refuses an identifier that does not exist (HTTP 400). It gives the same code to
-# other refusals (i.e. "No accessible metadata objects found"), so the text has to say it too.
-_NOT_FOUND = re.compile(r"code\W{1,8}10002\b")
+# The two ways ThoughtSpot refuses an identifier that does not exist. It gives code 10002 to other
+# refusals too (i.e. "No accessible metadata objects found"), so the text has to say it as well.
+_CODE_10002 = re.compile(r"code\W{1,8}10002\b")
 _NOT_EXIST = re.compile(r"\bdoes(?:n\S{1,6}t| not) exist\b", re.IGNORECASE)
+_CODE_13003 = re.compile(r"code\W{1,8}13003\b")
+_UNABLE_TO_FIND = r"\bUnable to find object corresponding to the guid\s*:\s*"
 
 # Documents the report's probes cannot read: they look for a Model under `model:`.
 _UNREADABLE = {"worksheet": "exported in the older Worksheet format, which this report does not read",
@@ -73,10 +78,20 @@ def answer_list(resp) -> list:
     return body
 
 
-def names_missing_object(resp, guid: Optional[str] = None) -> bool:
-    """A refusal because an object does not exist. With `guid`, only when it names that one."""
-    text = (resp.text or "") if resp.status_code == 400 else ""
-    return bool(_NOT_FOUND.search(text) and _NOT_EXIST.search(text)) and (guid is None or guid in text)
+def says_missing_object(resp) -> bool:
+    """A refusal with code 10002 because an object does not exist, whether it names one or not.
+    Only proof about an object that was the only one asked for."""
+    text = (resp.text or "") if resp.status_code in _REFUSED else ""
+    return bool(_CODE_10002.search(text) and _NOT_EXIST.search(text))
+
+
+def names_missing_object(resp, guid: str) -> bool:
+    """A refusal, in either form, that says this object does not exist."""
+    text = (resp.text or "") if resp.status_code in _REFUSED else ""
+    named = rf"(?<![\w-]){re.escape(guid)}(?![\w-])"
+    if _CODE_13003.search(text):
+        return bool(re.search(_UNABLE_TO_FIND + named, text))
+    return says_missing_object(resp) and bool(re.search(named, text))
 
 
 def batches_of(guids: List[str], size: int = OBJECTS_PER_EXPORT) -> List[List[str]]:
@@ -87,42 +102,55 @@ def batches_of(guids: List[str], size: int = OBJECTS_PER_EXPORT) -> List[List[st
 class BatchRead:
     """What `read_batches` got."""
     answers: List[Tuple[List[str], list]] = field(default_factory=list)   # (asked, answer)
-    gone: Set[str] = field(default_factory=set)            # refused alone, as non-existent
+    gone: Set[str] = field(default_factory=set)            # refused as non-existent
     unread: Dict[str, str] = field(default_factory=dict)   # GUID -> why
 
 
 def read_batches(client, path: str, body_for: Callable[[List[str]], dict],
                  batches: Iterable[List[str]], is_gone: Callable[[Any, str], bool]) -> BatchRead:
-    """POST `body_for(guids)` for each batch. One refused with HTTP 400 is asked for again in
-    halves, down to single objects, within MAX_SPLIT_REQUESTS. Any other failure (sign-in,
-    server, network) would meet every request, so it ends the reading and leaves the rest unread.
-    `is_gone(response, guid)` tells whether an object refused on its own does not exist.
+    """POST `body_for(guids)` for each batch, one after the other. One refused with HTTP 400 or 404
+    is asked for again without the object it says does not exist, or else in halves, down to
+    single objects, within MAX_SPLIT_REQUESTS. Any other failure (sign-in, server, network) would
+    meet every request, so it ends the reading and leaves the rest unread.
+    `is_gone(response, guid)` tells whether an object that was refused on its own, or is named as
+    missing, does not exist. Otherwise it is unread.
     """
     out = BatchRead()
-    queue = deque((list(b), False) for b in batches if b)
-    splits = 0
+    queue = deque((list(batch), False) for batch in batches if batch)
+    halves = 0
     while queue:
-        guids, is_split = queue.popleft()
-        if is_split and splits >= MAX_SPLIT_REQUESTS:
+        guids, is_half = queue.popleft()
+        if is_half and halves >= MAX_SPLIT_REQUESTS:
             out.unread.update({g: f"not read within {MAX_SPLIT_REQUESTS} further requests"
                                for g in guids})
             continue
-        splits += is_split
+        halves += is_half
         resp, problem = _try(client, path, body_for(guids))
         if not problem:
             out.answers.append((guids, resp))
-        elif resp is None or resp.status_code != 400:
+        elif resp is None or resp.status_code not in _REFUSED:
             out.unread.update({g: problem for left in [guids] + [q[0] for q in queue]
                                for g in left})
             break
-        elif len(guids) > 1:
-            half = len(guids) // 2
-            queue.extend([(guids[:half], True), (guids[half:], True)])
-        elif is_gone(resp, guids[0]):
-            out.gone.add(guids[0])
         else:
-            out.unread[guids[0]] = without_guid(problem, guids[0])
+            queue.extend(_after_refusal(out, guids, resp, problem, is_gone))
     return out
+
+
+def _after_refusal(out: BatchRead, guids: List[str], resp, problem: str, is_gone) -> List[tuple]:
+    """What to ask for next, as `(GUIDs, whether they are a half)`. Puts the object that caused the
+    refusal in `out`: the only one asked for, or the only one that the refusal names as missing."""
+    causes = guids if len(guids) == 1 else [g for g in guids if names_missing_object(resp, g)]
+    if len(causes) != 1:
+        half = len(guids) // 2
+        return [(guids[:half], True), (guids[half:], True)]
+    cause = causes[0]
+    if is_gone(resp, cause):
+        out.gone.add(cause)
+    else:
+        out.unread[cause] = without_guid(problem, cause)
+    rest = [g for g in guids if g != cause]
+    return [(rest, False)] if rest else []
 
 
 def _try(client, path: str, body: dict) -> Tuple[Any, Optional[str]]:

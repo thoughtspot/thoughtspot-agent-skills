@@ -17,7 +17,7 @@ Skill-level changes are tracked in each skill's own `## Changelog` section.
 - perf: the report's SQL View scan lists SQL Views only, not every object in the Org. That listing was most of the time of a report on a large cluster
 - fix: `ts metadata report`, `ts metadata dependents` and `ts publish` expansion ask for up to 5000 dependents per object. ThoughtSpot returned 50 and did not say so
 - fix: `ts audit run`, `ts migrate`, `ts aggregate signatures` and the lookup of what uses a Set send the same request. On an object with more than 50 dependents they now see, and export, more
-- fix: one deleted Liveboard no longer leaves the alerts of every other Liveboard unread in the report
+- fix: deleted Liveboards no longer leave the alerts of the others unread in the report. ThoughtSpot refuses them in two ways, and the report reads both. It exports 10 Liveboards at a time, since larger alert exports could time out
 - fix: a Model with no Spotter feedback no longer leaves the report's "Business terms / AI memory" row unchecked. An answer that cannot be read does
 - fix: ts-convert-from-dbt 1.1.5 stops on an `UNVERIFIED` report before a resync, as it does on `STOP`
 - chore: bump ts-cli to v0.232.1

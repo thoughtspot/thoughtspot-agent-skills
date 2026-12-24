@@ -16,12 +16,12 @@ import random
 
 from ts_cli.report.wording import COLUMN_LIMITS
 
-from report_estate import RLS, Estate, asked, report, rls_through
+from report_estate import DOES_NOT_EXIST, RLS, UNABLE_TO_FIND, Estate, asked, report, rls_through
 
 ESTATES = int(os.environ.get("REPORT_RANDOM_ESTATES", "400"))
 CONTENT = ("Answer", "Liveboard")
 RANK = {"SAFE": 0, "LOW": 1, "MEDIUM": 2, "HIGH": 3, "UNVERIFIED": 4, "STOP": 4}
-HOWS = (400, 401, 403, 500, "network", "shape", "silent")
+HOWS = (400, 401, 403, 404, 500, "network", "shape", "silent")
 STEPS = ("tml", "schedules", "sql list", "sql export", "csr", "actions", "dependents",
          "details", "neighbours", "session",
          # Twice, since many estates have no Model or Liveboard to ask about.
@@ -52,6 +52,8 @@ def make(rng) -> Estate:
             if kind not in CONTENT:
                 above.append(guid)
         layer = above or layer
+    for i in range(rng.choice((0,) * 8 + (12, 30))):    # more than one alert export holds
+        e.add(f"b{i}", "Liveboard", [rng.choice(layer)], name=f"Board {i}")
     if used and rng.random() < 0.15:
         e.add("fb", "Feedback", ["c"])
     for i in range(rng.choice((0, 0, 1, 3, 12))):
@@ -115,15 +117,20 @@ def spoil(e, rng) -> Estate:
         fault = rng.choice(("unlisted", "hidden", "contradicted", "locked", "absent", "refused",
                             "ghost", *["step"] * 6))
         if fault == "ghost":
-            e.ghosts.update(rng.sample(boards, min(len(boards), rng.randint(1, 2))))
+            # Up to all of them, listed among the dependents or not, in either form.
+            gone = rng.sample(boards, rng.randint(0, len(boards)))
+            half = rng.randint(0, len(gone))
+            e.ghosts.update(gone[:half])
+            e.vanished.update(gone[half:])
         elif fault == "step":
             step, how = rng.choice(STEPS), rng.choice(HOWS)
             if (step, how) != ("dependents", 401):      # that ends the command
                 e.breaks(step, how, *([guid] if rng.random() < 0.2 else []))
         elif fault == "refused":
             guid = rng.choice(exported)
-            e.refused[guid] = rng.choice(("No accessible metadata objects found",
-                                          f"Specified identifier doesn't exist {guid}"))
+            e.refused[guid] = rng.choice((
+                "No accessible metadata objects found", DOES_NOT_EXIST.format(guid),
+                UNABLE_TO_FIND.format(guid), UNABLE_TO_FIND.format("another")))
         else:
             getattr(e, fault).add(guid)
             if fault == "hidden" and e.users(guid):
@@ -172,7 +179,8 @@ def incomplete(e) -> tuple:
         step, _, guid = fault.partition(":")
         if step in ("tml", "neighbours") and ({guid} if guid else asked_of(e, step)) <= e.given:
             continue        # refused, but a Model over the same Table brought it
-        if step == "alerts" and "doesn't exist" in e.refused.get(guid, ""):
+        if step == "alerts" and e.refused.get(guid) in (DOES_NOT_EXIST.format(guid),
+                                                        UNABLE_TO_FIND.format(guid)):
             continue        # ThoughtSpot says the Liveboard is gone
         if step == "schedules" or (step == "dependents" and e.kind.get(guid) in CONTENT
                                    and guid in e.unlisted):

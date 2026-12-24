@@ -9,7 +9,8 @@ from __future__ import annotations
 import pytest
 
 from report_estate import (
-    RLS, asked, column_estate, refusal, report, row, verdict, why,
+    DOES_NOT_EXIST, RLS, UNABLE_TO_FIND, asked, column_estate, refusal, refused_with, report, row,
+    verdict, why,
 )
 
 from ts_cli.report.wording import COLUMN_LIMITS
@@ -291,17 +292,18 @@ class TestModelsAndViews:
              "edoc": None}])
         assert verdict(report(e)) == LOW
 
-    def test_a_refused_model_costs_only_itself_and_is_named(self):
+    @pytest.mark.parametrize("text", [DOES_NOT_EXIST, UNABLE_TO_FIND])
+    def test_a_refused_model_costs_only_itself_and_is_named(self, text):
         e = column_estate()
         for i in range(10):
             e.add(f"m{i}", "Model", ["c"], name=f"Model {i}")
         e.tml["m7"] = {"filters": [{"column": ["REGION"]}]}
-        e.refused["m3"] = "Specified identifier doesn't exist m3"
+        e.refused["m3"] = text.format("m3")
         out = report(e)
         assert verdict(out) == DEPENDENTS
         assert row(out, "RLS rules")["checked"] is True
         assert row(out, "Model-level filters")["found"] == 1
-        assert warned(out, "'Model 3' (m3)", "doesn't exist")
+        assert warned(out, "'Model 3' (m3)", text.split(" {}")[0])
         assert not warned(out, "'Model 4'")
 
     def test_a_refused_source_table_costs_only_its_own_rows(self):
@@ -388,14 +390,15 @@ class TestSqlViews:
         assert len(row(out, "SQL views")["matches"]) == 35
         assert warned(out, "'View 19' (q19) and 15 more")
 
-    @pytest.mark.parametrize("fault", ["locked", "absent", "refused"])
+    @pytest.mark.parametrize("fault", ["locked", "absent", DOES_NOT_EXIST, UNABLE_TO_FIND])
     def test_an_unread_view_is_named(self, fault):
         e = self.two()
-        if fault == "refused":
-            e.refused["q2"] = "Specified identifier doesn't exist q2"
+        if "{}" in fault:
+            e.refused["q2"] = fault.format("q2")
         else:
             getattr(e, fault).add("q2")
         assert warned(report(e), "SQL views", "'Other' (q2)")
+        assert len(asked(e, "sql export")) == (2 if "{}" in fault else 1)   # then without it
 
     def test_one_failed_batch_keeps_the_hits_of_the_others(self):
         e = column_estate()
@@ -415,9 +418,10 @@ class TestAlerts:
             e.add(f"lb{i}", "Liveboard", ["c"], name=f"Board {i}")
         return e
 
-    def test_a_deleted_liveboard_costs_only_itself(self):
+    @pytest.mark.parametrize("form", ["ghosts", "vanished"])
+    def test_a_deleted_liveboard_costs_only_itself(self, form):
         e = self.boards(8)
-        e.ghosts.add("lb3")
+        getattr(e, form).add("lb3")
         e.alerts["lb6"] = ["REGION"]
         out = report(e)
         assert row(out, "Monitor alerts") == {"type": "Monitor alerts", "checked": True, "found": 1}
@@ -426,12 +430,50 @@ class TestAlerts:
         assert warned(out, "may have been deleted", "'Board 3' (lb3)")
 
     def test_liveboards_the_walk_missed_are_asked_for_on_their_own(self):
-        """So six deleted among many cost a few requests, not a search for each."""
+        """So the six deleted ones refuse no request for the others."""
         e = self.boards(200)
         e.ghosts.update(f"lb{i}" for i in range(0, 180, 30))
         out = report(e)
         assert row(out, "Monitor alerts")["checked"] is True
-        assert len(asked(e, "alerts")) == 15        # 194 by 50s, then 11 to split the six
+        batches = asked(e, "alerts")
+        assert len(batches) == 26                   # 194 by 10s, then one for each of the six
+        assert all(e.ghosts >= set(batch) for batch in batches if e.ghosts & set(batch))
+
+    @pytest.mark.parametrize("missed", [False, True])
+    def test_liveboards_are_exported_ten_at_a_time(self, missed):
+        """Fifty with their associated objects take longer than the client waits for an answer."""
+        e = self.boards(25)
+        if missed:
+            e.unlisted.update(f"lb{i}" for i in range(25))
+        report(e)
+        assert [len(batch) for batch in asked(e, "alerts")] == [10, 10, 5]
+
+    @pytest.mark.parametrize("form", ["ghosts", "vanished"])
+    @pytest.mark.parametrize("count,gone", [(60, range(0, 60, 4)), (60, range(20, 35)),
+                                            (108, range(1, 108, 4)), (108, range(29))])
+    def test_many_deleted_liveboards_leave_no_other_unread(self, form, count, gone):
+        e = self.boards(count)
+        deleted = {f"lb{i}" for i in gone}
+        getattr(e, form).update(deleted)
+        kept = next(g for g in e.kind if g.startswith("lb") and g not in deleted)
+        e.alerts[kept] = ["REGION"]
+        out = report(e)
+        assert row(out, "Monitor alerts") == {"type": "Monitor alerts", "checked": True, "found": 1}
+        assert row(out, "Scheduled reports")["checked"] is True
+        assert verdict(out) == LOW
+        assert warned(out, "may have been deleted")
+        assert len(asked(e, "alerts")) <= -(-count // 10) + 1 + len(deleted)
+        assert len(asked(e, "schedules")) == 1      # they are known to be gone by then
+
+    def test_the_second_form_for_an_object_we_did_not_ask_for_is_unread(self):
+        """An object under the Liveboard is gone, not the Liveboard: it may hold alerts."""
+        e = self.boards(12)
+        e.refused["lb3"] = "Unable to find object corresponding to the guid : t9"
+        out = report(e)
+        assert row(out, "Monitor alerts")["checked"] is False
+        assert verdict(out) == DEPENDENTS
+        assert warned(out, "Monitor", "'Board 3' (lb3)") and not warned(out, "'Board 4'")
+        assert not warned(out, "deleted")
 
     @pytest.mark.parametrize("fault", ["locked", "absent"])
     def test_an_unread_liveboard_blocks_low(self, fault):
@@ -505,8 +547,36 @@ class TestAlerts:
         from ts_cli.report.reads import MAX_SPLIT_REQUESTS
         e = self.boards(200).breaks("alerts", 400)
         out = report(e)
-        assert len(asked(e, "alerts")) == 4 + MAX_SPLIT_REQUESTS      # 50 Liveboards a request
+        assert len(asked(e, "alerts")) == 20 + MAX_SPLIT_REQUESTS     # 10 Liveboards a request
         assert verdict(out) == DEPENDENTS
+
+    def test_a_schedules_search_without_access_is_unread_not_deleted(self):
+        e = self.boards(4)
+        e._schedules = lambda a, b: (400, {"error": {"message": {"debug": {
+            "code": 10023, "debug": "Logged In User doesn't have access to of type "
+                                    "PINBOARD_ANSWER_BOOK"}}}})
+        out = report(e)
+        assert row(out, "Scheduled reports")["checked"] is False
+        assert warned(out, "Scheduled reports", "access", "'Board 1' (lb1)")
+        assert not warned(out, "deleted")
+        assert verdict(out) == LOW                  # that row is informational
+
+    @pytest.mark.parametrize("named,checked", [("lb1", True), ("t9", False)])
+    def test_a_schedules_search_that_names_what_is_missing(self, named, checked):
+        """Not seen live. Another object's GUID says nothing about the Liveboard."""
+        e = self.boards(4)
+        real = e._schedules
+        e._schedules = lambda a, b: (refused_with(UNABLE_TO_FIND.format(named)) if "lb1" in a
+                                     else real(a, b))
+        out = report(e)
+        assert row(out, "Scheduled reports")["checked"] is checked
+        assert warned(out, "deleted", "'Board 1' (lb1)") is checked
+
+    def test_schedules_are_all_read_when_the_alerts_could_not_tell_what_is_deleted(self):
+        """The schedules search does not name the deleted one, so it is found by halves."""
+        e = self.boards(108).breaks("alerts", 500)
+        e.vanished.update(f"lb{i * 108 // 29}" for i in range(29))
+        assert row(report(e), "Scheduled reports")["checked"] is True
 
     def test_schedules_never_change_the_verdict(self):
         out = report(self.boards(4).breaks("schedules", 500))

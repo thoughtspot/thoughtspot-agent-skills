@@ -19,7 +19,7 @@ from typing import Dict, Iterable, List, Optional, Set, Tuple
 from ts_cli.client import ThoughtSpotClient
 from ts_cli.date_formats import yaml_text
 from .reads import (EXPORT_PATH, PartialRead, answer_list, batches_of, names_missing_object,
-                    object_type, read_batches, read_export)
+                    object_type, read_batches, read_export, says_missing_object)
 from .walker import _PROBE_ERRORS, WalkRecord, _probe_error_text, fetch_level
 from .wording import by_reason, refusal
 
@@ -293,6 +293,10 @@ def fetch_sql_view_hits(client: ThoughtSpotClient, physical_column: str,
 _HOLDS_NO_ALERT = ("table", "logical_table", "model", "logical_model", "worksheet", "view",
                    "sql_view", "answer", "cohort", "column_alias")
 
+# Measured on one cluster, with their associated objects: 5 Liveboards export in 2.5 s, 10 in
+# 7.6 s, and 50 in more than the 60 s the client waits.
+LIVEBOARDS_PER_EXPORT = 10
+
 
 @dataclass
 class AlertRead:
@@ -302,14 +306,18 @@ class AlertRead:
     failed: List[str] = field(default_factory=list)        # why other items that may hold alerts failed
 
 
+def _suspects_apart(guids: Iterable[str], suspects: Iterable[str]) -> List[List[str]]:
+    """The GUIDs in two groups. `suspects` are those that may no longer exist: they are asked for
+    on their own, because one deleted Liveboard makes ThoughtSpot refuse all those with it."""
+    guids, suspects = list(guids), set(suspects)
+    return [[g for g in guids if g not in suspects], [g for g in guids if g in suspects]]
+
+
 def fetch_alert_documents(client: ThoughtSpotClient, liveboard_guids: List[str],
                           suspects: Iterable[str] = ()) -> AlertRead:
-    """The TML of every alert on these Liveboards, read OBJECTS_PER_EXPORT at a time. `suspects` are
-    those that may no longer exist: they go in a request of their own, because one deleted
-    Liveboard makes ThoughtSpot refuse all those asked for with it."""
-    suspects = set(suspects)
-    batches = batches_of([g for g in liveboard_guids if g not in suspects])
-    batches.append([g for g in liveboard_guids if g in suspects])
+    """The TML of every alert on these Liveboards, read LIVEBOARDS_PER_EXPORT at a time."""
+    batches = [batch for group in _suspects_apart(liveboard_guids, suspects)
+               for batch in batches_of(group, LIVEBOARDS_PER_EXPORT)]
     got = read_batches(client, EXPORT_PATH, lambda batch: {
         "metadata": [{"identifier": g, "type": "LIVEBOARD"} for g in batch],
         "export_associated": True,
@@ -354,18 +362,18 @@ def fetch_scheduled_reports(client: ThoughtSpotClient, liveboard_guids: Iterable
     Informational only — the schedule keeps running; delivered output will be
     missing data once the column is actually removed.
 
-    `suspects` as in `fetch_alert_documents`; a Liveboard that does not exist is added to `gone`.
+    `suspects` as in `_suspects_apart`; a Liveboard that does not exist is added to `gone`.
     Raises PartialRead with the hits of the others when some could not be read; `names` (GUID ->
     name) is for naming them.
     """
-    guids, suspects = list(liveboard_guids), set(suspects)
+    guids = list(liveboard_guids)
     got = read_batches(client, "/api/rest/2.0/schedules/search", lambda batch: {
         "metadata": [{"identifier": g, "type": "LIVEBOARD"} for g in batch],
         "record_size": -1,
         "record_offset": 0,
-    }, [[g for g in guids if g not in suspects], [g for g in guids if g in suspects]],
-        # This search does not name the Liveboard, but it was the only one asked for.
-        is_gone=lambda resp, _guid: names_missing_object(resp))
+    }, _suspects_apart(guids, suspects),
+        # This search does not name the Liveboard, but then it was the only one asked for.
+        is_gone=lambda resp, guid: names_missing_object(resp, guid) or says_missing_object(resp))
     if gone is not None:
         gone.update(got.gone)
     hits = []

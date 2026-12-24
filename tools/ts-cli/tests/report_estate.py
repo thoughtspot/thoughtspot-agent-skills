@@ -46,10 +46,19 @@ def refusal(text: str) -> dict:
     return {"error": {"message": {"debug": {"code": 10002, "debug": text}}}}
 
 
-def _missing(guid: Optional[str]) -> dict:
-    """The refusal for a GUID that no longer exists. The schedules search does not name it."""
-    return refusal(f"Specified identifier doesn't exist {guid}" if guid
-                   else "Specified metadata doesn't exist.")
+def not_found(text: str) -> dict:
+    """ThoughtSpot's other refusal, sent with HTTP 404: the text is a JSON list in a string."""
+    return {"error": {"message": {"debug": {"code": 13003, "debug": json.dumps([text, ""])}}}}
+
+
+# The two texts of a TML export for a GUID that does not exist.
+DOES_NOT_EXIST = "Specified identifier doesn't exist {}"
+UNABLE_TO_FIND = "Unable to find object corresponding to the guid : {}"
+
+
+def refused_with(text: str) -> tuple:
+    """`(status, body)` of a refusal, in the form that goes with its text."""
+    return (404, not_found(text)) if text.startswith("Unable to find") else (400, refusal(text))
 
 
 def as_yaml(doc: dict) -> str:
@@ -86,6 +95,8 @@ class Estate:
         self.locked: Set[str] = set()       # an error item in place of its TML
         self.absent: Set[str] = set()       # left out of a TML export
         self.ghosts: Set[str] = set()       # listed, but gone: refuses any batch it is in
+        self.vanished: Set[str] = set()     # as ghosts in ThoughtSpot's other form (404, code
+        #                                     13003), and the dependents answer still holds it
         self.broken: Dict[str, object] = {}         # step -> HTTP status, "network", "shape" or "silent"
         self.broken_for: Dict[str, Set[str]] = {}   # step -> only when one of these is asked for
         self.fired: Set[str] = set()
@@ -187,13 +198,16 @@ class Estate:
             if how == "shape":
                 return 200, {"unexpected": True}
             return how, {"error": {"message": {"debug": {"code": 10000, "debug": "refused"}}}}
-        if step in ("alerts", "schedules") and self.ghosts & set(asked):
-            ghost = sorted(self.ghosts & set(asked))[0]
-            return 400, _missing(ghost if step == "alerts" else None)
+        if step in ("alerts", "schedules") and (self.ghosts | self.vanished) & set(asked):
+            gone = sorted((self.ghosts | self.vanished) & set(asked))[0]
+            if step == "schedules":         # it does not name the Liveboard
+                return 400, refusal("Specified metadata doesn't exist.")
+            return refused_with((UNABLE_TO_FIND if gone in self.vanished else DOES_NOT_EXIST)
+                                .format(gone))
         if step in ("tml", "neighbours", "sql export", "alerts") and set(self.refused) & set(asked):
             guid = sorted(set(self.refused) & set(asked))[0]
             self.fired.add(f"{step}:{guid}")
-            return 400, refusal(self.refused[guid])
+            return refused_with(self.refused[guid])
         return getattr(self, "_" + step.replace(" ", "_"))(asked, body)
 
     # ---- Answers ----

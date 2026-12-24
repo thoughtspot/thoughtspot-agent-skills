@@ -438,8 +438,10 @@ A View, or a Model that renames the column, is itself a dependent, so none of th
 - "Sets / Cohorts" is `checked: false` unless the source is a Set, because ThoughtSpot does not list the Sets built on a Model. `ts sets inventory` lists them.
 - "Sets / Cohorts", "Column-level sharing (ACLs)" and "Scheduled reports" are informational. They do not change the verdict.
 - The report covers the Org the profile signs in to.
-- One object that ThoughtSpot refuses makes it refuse the whole request (HTTP 400). The report then asks again in halves, with up to 50 further requests. That is the limit for the Model export, the neighbouring Tables, the SQL Views and the schedules. The alert check can run twice, so its limit is 100. What is still unread after that counts as not checked.
-- A Liveboard is taken as deleted, which is a warning only, when ThoughtSpot refuses it with code 10002 and says it does not exist. The code alone also covers other refusals.
+- One object that ThoughtSpot refuses makes it refuse the whole request (HTTP 400 or 404). When the refusal says which object does not exist, the report leaves that one out and asks for the rest. That takes at most one more request for each such object.
+- When the refusal does not say which object it is about, the report asks again in halves, with up to 200 further requests. That is the limit for the Model export, the neighbouring Tables, the SQL Views and the schedules. The alert check can run twice, so its limit is 400. What is still unread after that counts as not checked.
+- A Liveboard is taken as deleted, which is a warning only, when ThoughtSpot says so in one of two ways. Either code 10002 with a text that says it does not exist, or code 13003 with "Unable to find object corresponding to the guid" and its GUID. Code 10002 alone also covers other refusals.
+- Alerts are read for 10 Liveboards at a time, one request after the other, because ThoughtSpot exports the objects under them too. On one cluster 10 Liveboards took 7.6 seconds.
 
 Output schema: defined in code at `tools/ts-cli/ts_cli/report/schema.py` (the `DependentEntry` / `RiskTag` dataclasses).
 

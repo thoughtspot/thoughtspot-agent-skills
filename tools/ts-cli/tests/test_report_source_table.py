@@ -10,7 +10,9 @@ import pytest
 
 from ts_cli.report.source_table import table_joins
 
-from report_estate import RLS, asked, column_estate, report, rls_through, row, verdict, why
+from report_estate import (
+    DOES_NOT_EXIST, RLS, UNABLE_TO_FIND, asked, column_estate, report, rls_through, row, verdict, why,
+)
 from test_report_safe_verdict import (
     DEPENDENTS, LOW, MEDIUM, SAFE, SECURITY, STOP, warned, with_model,
 )
@@ -329,11 +331,11 @@ class TestRlsOnAnotherTable:
         assert verdict(report(e)) == STOP
 
     @pytest.mark.parametrize("source", ["c", "t"])
-    @pytest.mark.parametrize("fault", ["locked", "absent", "refused"])
+    @pytest.mark.parametrize("fault", ["locked", "absent", DOES_NOT_EXIST, UNABLE_TO_FIND])
     def test_an_unread_neighbour_leaves_security_unverified(self, fault, source):
         e = two_tables().join("j", "n", "t", ("nr", "d"))
-        if fault == "refused":
-            e.refused["n"] = "Specified identifier doesn't exist n"
+        if "{}" in fault:
+            e.refused["n"] = fault.format("n")
         else:
             getattr(e, fault).add("n")
         out = report(e, source)
