@@ -242,33 +242,20 @@ The control panel remembers each decision, with both the source's and ThoughtSpo
 
 ### Import
 
-The skill imports after review, in this order:
+The skill imports after review.
+Phase 1 does it this way for Databricks: `ts semantic backup` exports the Model again and stops if it changed since the merge read it. Then the merge runs again and shows a new report. Otherwise the command keeps that export as the backup and marks the last-sync record. Then the Model is imported through the lint gate. A restore puts back the Model only.
 
-1. **Check and back up** with `ts semantic backup`. It exports the Model again and compares it with the export the merge read. If ThoughtSpot changed since the merge, it imports nothing: merge again, show the new report, and start again at step 1. Otherwise it keeps the export as the backup and marks the last-sync record "import attempted" (see "Last-sync store"). When the sync writes reference questions, also read and back up the feedback object, as below. For dbt, take the backup before `generate-sync-tml` runs, and keep it until an import succeeds. If this step fails, stop.
-2. **Import** the Tables, then the Model, through the existing lint gate.
-3. **Write the reference questions,** only if they changed: read the feedback object again, just before importing it, and import that read with the merged reference questions in place of the source's.
-4. **If step 2 or 3 fails,** restore the TML and the feedback object from the backup. The record keeps its mark, so the next merge is two-way and warns.
+Later phases write more: Tables, SQL Views and the feedback object.
+Each phase's plan sets its exact steps, and its review checks them against these requirements:
 
-The store is written only when every step succeeds, and the new record carries no mark.
-
-**Feedback.** Importing Feedback TML replaces every entry on the Model, and the API has no append.
-So step 3 imports the whole collection. Business terms and users' own entries go back unchanged, as `ts-object-model-coach` does.
-Step 3 reads again rather than reusing step 1's read, so an entry a user adds during the import is kept.
-If a reference question the merge decided has changed in ThoughtSpot since the merge read it, step 3 stops and restores.
-
-A read counts only when it is certain:
-
-- Read the feedback by exporting the Model's GUID as type `FEEDBACK`.
-- Entries, or a 400 with code 10002 (the Model has no feedback), are the only answers that count.
-- Any other answer is unknown, and the sync stops before it writes anything. The cascade code makes the same split (`tools/ts-cli/ts_cli/dependency/cascade.py`).
-- Do not find the feedback object through the Model's dependents. A live probe saw that lookup miss a Model's feedback (`ts-dependency-manager` open items), and a missed read would delete every entry.
-
-Two things are not yet known. Does one user's export include other users' private (`USER`) entries? And does re-importing an entry keep its author?
-Phase 2 settles both with a live probe with two users, before any sync writes feedback.
-If either fails, the sync reports reference questions and writes none.
-
-For dbt, a failed import restores the backup taken before `generate-sync-tml`, even after a re-merge: a backup taken later already holds the native sync's rewrite.
-That restore also drops any ThoughtSpot edit made since that backup, the one that caused the re-merge included, and the report says so.
+- **Nothing changes unseen.** Every object the import writes is checked, just before it is written, against what the merge read. If it changed, the sync merges again and shows the new report.
+- **Everything written is backed up first.** A restore writes back only the objects the sync wrote. It never overwrites a change made since the backup without telling the user. A restore that would change the Spotter setting asks first, as phase 1's does.
+- **No feedback entry is lost.** Importing Feedback TML replaces every entry on the Model, and the API has no append. So the sync writes the whole collection, as read just before the write: business terms and users' own entries unchanged, the merged reference questions in place of the source's.
+- **An uncertain read writes no reference questions.** A feedback read counts only when it returns entries, or the answer for a Model with none: a 400 whose message says no accessible metadata objects were found. The code alone (10002) is not enough, since ThoughtSpot returns it for other errors too. Any other answer is unknown: the sync writes no reference questions and lists them in the report, and the rest of the sync goes ahead. `tools/ts-cli/ts_cli/dependency/cascade.py` makes this split today.
+- **The feedback is never found through the Model's dependents.** A live probe saw that lookup miss a Model's feedback (`ts-dependency-manager` open items), and a missed read would delete every entry. Read it by exporting the Model's GUID as type `FEEDBACK`.
+- **Private entries are proven first.** Two things are not yet known. Does one user's export include other users' private (`USER`) entries? And does re-importing an entry keep its author? Phase 2 settles both with a live probe with two users, before any sync writes feedback. If either fails, the sync reports reference questions and writes none.
+- **The base moves only on success.** The record is marked "import attempted" before the first write, and a new record is written only when every write succeeds (see "Last-sync store").
+- **dbt keeps the three-way merge.** Its native sync writes the Tables before the merge can run (risk 1). Phase 3 designs its backup, Tables included, and its mark so that the merge still reads an unmarked base. If a failed import restores a backup taken before the native sync, any ThoughtSpot edit made since that backup is lost, and the report says so.
 
 ### What a source can supply
 
@@ -289,7 +276,7 @@ A property the source cannot express is never touched in modes b and c, whatever
 | Model `join_progressive` | Yes | Yes | No | Yes |
 | Display name, description, synonyms | Yes | Yes | Yes | Yes |
 | `ai_context` | No | No | Yes (`ts_ai_context`) | Yes |
-| Spotter instructions | First build only (`ai_sql_generation`) | No | No | First build only |
+| Spotter instructions | No (parsed, not yet written: BL-030) | No | No | First build only |
 | Hidden, format | No | No | Yes (`ts_*` tags) | No |
 | Additive, calendar, attribution dimension, index priority, SpotIQ preference, geo | No | No | Yes (`ts_*` tags) | No |
 | Index type | `DONT_INDEX` on formula measures and private columns | `DONT_INDEX` on formula measures | Yes (`ts_*` tags) | `DONT_INDEX` on measures and date, date-time and time columns |
@@ -324,7 +311,8 @@ For items and for properties the source does not supply:
 | Property the source does not supply, of those the merge compares | Cleared, after the user confirms the list | Kept | Kept |
 | Any other property (i.e. a column's `custom_order`, the Model's parameters, `is_bypass_rls`) | Kept, no row | Kept, no row | Kept, no row |
 
-The merge compares every property some source supplies, as listed in the table above, so each phase adds its source's properties.
+Each source has its own compare set: the properties its supplies list holds, plus those phase 1 compares for it.
+A new source never adds to another source's set, so mode a never clears a property that only another source supplies (i.e. dbt's RLS rules or `calendar` on a Databricks Model).
 Phase 1, which serves Databricks, compares:
 
 - each item's display name, description, synonyms, column type, aggregation, index type, hidden, `ai_context`, format and currency;
@@ -332,7 +320,7 @@ Phase 1, which serves Databricks, compares:
 - a join's condition, type and cardinality;
 - the Model's description, filters and `join_progressive`.
 
-Phase 2 adds Snowflake's reference questions. Phase 3 adds dbt's other column properties (additive, calendar and the rest), and the Table properties it merges: data type and RLS rules.
+Snowflake's set adds its reference questions (phase 2). dbt's adds its other column properties (additive, calendar and the rest) and the Table properties it merges: data type and RLS rules (phase 3).
 
 Reference questions follow these item rules for every source, so a reference question added in ThoughtSpot is an item only in ThoughtSpot, and modes b and c keep it.
 
@@ -375,6 +363,9 @@ It stops if anything depends on the item: Answers, Liveboards, Views, Sets or Sp
 If the check cannot run, the item is kept.
 Joins are the exception: nothing reports what uses a join, so a removed join is listed as "not checked". The user keeps it with an override, or accepts that an Answer using its path can fail. A join check waits until ThoughtSpot can report what uses a join.
 
+The default is mode b, decided on 2026-12-04: the source is the truth for what it defines, and every other ThoughtSpot edit is kept.
+Modes a and c are explicit choices.
+
 #### Phase 1 differs
 
 Phase 1 (PR #804) does not yet do all of the above. Each gap closes in the phase named:
@@ -386,9 +377,8 @@ Phase 1 (PR #804) does not yet do all of the above. Each gap closes in the phase
 | Without a base, reads an absent ThoughtSpot key as no value, not the default. So mode c can hide a column ThoughtSpot shows, or change a measure's default SUM, with no "Needs a decision" row | Phase 2 |
 | Does not check `ai_context` length after the merge | Phase 2 |
 | Remembers no decisions: an override is given again on each run | Phase 2, with the control panel |
+| Holds one compare set for every source | Phase 2, before a second source uses the engine |
 
-The default is mode b, decided on 2026-12-04: the source is the truth for what it defines, and every other ThoughtSpot edit is kept.
-Modes a and c are explicit choices.
 
 ### Last-sync store
 
@@ -402,10 +392,10 @@ For the proof of concept it is a local file per Model: `~/.claude/semantic-sync/
 It can hold dbt's RLS rules, so it is written readable by its owner only.
 A lost file degrades the next sync to two-way; it never blocks it.
 A record older than the Model is worse than none: the next merge would read the last import as ThoughtSpot's own edits.
-So `ts semantic backup`, run just before every update import, marks the record "import attempted", and the record written after a successful import carries no mark.
+So the sync marks the record "import attempted" before its first write (in phase 1, `ts semantic backup` does it), and the record written after a successful import carries no mark.
 A marked record is never the base: the merge is two-way, and warns.
 The merge itself marks nothing, so a rerun, an override or a sync stopped before its import keeps the base.
-A restore runs `ts semantic backup` too, so the record stays marked until the next successful import.
+In phase 1 a restore runs `ts semantic backup` too, so the record stays marked until the next successful import.
 The mark is local too, so a sync run from another machine is not detected; the server-side store recommended below would fix that.
 
 For the product, we recommend ThoughtSpot stores the last-synced version with the object, server-side.
@@ -479,15 +469,15 @@ Each phase is its own pull request and leaves the skills working.
 - The change report's and control panel's exact layout, following the existing report templates.
 - How each converter emits the common verdict field and its supplies list.
 - Which test cluster and profiles the live checks use.
-- Reuse what exists: the Spotter instruction get (`tools/ts-cli/ts_cli/audit/context.py`), the feedback read's none-or-unknown split (`tools/ts-cli/ts_cli/dependency/cascade.py`), and `ts semantic backup`, whose restore puts back the Model only today; later phases extend it to the Tables and the feedback object. Retire `ts snowflake diff` once the engine replaces it.
+- Reuse what exists: the Spotter instruction get (`tools/ts-cli/ts_cli/audit/context.py`), the feedback read's none-or-unknown split (`tools/ts-cli/ts_cli/dependency/cascade.py`), and `ts semantic backup`, which checks and backs up the Model only today; phase 2 extends it to the feedback object and phase 3 to the Tables. Retire `ts snowflake diff` once the engine replaces it.
 
 ## Appendix: how we know it works
 
 - **Offline:** engine tests from small TML fixtures, one scenario per row of the two mode tables, each run in all three modes, with and without a base. I.e. a Model with a renamed column, an added synonym, an `ai_context`, and a ThoughtSpot-only formula, resynced from a source that changed one description and removed one column.
 - **Missing values:** each missing form (null, empty string, empty list) on each side; an absent key on each side, read as the rules above say; zero and `false`.
 - **Keys:** a role-played dimension with two aliases of one Table, whose columns must keep their own descriptions.
-- **Import:** a Model filter added in the source; an edit made in ThoughtSpot during review; a failed Model import, which must restore the TML and the feedback object and leave the record marked; for dbt, a failed import after a re-merge, which must restore the first backup.
-- **Feedback:** a resync that changes one reference question, after which every business term and user entry must still be there with its access and author, read as a second user too; an entry added between the two reads, which must survive; a feedback read that returns neither entries nor code 10002, which must stop the sync before it writes anything.
+- **Import:** a Model filter added in the source; an edit made in ThoughtSpot during review; a failed Model import, which must restore the Model, leave the feedback object as it is and leave the record marked; a Table edited in ThoughtSpot after the merge read it, which must stop the import; for dbt, a resync that still merges three ways.
+- **Feedback:** a resync that changes one reference question, after which every business term and user entry must still be there with its access and author, read as a second user too; an entry added after the merge read the feedback, which must survive both a successful import and a failed one; a 400 with code 10002 whose message is not the no-feedback one, and any other answer that is neither entries nor that, after which no reference question is written and the Model still imports.
 - **Objects beside the Model:** a Snowflake verified query changed in the source; a Databricks SQL View whose query changed.
 - **Spotter settings:** the setting and the instructions unchanged in every mode, with Spotter on and off, from a source whose instructions changed.
 - **Store:** a record marked "import attempted", which must not be used as the base.

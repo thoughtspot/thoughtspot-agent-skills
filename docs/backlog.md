@@ -417,6 +417,7 @@ are roughly ordered by value÷effort.
 | BL-742 | The aggregate RLS dedup collapses rules that differ only inside a quoted value | 2027-01-15 |
 | BL-743 | Step 5T writes a SQL View's query as a double-quoted YAML string, which folds newlines, so a `--` comment can swallow the rest of the query | 2027-01-15 |
 | BL-744 | Semantic sync design spec leftovers: a source item re-pointing a column needs a decision (BL-718's class), Databricks option (D), the Feedback schema's "upserts" | 2027-01-31 |
+| BL-745 | Model-coach can delete every feedback entry when its dependents lookup misses the feedback object, and reports none lost | 2027-01-31 |
 | BL-732 | `ts spotter answer` wraps `ai/answer/create`, deprecated in 26.12 and removed July 2027 | 2027-05-31 (README note 2027-01-31) |
 | BL-733 | `ts columns impact` custom-action pass reads an endpoint removed in 27.6 and cannot see code-based actions; Model TML `action_object_associations[]` lifecycle | 2027-04-30 (report caveat 2027-01-31) |
 | BL-734 | Date-format scan exports one Model, and one Table, per request | 2027-01-31 |
@@ -1665,6 +1666,8 @@ No converter writes instructions today. Snowflake SV `ai_sql_generation` /
 only in `model.description`. The `ts` command this item adds (overlaps BL-311's
 `setNLInstructions` wrapper — do it once) should be called from both from-converters and
 from `ts-link-semantic-layer`, behind the BL-318 keep/discard check.
+
+**Decision 2026-12-24 (BL-719 item 142): no sync changes Spotter instructions.** A converter or `ts link` may write the source's instructions on a first build, when the Model has none to change. A resync, BL-318's included, never writes them: it reads them and lists any difference from the source in its report (the semantic sync design spec, "Spotter settings"). So the converters call only `get` on a resync. Model-coach, run by the user to coach Spotter, still writes through `set` with get-and-merge.
 
 **Note (2026-10-29 full audit, `docs/audit/2026-10-29-full.md` finding 5.2) — BL-311 merged in.** `setNLInstructions` is still implemented only as the private `_set_instructions` in `link.py`, and model-coach still ships the manual-paste step while citing an open item this section records as verified. Add a public `ts models instructions get|set` with get-and-merge (the replace-vs-append question above), call it from `ts link` and switch model-coach to it. BL-311 was a duplicate of this item and is closed into it; its second-order point comes with it: `ai/memory/export`/`import` (Spotter memory, 26.8.0.cl) appears nowhere in `agents/` or `tools/`, so `ts-migrate-orgs` and `ts-publish-orgs` leave it behind when they move a Model. The overdue target below is re-dated or closed under BL-476, not here.
 
@@ -22399,13 +22402,24 @@ Should-fixes, the scan Blockers of its second re-review, and the re-reviews' Nit
 
 ## BL-744 — Semantic sync design spec: review leftovers from the 2026-12-24 re-review `Tier 2`
 
-**Filed:** 2026-12-24. **Source:** the `pr-ready` re-review of the semantic sync design spec at `a2bd4a33` (`docs/superpowers/specs/2026-12-04-semantic-sync-design.md`). Its Blockers and the Should-fixes its fix commits introduced were fixed in that PR; these were not. **Target:** 2027-01-31, before phase 2 starts.
+**Filed:** 2026-12-24. **Source:** the `pr-ready` reviews of the semantic sync design spec revision (`docs/superpowers/specs/2026-12-04-semantic-sync-design.md`) in the PR that filed this item. Its Blockers and the Should-fixes its fix rounds introduced were fixed in that PR; these were not. **Target:** 2027-01-31, before phase 2 starts.
 
 **What.**
 
 1. **A source item that lands on a column re-points it, with no decision** (the class behind BL-718 and BL-719 item 86). The spec's Matching keys and "Needs a decision" list treat it as a plain source change, so Snowflake and dbt builders would repeat it. Add the column's source name to Matching, and "a column whose source item changed" to "Needs a decision".
 2. **Databricks option (D)** creates a warehouse VIEW from a `sql_query` source, outside the bundle, and `update-mode.md` never mentions it. On a resync mapped to the old view's Table, the Model keeps the old query and the merge sees no change. Refuse (D) on update, or re-create the view with a row in the report.
 3. **`agents/shared/schemas/thoughtspot-feedback-tml.md`** says an import "upserts each by `id`". The coach skill's live finding is that it replaces the whole collection. Correct the schema, so a builder does not write only the changed entries.
-4. **Spec wording:** the layers diagram says "mode per source" where the mode is per Model; "Path N" is used before it is defined and "Tier 1" is not explained; say what a reference question's text is, and how entry ids are kept on write-back; the capability matrix file "will live in", since it comes in phase 4; Goal 2 holds for dbt only if the merge reads the export taken before the native sync as current, so name that export.
+4. **Reference questions are given two rules.** The spec says they follow the item rules (an entry the source drops is "Flagged, kept" in modes b and c) and also the synonym rules (with a base, an entry the source drops is removed unless it was added in ThoughtSpot). Keep one.
+5. **Spec wording:** the layers diagram says "mode per source" where the mode is per Model; "Path N" is used before it is defined and "Tier 1" is not explained; say what a reference question's text is, and how entry ids are kept on write-back; the capability matrix file "will live in", since it comes in phase 4; Goal 2 holds for dbt only if the merge reads the export taken before the native sync as current, so name that export.
 
-**Do.** Fold 1, 2 and 4 into the spec before phase 2's plan; fix 3 in its own small PR.
+6. **More wording:** spell out OKF (Open Knowledge Format); Databricks Step 8B also creates a Table for a source new to the Metric View, without Step 8A's plan confirmation; the control panel's HTML page, multi-Model runs, history and health have no phase yet.
+
+**Do.** Fold 1, 2, 4, 5 and 6 into the spec before phase 2's plan; fix 3 in its own small PR.
+
+## BL-745 — Model-coach can delete every feedback entry when its lookup misses the feedback object `Tier 2`
+
+**Filed:** 2026-12-24. **Source:** the `pr-ready` re-review of the semantic sync design spec revision (outside that PR's diff). **Target:** 2027-01-31.
+
+**What.** `ts-object-model-coach` finds a Model's feedback object through `ts metadata dependents` (`agents/cli/ts-object-model-coach/SKILL.md` Step 2b). A live probe saw that lookup miss a Model's feedback (`agents/cli/ts-dependency-manager/references/open-items.md`, the lookup table under #29). When it finds none, the coach proceeds with zero existing entries, then imports a Feedback TML, which replaces the whole collection. Its confirmation step then says it "re-includes the 0 existing entries so none are lost". So on a build where the lookup misses, a coach run deletes every business term and user entry and tells the user nothing was lost. `ts tml export --type FEEDBACK` refuses a Model GUID and points the user to the same dependents lookup (`tools/ts-cli/ts_cli/commands/tml.py`), though the 400 it describes is the no-feedback answer.
+
+**Do.** Read the feedback by exporting the Model's GUID as type `FEEDBACK`. Treat as "no feedback" only a 400 whose message says no accessible metadata objects were found, and anything else as unknown, as `ts_cli/dependency/cascade.py` does. Stop the coach's import on unknown. Let `ts tml export --type FEEDBACK` take a Model GUID on that basis. Test a lookup that finds nothing on a Model that has entries.
