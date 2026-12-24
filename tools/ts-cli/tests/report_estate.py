@@ -83,6 +83,9 @@ class Estate:
         self.currency: Dict[str, str] = {}          # Column -> the column that names its currency
         self.joins: List[tuple] = []                # (name, from Table, to Table, column pairs)
         self.admin = True
+        self.here: Optional[int] = 0        # the signed-in Org; None: the session names none
+        # The Orgs a Table's header names, on top of the rest of it. None: it has no header at all.
+        self.org_header: Optional[dict] = {"orgIds": [0], "ownerOrgId": 0}
         self.unseen: Set[str] = set()       # SQL Views only an administrator is shown
         self.concealed: Set[str] = set()    # SQL Views flagged as hidden in ThoughtSpot
         self.undetailed: Set[str] = set()   # joins in a Table's TML that its details leave out
@@ -227,7 +230,8 @@ class Estate:
 
     def _session(self, _asked, _body):
         return 200, {"id": "u1", "name": "someone",
-                     "privileges": ["DATADOWNLOADING"] + ["ADMINISTRATION"] * self.admin}
+                     "privileges": ["DATADOWNLOADING"] + ["ADMINISTRATION"] * self.admin,
+                     "current_org": None if self.here is None else {"id": self.here, "name": "Here"}}
 
     def _details(self, asked, _body):
         table = asked[0]
@@ -239,10 +243,15 @@ class Estate:
                      "header": {"owner": source, "name": name}}
                     for name, source, target, pairs in self.joins
                     if (source, target)[side] == table and name not in self.undetailed]
+        (row,) = self._rows([table])
+        if self.org_header is None:
+            self.fired.add("details")
+            del row["metadata_header"]
+        else:
+            row["metadata_header"].update(self.org_header)
         return 200, [{**row, "metadata_detail": {
             "columns": [{"header": {"id": c, "name": self.name[c]}} for c in self.columns(table)],
-            "relationships": listed(0), "destinationRelationships": listed(1)}}
-                     for row in self._rows([table])]
+            "relationships": listed(0), "destinationRelationships": listed(1)}}]
 
     def _sql_list(self, _asked, body):
         every = [g for g, k in self.kind.items() if KINDS[k][0] == "LOGICAL_TABLE"

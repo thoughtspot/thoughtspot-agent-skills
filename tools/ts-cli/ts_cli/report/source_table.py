@@ -10,6 +10,7 @@ from __future__ import annotations
 from dataclasses import dataclass, field
 from typing import Dict, Iterable, List, Optional, Set, Tuple
 
+from ts_cli.publish_plan import published_org_ids
 from . import tml_probes
 from .reads import EXPORT_PATH, answer_list, batches_of, object_type, read_batches, read_export
 from .walker import _PROBE_ERRORS, SEARCH_PATH, _probe_error_text
@@ -41,11 +42,21 @@ class TableUses:
     joins_gap: Optional[str] = None     # why the joins, or their columns, are unknown
     details_gap: Optional[str] = None   # why the Tables around it are unknown
     unread: Dict[str, str] = field(default_factory=dict)    # Tables whose rules were not read
+    orgs: Set[str] = field(default_factory=set)     # ids of the Orgs that have the source Table
 
     @property
     def rls_gap(self) -> bool:
         """A security rule on a Table joined to this one may have gone unseen."""
         return bool(self.details_gap or self.unread)
+
+    def published_elsewhere(self, signed_in=None) -> Optional[str]:
+        """That Orgs other than the signed-in one have the source Table, or None. When the
+        signed-in Org is not known it counts as one of `orgs`, since it shows the Table."""
+        others = len(self.orgs) - 1 if signed_in is None else len(self.orgs - {str(signed_in)})
+        if others < 1:
+            return None
+        return (f"Table {self.name!r} is published, so {others} other Org(s) can use it too, and use "
+                "there is not visible to this report")
 
 
 def read_own_document(uses: TableUses, doc: dict, column: Optional[str]) -> None:
@@ -86,7 +97,18 @@ def _table_join(entry: dict, table_guid: str) -> TableJoin:
                      others=ends - {table_guid}, columns=columns - {None})
 
 
+def _orgs(header: Optional[dict]) -> Set[str]:
+    """Ids of the Orgs that have the Table, as text: its own and those it is published to. A header
+    without `orgIds` comes from a cluster without Orgs, so that Table counts as not published.
+    Raises when there is no header, which would otherwise read as "not published"."""
+    if not isinstance(header, dict) or not header:
+        raise RuntimeError("ThoughtSpot's answer holds no header of the Table")
+    return {str(org) for org in [*published_org_ids(header), header.get("ownerOrgId")]
+            if org is not None}
+
+
 def _details(client, table_guid: str) -> dict:
+    """The Table's entry in the answer, with its `metadata_header` and `metadata_detail`."""
     resp = client.post(SEARCH_PATH, json={
         "metadata": [{"identifier": table_guid, "type": "LOGICAL_TABLE"}],
         "include_details": True,
@@ -94,8 +116,7 @@ def _details(client, table_guid: str) -> dict:
     }, raise_for_status=False)
     if not resp.ok:
         raise RuntimeError(refusal(resp))
-    return next((item.get("metadata_detail") for item in answer_list(resp)
-                 if item.get("metadata_id") == table_guid), None)
+    return next((item for item in answer_list(resp) if item.get("metadata_id") == table_guid), {})
 
 
 def _read_tables(client, uses: TableUses, guids: Iterable[str]) -> None:
@@ -128,10 +149,12 @@ def keep_document(uses: TableUses, info: dict, doc: dict) -> None:
 
 
 def read_joined_tables(client, uses: TableUses, column_guid: Optional[str]) -> None:
-    """Fill in the joins on the source column (every join, for a whole Table) and read the Tables
-    at their other end."""
+    """Fill in the Orgs that have the Table and the joins on the source column (every join, for a
+    whole Table), and read the Tables at their other end."""
     try:
-        joins = table_joins(_details(client, uses.guid), uses.guid)
+        entry = _details(client, uses.guid)
+        uses.orgs = _orgs(entry.get("metadata_header"))
+        joins = table_joins(entry.get("metadata_detail"), uses.guid)
     except _PROBE_ERRORS as exc:
         uses.details_gap = uses.joins_gap = _probe_error_text(exc)
         return

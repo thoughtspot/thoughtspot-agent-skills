@@ -143,9 +143,8 @@ def aggregate_classification(inp: AggregateInputs) -> AggregateResult:
 
 
 def without_proof(result: AggregateResult, gap: Optional[str]) -> AggregateResult:
-    """SAFE rests on nothing having been found, which proves nothing for a user who may not be
-    shown everything. `gap` says why (`reads.visibility_gap`). Any other verdict rests on a find
-    or a failure, so it stands."""
+    """SAFE rests on nothing having been found, which proves nothing where uses may be out of
+    sight. `gap` says why. Any other verdict rests on a find or a failure, so it stands."""
     if not gap or result.aggregate.tag != "SAFE":
         return result
     return AggregateResult(aggregate=RiskTag(tag="LOW", reason=gap),

@@ -10,6 +10,7 @@ Skill-level changes are tracked in each skill's own `## Changelog` section.
 - fix: the report's verdict counts finds that are not dependents. A SQL View whose text names the column is at least `MEDIUM`. Other finds are at least `LOW`. So is a whole Table, since SQL Views are not searched for it
 - fix: the report finds four uses of a column that ThoughtSpot does not list as dependents. A join between two Tables is `HIGH`. Row-level security on a joined Table is `STOP`. A SQL View with the column's warehouse name, or another column that takes its currency from it, is at least `MEDIUM`
 - fix: `SAFE_TO_DROP` needs a user shown to be an administrator, since ThoughtSpot does not say what it hides from others. Without that the verdict is `REVIEW_RECOMMENDED`
+- fix: the report no longer gives `SAFE_TO_DROP` for a column of a Table that is published to other Orgs, since it cannot see use there. The verdict is `REVIEW_RECOMMENDED`, and a warning gives the number of Orgs
 - fix: the report blocks when the walk ends at `--depth` with a Model, View, Table, SQL View or Set still to follow
 - fix: one failed dependents request, or one Model that ThoughtSpot refuses, no longer ends the report or empties its other rows. It is named and blocks the verdict
 - fix: TML that holds ThoughtSpot's plain `=` no longer fails the report's alert, Model and feedback checks. `ts columns impact` and the other commands that share that reader gain the same

@@ -46,7 +46,7 @@ def _table_doc(guid="t-1", tml="table:\n  name: TBL\n"):
 
 def _table_details(guid="t-1", **details):
     """The Table's own details, asked for last: they hold its joins with other Tables."""
-    return _resp([{"metadata_id": guid, "metadata_detail": {
+    return _resp([{"metadata_id": guid, "metadata_header": {"id": guid}, "metadata_detail": {
         "columns": [], "relationships": [], "destinationRelationships": [], **details}}])
 
 

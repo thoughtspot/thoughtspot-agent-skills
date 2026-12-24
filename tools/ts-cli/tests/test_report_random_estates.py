@@ -6,7 +6,8 @@ clean estate. `REPORT_RANDOM_ESTATES=20000 pytest tests/test_report_random_estat
 Not represented here, so not proved: a security rule more than one join away on a Table that no
 export brings, a Table that ThoughtSpot leaves out of an associated export without an error, what a
 View holds, a Model column with another name than the source column, an alert that does not filter
-on the column, the Sets of a Model, and uses in other Orgs.
+on the column, the Sets of a Model, and what uses a published Table in the other Orgs (only that it
+is published).
 """
 from __future__ import annotations
 
@@ -36,6 +37,7 @@ def make(rng) -> Estate:
     e.add("d", "Column", name="AMOUNT", owner="t",
           currency="REGION" if rng.random() < 0.05 else None)
     e.admin = rng.random() < 0.85
+    add_orgs(e, rng)
     add_tables(e, rng)
     used = rng.random() < 0.5
     layer = ["c"] if used else ["d"]
@@ -69,6 +71,20 @@ def make(rng) -> Estate:
         e.actions = [{"id": "x", "name": "Export", "metadata_association": [],
                       "default_action_config": {"visibility": True}}]
     return e
+
+
+def add_orgs(e, rng) -> None:
+    """The Orgs that have ORDERS, and the one signed in to: the owner or one it is published to."""
+    kind = rng.random()
+    if kind < 0.1:
+        e.org_header, e.here = {}, None             # a cluster without Orgs
+    elif kind < 0.4:
+        orgs = rng.sample(range(100), 1 if kind < 0.25 else rng.randint(2, 4))
+        e.org_header, e.here = {"orgIds": orgs, "ownerOrgId": rng.choice(orgs)}, rng.choice(orgs)
+
+
+def other_orgs(e) -> int:
+    return len(set(e.org_header.get("orgIds", ())) - {e.here})
 
 
 def add_tables(e, rng) -> None:
@@ -115,8 +131,10 @@ def spoil(e, rng) -> Estate:
     for _ in range(rng.randint(1, 3)):
         guid = rng.choice(objects)
         fault = rng.choice(("unlisted", "hidden", "contradicted", "locked", "absent", "refused",
-                            "ghost", *["step"] * 6))
-        if fault == "ghost":
+                            "ghost", "headless", *["step"] * 6))
+        if fault == "headless":
+            e.org_header = None
+        elif fault == "ghost":
             # Up to all of them, listed among the dependents or not, in either form.
             gone = rng.sample(boards, rng.randint(0, len(boards)))
             half = rng.randint(0, len(gone))
@@ -154,7 +172,7 @@ def expected_tag(e, source) -> str:
     if ("fb" in e.kind or e.currency or any("model_instructions" in e.tml[g] for g in above)
             or matching_views(e)):
         return "MEDIUM"
-    return "LOW" if above or not e.admin else "SAFE"
+    return "LOW" if above or not e.admin or other_orgs(e) else "SAFE"
 
 
 def matching_views(e) -> list:
@@ -164,11 +182,16 @@ def matching_views(e) -> list:
             and any(n in e.tml[g]["sql_query"].lower() for n in names)]
 
 
-def expected_warnings(e, tag) -> list:
-    """What a complete report on the column says besides its rows."""
-    views = len(matching_views(e))
+def expected_warnings(e, tag, source) -> list:
+    """What a complete report says besides its rows."""
+    views = len(matching_views(e)) if source == "c" else 0
     return ([f"{views} SQL View(s)"] if views else []) + (
-        [COLUMN_LIMITS] if tag in ("LOW", "MEDIUM", "HIGH") else [])
+        [published(e)] if other_orgs(e) else []) + (
+        [COLUMN_LIMITS] if source == "c" and tag in ("LOW", "MEDIUM", "HIGH") else [])
+
+
+def published(e) -> str:
+    return f"Table 'ORDERS' is published, so {other_orgs(e)} other Org(s)"
 
 
 def incomplete(e) -> tuple:
@@ -193,9 +216,15 @@ def asked_of(e, step) -> set:
     return {guid for guids in asked(e, step) for guid in guids}
 
 
-def check(e, source, clean_tag) -> str:
-    """One report over an estate with faults. Returns its tag."""
+def check(e, source, clean_tag, warning=None) -> str:
+    """One report over an estate with faults. Returns its tag. `warning` is what it says about the
+    Orgs, if anything: only a failed read of the Table's details may leave that out."""
     out = report(e, source)
+    told = [w for w in out["warnings"] if "is published" in w]
+    if warning is None or not told:
+        assert not told and (warning is None or "details" in e.fired), (warning, out["warnings"])
+    else:
+        assert len(told) == 1 and told[0].startswith(warning), (warning, told)
     tag, does = out["classification"]["aggregate"]["tag"], out["classification"]["recommendation"]
     hard, soft = incomplete(e)
     told = f"{tag} {does}, fired {sorted(e.fired)}, warnings {out['warnings']}"
@@ -225,11 +254,12 @@ def test_random_estates():
             out = report(clean, source)
             assert out["classification"]["aggregate"]["tag"] == tag, out["classification"]["aggregate"]
             assert (out["classification"]["recommendation"] == "SAFE_TO_DROP") == (tag == "SAFE")
-            expected = expected_warnings(clean, tag) if source == "c" else []
+            expected = expected_warnings(clean, tag, source)
             assert len(out["warnings"]) == len(expected) and all(
                 told.startswith(text) for told, text in zip(out["warnings"], expected)), out["warnings"]
+            warning = published(estate) if other_orgs(estate) else None
             spoiled = spoil(estate, rng)
-            check(spoiled, source, tag)
+            check(spoiled, source, tag, warning)
         except AssertionError as exc:
             raise AssertionError(f"seed {seed}, source {source}: {exc}") from None
         seen["clean safe" if tag == "SAFE" else "clean used"] += 1

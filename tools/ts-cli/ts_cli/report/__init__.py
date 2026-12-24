@@ -120,6 +120,8 @@ class _ProbeState:
         self.alerts_failed: list = []
         # The source's own Table and the Tables around it.
         self.table = TableUses()
+        # That other Orgs have the source's Table too, in words.
+        self.published: Optional[str] = None
 
     def add_walk_failure(self, text: str, what: str, problem: str) -> None:
         """`text` is the warning, with `{what}` and `{problem}` to fill in."""
@@ -584,8 +586,14 @@ def _aggregate(client, source, dependents: list, coverage: list, state, unverifi
             1 for action in state.action_hits if action["matched_guids"]))
         + table_use_tags(state.table.joins, state.table.currency, is_column=is_column),
     ))
+    state.published = state.table.published_elsewhere()
+    if result.aggregate.tag != "SAFE":
+        return result
     # Asked for only when the verdict rests on it.
-    return without_proof(result, visibility_gap(client) if result.aggregate.tag == "SAFE" else None)
+    hidden, signed_in = visibility_gap(client)
+    state.published = state.table.published_elsewhere(signed_in)
+    gaps = [gap for gap in (hidden, state.published) if gap]
+    return without_proof(result, "nothing was found, but " + "; ".join(gaps) if gaps else None)
 
 
 def _source_table(scope: dict, source) -> TableUses:
@@ -687,6 +695,8 @@ def build_report(source_ref: str, *, profile: str, with_deep: bool = True, max_d
     _classify_all_dependents(dependents, state)
 
     agg = _aggregate(client, source, dependents, coverage, state, unverified_security, gap_reasons)
+    if state.published:
+        probe_warnings.append(f"{state.published}.")
     if source.type == "LOGICAL_COLUMN" and agg.aggregate.tag in ("LOW", "MEDIUM", "HIGH"):
         probe_warnings.append(COLUMN_LIMITS)
     classification = Classification(

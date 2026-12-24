@@ -6,6 +6,8 @@ one gives SAFE_TO_DROP. Each test runs the whole report over a synthetic estate.
 """
 from __future__ import annotations
 
+import json
+
 import pytest
 
 from ts_cli.report.source_table import table_joins
@@ -141,6 +143,110 @@ class TestVisibility:
         report(clean), report(used)
         assert len(asked(clean, "session")) == 1
         assert len(asked(used, "session")) == 0
+
+
+class TestPublishedTable:
+    """The report sees one Org. A Table that others have too may be used there."""
+
+    def in_orgs(self, here=0, e=None, **header):
+        e = e or column_estate()
+        e.here, e.org_header = here, header
+        return e
+
+    @pytest.mark.parametrize("here,header,count", [
+        (0, {"orgIds": [0, 101], "ownerOrgId": 0}, 1),
+        (0, {"orgIds": [102, 0, 101], "ownerOrgId": 0}, 2),
+        (None, {"orgIds": [0, 101, 102], "ownerOrgId": 0}, 2),
+        (0, {"orgIds": [0, 101]}, 1),
+        # Signed in to an Org that the owner published it to.
+        (101, {"orgIds": [55, 101], "ownerOrgId": 55}, 1),
+        (101, {"orgIds": [55, 101, 102], "ownerOrgId": 55}, 2),
+        (101, {"orgIds": [101], "ownerOrgId": 55}, 1),
+        (101, {"orgIds": [55], "ownerOrgId": 55}, 1),
+        (101, {"ownerOrgId": 55}, 1)])
+    def test_nothing_found_is_low_not_safe(self, here, header, count):
+        e = self.in_orgs(here, **header)
+        out = report(e)
+        assert verdict(out) == LOW
+        assert f"{count} other Org(s)" in why(out) and "not visible to this report" in why(out)
+        assert warned(out, "'ORDERS' is published", f"{count} other Org(s)", "not visible")
+        assert len(asked(e, "details")) == len(asked(e, "session")) == 1
+
+    @pytest.mark.parametrize("here,header", [
+        (0, {"orgIds": [0], "ownerOrgId": 0}), (101, {"orgIds": [101], "ownerOrgId": 101}),
+        ("0", {"orgIds": [0], "ownerOrgId": 0}), (0, {"orgIds": ["0"], "ownerOrgId": 0}),
+        (None, {"orgIds": [101], "ownerOrgId": 101}),
+        # A cluster without Orgs.
+        (None, {}), (0, {}), (0, {"ownerOrgId": 0}), (None, {"ownerOrgId": 0}),
+        (0, {"orgIds": None, "ownerOrgId": None})])
+    def test_a_table_in_this_org_only_is_still_safe(self, here, header):
+        out = report(self.in_orgs(here, **header))
+        assert verdict(out) == SAFE
+        assert out["warnings"] == []
+
+    def test_other_verdicts_stand_and_carry_the_warning(self):
+        def reports(**header):
+            estates = [
+                with_model(), column_estate().add("f", "Feedback", ["c"]),
+                two_tables().join("j", "t", "n", ("c", "nr")),
+                column_estate().add("t", "Table", name="ORDERS", **RLS),
+                column_estate().breaks("actions", 500), column_estate().breaks("csr", 500)]
+            outs = [report(self.in_orgs(e=e, **header)) for e in estates]
+            return outs + [report(self.in_orgs(**header), "t")]
+        own, shared = reports(orgIds=[0]), reports(orgIds=[0, 101, 102], ownerOrgId=0)
+        assert [(verdict(out), why(out)) for out in own] == [(verdict(o), why(o)) for o in shared]
+        assert [verdict(out) for out in own] == [
+            LOW, MEDIUM, HIGH, STOP, DEPENDENTS, SECURITY, LOW]
+        assert all(warned(out, "'ORDERS' is published", "2 other Org(s)") for out in shared)
+        assert not any(warned(out, "published") for out in own)
+
+    def test_the_orgs_are_counted_not_named(self):
+        out = report(self.in_orgs(0, orgIds=[0, 98765, 98766], ownerOrgId=0))
+        assert "9876" not in json.dumps(out)
+
+    @pytest.mark.parametrize("fmt", ["render_text", "render_md"])
+    def test_every_format_shows_it(self, fmt):
+        from ts_cli.commands.metadata import _dict_to_report
+        from ts_cli.report import formatters
+        for e, times in ((column_estate(), 2), (with_model(), 1)):      # the reason and the warning
+            out = report(self.in_orgs(e=e, orgIds=[0, 101], ownerOrgId=0))
+            assert getattr(formatters, fmt)(_dict_to_report(out)).count("1 other Org(s)") == times
+
+    def test_a_user_who_is_not_an_administrator_is_told_both(self):
+        e = self.in_orgs(orgIds=[0, 101], ownerOrgId=0)
+        e.admin = False
+        assert "administrator" in why(report(e)) and "1 other Org(s)" in why(report(e))
+
+    @pytest.mark.parametrize("how", [401, 500, "network", "shape"])
+    def test_a_failed_session_read_leaves_the_header_to_count(self, how):
+        e = self.in_orgs(orgIds=[0, 101, 102], ownerOrgId=0).breaks("session", how)
+        assert "2 other Org(s)" in why(report(e))
+
+    @pytest.mark.parametrize("source", ["c", "t"])
+    def test_no_header_is_not_read_as_unpublished(self, source):
+        e = column_estate()
+        e.org_header = None
+        out = report(e, source)
+        assert verdict(out) == SECURITY
+        assert warned(out, "ORDERS", "no header") and not warned(out, "published")
+
+    @pytest.mark.parametrize("header", [None, {}, [], "x"])
+    def test_a_header_that_is_empty_or_no_object(self, header):
+        e = column_estate()
+        real = e._details
+        e._details = lambda a, b: (200, [{**real(a, b)[1][0], "metadata_header": header}])
+        assert verdict(report(e)) == SECURITY
+
+    def test_org_ids_of_another_shape_are_not_read_as_unpublished(self):
+        assert verdict(report(self.in_orgs(orgIds=5, ownerOrgId=0))) == SECURITY
+
+    def test_the_warning_stands_when_only_the_joins_are_unknown(self):
+        e = self.in_orgs(orgIds=[0, 101], ownerOrgId=0)
+        real = e._details
+        e._details = lambda a, b: (200, [{**real(a, b)[1][0], "metadata_detail": None}])
+        out = report(e)
+        assert verdict(out) == SECURITY
+        assert warned(out, "published", "1 other Org(s)")
 
 
 def two_tables(**kw):

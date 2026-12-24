@@ -39,22 +39,27 @@ _UNREADABLE = {"worksheet": "exported in the older Worksheet format, which this 
                None: "its TML holds no object this report can read"}
 
 
-def visibility_gap(client) -> Optional[str]:
-    """Why nothing found is no proof that nothing exists, or None for an administrator.
+def visibility_gap(client) -> Tuple[Optional[str], Any]:
+    """`(gap, id of the signed-in Org)`. The gap is why nothing found is no proof that nothing
+    exists, or None for an administrator. The id is None when it is not known.
 
     Only an administrator is shown every object in the Org. ThoughtSpot does not say what it
     leaves out of a listing, so a user who is not shown to be one cannot prove a column unused.
     """
     from ts_cli.date_formats.cluster import SESSION_USER, call
     from ts_cli.dependency.cascade import is_admin
+    signed_in = None
     try:
         user, reason, _status = call(client, "GET", SESSION_USER)
-        if isinstance(user, dict) and is_admin(user):
-            return None
+        user = user if isinstance(user, dict) else {}
+        org = user.get("current_org")
+        signed_in = org.get("id") if isinstance(org, dict) else None
+        if is_admin(user):
+            return None, signed_in
     except _PROBE_ERRORS as exc:
         reason = _probe_error_text(exc)
-    return ("nothing was found, but this user is not shown to be an administrator, so what uses the "
-            "column may be hidden from them" + (f" ({reason})" if reason else ""))
+    return ("this user is not shown to be an administrator, so what uses the column may be hidden "
+            "from them" + (f" ({reason})" if reason else "")), signed_in
 
 
 class PartialRead(RuntimeError):

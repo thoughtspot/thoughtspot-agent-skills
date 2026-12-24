@@ -383,7 +383,7 @@ RLS rules and column security rules (CSR) are read from the source's **owning ta
 | `UNVERIFIED` | `BLOCKED_VERIFY_DEPENDENTS_FIRST` | The dependents list is incomplete (below) |
 | `UNVERIFIED` | `BLOCKED_VERIFY_DEPENDENTS_FIRST` | Another check of a column did not complete, and nothing found is `MEDIUM` or `HIGH` |
 | `HIGH`, `MEDIUM`, `LOW` | `PLAN_REQUIRED_WITH_PER_VIZ_DECISIONS`, `PLAN_REQUIRED`, `REVIEW_RECOMMENDED` | The highest risk among the dependents and the finds (below) |
-| `SAFE` | `SAFE_TO_DROP` | A column, with those checks complete, nothing found, and a user shown to be an administrator |
+| `SAFE` | `SAFE_TO_DROP` | A column, with those checks complete, nothing found, a user shown to be an administrator, and a Table that no other Org has |
 
 A user who is not shown to be an administrator gets `LOW` instead of `SAFE`. ThoughtSpot does not say what it hides from them. The report reads the user's privileges from ThoughtSpot, and a failed read counts as "not shown".
 
@@ -437,7 +437,7 @@ A View, or a Model that renames the column, is itself a dependent, so none of th
 - RLS on other Tables is read on the Tables joined to the source's Table, and on the Tables under its Models. A rule that reaches the column through more than one join, on a Table outside those, is not found. The "RLS rules" row says so in its `note`.
 - "Sets / Cohorts" is `checked: false` unless the source is a Set, because ThoughtSpot does not list the Sets built on a Model. `ts sets inventory` lists them.
 - "Sets / Cohorts", "Column-level sharing (ACLs)" and "Scheduled reports" are informational. They do not change the verdict.
-- The report covers the Org the profile signs in to.
+- The report covers the Org the profile signs in to. When the source's Table is published, other Orgs can use it unseen, so nothing found is `LOW` instead of `SAFE`. A warning gives the number of those Orgs with any verdict, once the Table's details were read.
 - One object that ThoughtSpot refuses makes it refuse the whole request (HTTP 400 or 404). When the refusal says which object does not exist, the report leaves that one out and asks for the rest. That takes at most one more request for each such object.
 - When the refusal does not say which object it is about, the report asks again in halves, with up to 200 further requests. That is the limit for the Model export, the neighbouring Tables, the SQL Views and the schedules. The alert check can run twice, so its limit is 400. What is still unread after that counts as not checked.
 - A Liveboard is taken as deleted, which is a warning only, when ThoughtSpot says so in one of two ways. Either code 10002 with a text that says it does not exist, or code 13003 with "Unable to find object corresponding to the guid" and its GUID. Code 10002 alone also covers other refusals.

@@ -144,7 +144,7 @@ class TestNotDeepActiveIsNotAProbeFailure:
 # build_report — full pipeline, mocked ThoughtSpotClient
 # ---------------------------------------------------------------------------
 
-_NO_JOINS = _resp([{"metadata_id": "t-1", "metadata_detail": {
+_NO_JOINS = _resp([{"metadata_id": "t-1", "metadata_header": {"id": "t-1"}, "metadata_detail": {
     "columns": [], "relationships": [], "destinationRelationships": []}}])
 
 
