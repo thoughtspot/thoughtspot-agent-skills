@@ -8,9 +8,18 @@ Skill-level changes are tracked in each skill's own `## Changelog` section.
 ## 2026-12-24
 - fix: `ts metadata report` could answer `SAFE_TO_DROP` or `REVIEW_RECOMMENDED` for a column when a check had failed or was partial. It now blocks with a `BLOCKED_VERIFY_*` recommendation and names what it could not read. `MEDIUM` and `HIGH` stand, unless a security check or the dependents list is incomplete
 - fix: the report's verdict counts finds that are not dependents. A SQL View whose text names the column is at least `MEDIUM`. Other finds are at least `LOW`. So is a whole Table, since SQL Views are not searched for it
+- fix: the report finds four uses of a column that ThoughtSpot does not list as dependents. A join between two Tables is `HIGH`. Row-level security on a joined Table is `STOP`. A SQL View with the column's warehouse name, or another column that takes its currency from it, is at least `MEDIUM`
+- fix: `SAFE_TO_DROP` needs a user shown to be an administrator, since ThoughtSpot does not say what it hides from others. Without that the verdict is `REVIEW_RECOMMENDED`
+- fix: the report blocks when the walk ends at `--depth` with a Model, View, Table, SQL View or Set still to follow
+- fix: one failed dependents request, or one Model that ThoughtSpot refuses, no longer ends the report or empties its other rows. It is named and blocks the verdict
+- fix: TML that holds ThoughtSpot's plain `=` no longer fails the report's alert, Model and feedback checks. `ts columns impact` and the other commands that share that reader gain the same
+- feat: the report names the SQL Views to check, in the text, in markdown and in the JSON row's `matches`
+- perf: the report's SQL View scan lists SQL Views only, not every object in the Org. That listing was most of the time of a report on a large cluster
 - fix: `ts metadata report`, `ts metadata dependents` and `ts publish` expansion ask for up to 5000 dependents per object. ThoughtSpot returned 50 and did not say so
+- fix: `ts audit run`, `ts migrate`, `ts aggregate signatures` and the lookup of what uses a Set send the same request. On an object with more than 50 dependents they now see, and export, more
 - fix: one deleted Liveboard no longer leaves the alerts of every other Liveboard unread in the report
-- fix: a Model with no Spotter feedback no longer leaves the report's "Business terms / AI memory" row unchecked
+- fix: a Model with no Spotter feedback no longer leaves the report's "Business terms / AI memory" row unchecked. An answer that cannot be read does
+- fix: ts-convert-from-dbt 1.1.5 stops on an `UNVERIFIED` report before a resync, as it does on `STOP`
 - chore: bump ts-cli to v0.232.1
 
 ## 2026-12-13

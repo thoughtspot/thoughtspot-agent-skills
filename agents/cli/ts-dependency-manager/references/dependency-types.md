@@ -131,11 +131,14 @@ next to the model (separate TML).
 
 For source = **TABLE**:
 
-1. Read source table TML — collect inline RLS rules (immediate STOP-condition check)
+1. Read source table TML — collect inline RLS rules (immediate STOP-condition check). For a
+   column, also collect its warehouse name (`db_column_name`) and the columns that take their
+   currency from it (`currency_type.column`)
 2. v2 dependents on source GUID — collect direct Models and Views. Each request asks for up to
    5000 dependents per object (ThoughtSpot returns 50 otherwise). An object that reaches that, is
    missing from the answer or has dependents withheld from the user makes the verdict
-   `UNVERIFIED`; a missing Liveboard or Answer is a warning only
+   `UNVERIFIED`; a missing Liveboard or Answer is a warning only. A Model, View, Table, SQL View
+   or Set found at `--depth` and not followed makes it `UNVERIFIED` too
 3. For each Model found, recurse: v2 dependents on the Model — collect Answers, Liveboards, Sets, Feedback (transitive consumers via the Model)
 4. For each Set found, query its own dependents (`type: LOGICAL_COLUMN`) for the Answers/Liveboards consuming it
 5. For each Liveboard, export `--associated` to retrieve attached `monitor_alert` docs (a column
@@ -154,9 +157,18 @@ For source = **TABLE**:
    export when `export_with_column_aliases: true` is set, which `ts metadata report` does,
    and is probed straight from that response — no extra call
 8. SQL Views are not in any dependents list: for a column source, `ts metadata report` searches
-   the text of each SQL View in the Org for the column's name. A match is at least `MEDIUM`, and
-   a scan that failed or was partial gives `UNVERIFIED`. For a whole-Table source they are not
-   searched, so that verdict is at least `LOW`
+   the text of each SQL View in the Org, hidden ones included, for the column's display name and
+   warehouse name. A match is at least `MEDIUM`, and a scan that failed or was partial gives
+   `UNVERIFIED`. For a whole-Table source they are not searched, so that verdict is at least `LOW`
+9. A join between two Tables makes neither a dependent of the other (live 2026-12-24: 0 of 12
+   Tables, 0 of 15 joined columns). Read them from the source Table's details: `metadata/search`
+   with `include_details: true` gives `relationships` (joins it declares) and
+   `destinationRelationships` (joins declared to it). A join on the source column is `HIGH`; a
+   whole Table with a join is at least `LOW`
+10. An RLS rule on another Table can reach the source through a join: a `table_paths[]` entry with
+   the source's `table`, a `join_path` and the column. Export each Table joined to the source, and
+   look at the Tables under its Models. A hit is STOP, and a Table that could not be read gives
+   `UNVERIFIED`. A rule more than one join away, on a Table outside those, is not found
 
 For source = **MODEL**:
 

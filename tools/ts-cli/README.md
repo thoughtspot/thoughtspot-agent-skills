@@ -379,11 +379,23 @@ RLS rules and column security rules (CSR) are read from the source's **owning ta
 | Tag | Recommendation | When |
 |---|---|---|
 | `STOP` | `BLOCKED_RESOLVE_RLS_FIRST` | An RLS rule or CSR covers the source |
-| `UNVERIFIED` | `BLOCKED_VERIFY_SECURITY_FIRST` | The RLS or CSR check did not complete, i.e. `--fast`, or the Table's TML did not come back |
+| `UNVERIFIED` | `BLOCKED_VERIFY_SECURITY_FIRST` | The RLS or CSR check did not complete (below) |
 | `UNVERIFIED` | `BLOCKED_VERIFY_DEPENDENTS_FIRST` | The dependents list is incomplete (below) |
 | `UNVERIFIED` | `BLOCKED_VERIFY_DEPENDENTS_FIRST` | Another check of a column did not complete, and nothing found is `MEDIUM` or `HIGH` |
 | `HIGH`, `MEDIUM`, `LOW` | `PLAN_REQUIRED_WITH_PER_VIZ_DECISIONS`, `PLAN_REQUIRED`, `REVIEW_RECOMMENDED` | The highest risk among the dependents and the finds (below) |
-| `SAFE` | `SAFE_TO_DROP` | A column, with those checks complete and nothing found |
+| `SAFE` | `SAFE_TO_DROP` | A column, with those checks complete, nothing found, and a user shown to be an administrator |
+
+A user who is not shown to be an administrator gets `LOW` instead of `SAFE`. ThoughtSpot does not say what it hides from them. The report reads the user's privileges from ThoughtSpot, and a failed read counts as "not shown".
+
+#### When a security check did not complete
+
+One of these is enough:
+
+- `--fast` was given.
+- The source is a Model or a column of a Model. Its rules live on the base Tables.
+- The TML of the source's Table did not come back, or the column security rules could not be read.
+- The Table's joins could not be read, so the Tables to check are unknown.
+- The TML of a Table joined to the source's Table, or of a Table under one of its Models, did not come back.
 
 #### When the dependents list is incomplete
 
@@ -392,24 +404,42 @@ One of these is enough:
 - ThoughtSpot's answer is not a list, or leaves out the source or a Model, View, Table or Set it was asked about. A Liveboard or Answer it leaves out is a warning only, since it may have been deleted.
 - An object has 5000 dependents or more, feedback not counted. That is the most the report asks for.
 - ThoughtSpot says it withheld dependents from this user.
+- The walk ended at `--depth` (3 levels by default) with a Model, View, Table, SQL View or Set still to follow. Liveboards and Answers have no dependents, so they do not count.
+- A request for dependents failed. It asks for up to 100 objects, and only those are missing. If ThoughtSpot does not answer at all, the walk stops there. A refused credential ends the command.
 - The TML of a Model or View did not come back, or came back in the older Worksheet format.
 - The dependents of a formula column or a SQL View could not be read.
 - The SQL View scan failed or was partial. The hits it did find are kept.
+- The column's name in the warehouse could not be read, so SQL Views were searched for its display name only.
 
 #### Finds that are not dependents
 
 These raise the verdict too:
 
-- A SQL View whose text names the column is at least `MEDIUM`. It is a text match, so check each one.
+- A join between Tables on the column is `HIGH`. The report reads the source Table's own joins, and those other Tables declare to it.
+- A column of the same Table that takes its currency from the source column makes it at least `MEDIUM`.
+- A SQL View whose text names the column is at least `MEDIUM`. The scan looks for the display name and the warehouse name (`db_column_name`), and ignores case. It is a text match, so check each one: `warnings[]` names up to 20, and the "SQL views" row's `matches` holds them all.
 - Any other row with `found` above 0 is at least `LOW`. A custom action shown on every visualization counts only when it is also tied to a dependent.
-- A whole Table is at least `LOW`, because SQL Views are not searched for it.
+- A whole Table is at least `LOW`, because SQL Views are not searched for it. Its joins with other Tables are listed as a reason.
 
-#### Limits
+#### What the report does not read
 
-- "Column-level sharing (ACLs)" and "Scheduled reports" are informational. They do not change the verdict.
-- `--depth` ends the walk, after 3 levels by default. Models, Views, Tables and Sets at the last level are named in a warning, which does not change the verdict.
-- The users of a formula column or a SQL View found by the scan are followed for one level.
-- One deleted Liveboard makes ThoughtSpot refuse a whole request for alerts or schedules (HTTP 400). The report then asks again in halves, with up to 50 further requests for each check. Liveboards still unread after that leave the row `checked: false`. A Liveboard refused as non-existent is a warning only.
+Check these by hand. A warning says so with a `LOW`, `MEDIUM` or `HIGH` verdict on a column:
+
+- The formulas, filters and joins inside a View.
+- Uses of a Model column that has another name than the source column. Aliases, filters, alerts, business terms and the like are matched on the source column's own name.
+- Alerts that show the column without filtering on it.
+- What is built on a matching SQL View, past its direct dependents.
+
+A View, or a Model that renames the column, is itself a dependent, so none of these leads to `SAFE_TO_DROP`.
+
+#### Other limits
+
+- RLS on other Tables is read on the Tables joined to the source's Table, and on the Tables under its Models. A rule that reaches the column through more than one join, on a Table outside those, is not found. The "RLS rules" row says so in its `note`.
+- "Sets / Cohorts" is `checked: false` unless the source is a Set, because ThoughtSpot does not list the Sets built on a Model. `ts sets inventory` lists them.
+- "Sets / Cohorts", "Column-level sharing (ACLs)" and "Scheduled reports" are informational. They do not change the verdict.
+- The report covers the Org the profile signs in to.
+- One object that ThoughtSpot refuses makes it refuse the whole request (HTTP 400). The report then asks again in halves, with up to 50 further requests. That is the limit for the Model export, the neighbouring Tables, the SQL Views and the schedules. The alert check can run twice, so its limit is 100. What is still unread after that counts as not checked.
+- A Liveboard is taken as deleted, which is a warning only, when ThoughtSpot refuses it with code 10002 and says it does not exist. The code alone also covers other refusals.
 
 Output schema: defined in code at `tools/ts-cli/ts_cli/report/schema.py` (the `DependentEntry` / `RiskTag` dataclasses).
 
