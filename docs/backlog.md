@@ -130,6 +130,7 @@ are roughly ordered by value÷effort.
 | BL-718 | Semantic sync: a new Metric View measure or dimension can re-point a Model column, and Answers follow it to the new metric, reported as plain changes | 2027-01-31 |
 | BL-729 | Snowflake composable semantic views (`IMPORTS`): `parse_sv_ddl` reads the import selectors as the view's own blocks and loses its local dimensions and metrics, with no warning | 2027-01-15 |
 | BL-730 | Databricks MV measure-level `partition:` (Runtime 19) is dropped by `_parse_measure`: an LOD measure becomes a plain SUM, reported translated | 2027-01-15 |
+| BL-747 | Dependency report: rare column uses that can still end in `SAFE_TO_DROP` | 2027-01-08 |
 
 ### Tier 2 — Schedule soon
 
@@ -419,6 +420,7 @@ are roughly ordered by value÷effort.
 | BL-744 | Semantic sync design spec leftovers: three waived Blockers in the feedback and restore requirements, reference questions under two rules, a source item re-pointing a column (BL-718's class), Databricks option (D) | 2027-01-31 |
 | BL-745 | Model-coach can delete every feedback entry when its dependents lookup misses the feedback object, and reports none lost | 2027-01-31 |
 | BL-746 | Snowflake Step 12.5 replaces an existing Model's whole feedback with its verified queries; dependency-manager REMOVE drops feedback entries by substring | 2027-01-31 |
+| BL-748 | Dependency report: limits, understated risk and smaller review leftovers | 2027-01-08 |
 | BL-732 | `ts spotter answer` wraps `ai/answer/create`, deprecated in 26.12 and removed July 2027 | 2027-05-31 (README note 2027-01-31) |
 | BL-733 | `ts columns impact` custom-action pass reads an endpoint removed in 27.6 and cannot see code-based actions; Model TML `action_object_associations[]` lifecycle | 2027-04-30 (report caveat 2027-01-31) |
 | BL-734 | Date-format scan exports one Model, and one Table, per request | 2027-01-31 |
@@ -22455,8 +22457,10 @@ Should-fixes, the scan Blockers of its second re-review, and the re-reviews' Nit
 1. **A column that only a View's join or filter uses, and that the View does not output.** It gives `SAFE_TO_DROP` if ThoughtSpot does not list the View as a dependent of the column. Not settled: none of 29 Views read on one cluster had such a column. For a Model's inline join it is settled: ThoughtSpot listed the Model in 15 of 15 cases. `tools/ts-cli/README.md` says that a View is always itself a dependent; correct that sentence too.
 2. **A join that a View or a SQL View declares to the source Table**, when the column is in a part of the join that the Table's details leave out, such as a range condition. `report/source_table.py` falls back to the TML of Tables only.
 3. **SQL Views that are incomplete, or that escape the column's name** (`[A]]B]`). The listing does not send `include_incomplete_objects` (0 extra on one cluster), and the text search does not undo SQL escapes.
+4. **The dependents request asks for neither hidden nor incomplete objects** (`_build_dependents_payload` in `commands/metadata.py`). A Model that ThoughtSpot leaves out for that reason is not seen. Whether it leaves any out is not known.
+5. **A details answer without a field that is always there today.** Without `orgIds`, a Table that other Orgs have reads as not published (the same gap as BL-535). Without `destinationRelationships`, a join that another Table declares is not seen. Both fields were in the answer for all 834 Tables and SQL Views read on one cluster on 2026-12-25, and `orgIds` for all 5 published Models.
 
-**Do.** (1) Search the TML of Views for the column as the SQL View check does. (2) Read `joins_with` of the exported Views and SQL Views. (3) Send the flag, and match the escaped forms.
+**Do.** (1) Search the TML of Views for the column as the SQL View check does. (2) Read `joins_with` of the exported Views and SQL Views. (3) Send the flag, and match the escaped forms. (4) Compare the dependents with and without the two flags, live. (5) Treat a missing field as not read when the session names an Org; first check what the session says on a cluster without Orgs.
 
 **Target:** 2027-01-08
 
@@ -22469,10 +22473,10 @@ Should-fixes, the scan Blockers of its second re-review, and the re-reviews' Nit
 1. **Five limits need a full fix.** The report states them today: what is inside a View; a Model column with another name than the source column; alerts that show the column without filtering on it; what is built on a matching SQL View, past one level; a Model's Sets.
 2. **The limits are left out with `UNVERIFIED` and `STOP`** (`report/__init__.py`, `COLUMN_LIMITS`).
 3. **Five uses are missed and not named as limits:** a Model's inline join (the check reads `joins_with`, Model TML has `joins`), a Model-level `joins_with`, a rolling date constraint, a Model column that takes its currency from the column, and an alert on a saved Answer.
-4. **A Table that fails to export can go unnoticed** when its item has no `type`, or its file name contains "alias". Seven failed items seen live all had a `type` and no file name.
-5. **`ts migrate` stops when a dependent past the first 50 was deleted.** Before 0.232.1 it ignored everything past 50 without saying so. It should leave the deleted object out and go on.
+4. **A Table that fails to export can go unnoticed** when its item has no `type`, or its file name contains "alias". What goes unnoticed can be a security rule: the verdict is then `LOW` with "RLS rules" checked, where the readable Table gives `STOP`. Seven failed items seen live all had a `type` and no file name.
+5. **`ts migrate` stops when a dependent past the first 50 was deleted.** Before 0.232.1 it ignored everything past 50 without saying so. It should leave the deleted object out and go on. It also sends all dependents, up to 5,000, in one export with a 60-second timeout; send them in batches.
 6. **A false `STOP`:** the source Table's own RLS check ignores `table_paths[].table`.
 7. **Speed:** a column with about 720 dependents took 6 minutes, most of it probably alert exports, 10 Liveboards at a time in sequence. Try a few requests in parallel.
-8. **Smaller:** alerts are not tied to their Liveboard; `ts-convert-from-dbt` says the report covers Sets; `--format md` drops a source that could not be resolved; one timed-out alert batch leaves the later ones unread; `parse_edoc` in `commands/tml.py` fails on a plain `=`; the sample in `dependency-types.md` shows Sets as checked.
+8. **Smaller:** alerts are not tied to their Liveboard; `ts-convert-from-dbt` says the report covers Sets; a details answer without a header blocks the verdict but no longer names the joins and security rules it holds; a published Model, or its column, gets no warning about other Orgs; step 9 of `dependency-types.md` does not mention the Orgs; two test gaps in `report/source_table.py` (`signed_in is None`, and the GUID match in `_details`); one timed-out alert batch leaves the later ones unread; `parse_edoc` in `commands/tml.py` fails on a plain `=`; the sample in `dependency-types.md` shows Sets as checked.
 
 **Target:** 2027-01-08
