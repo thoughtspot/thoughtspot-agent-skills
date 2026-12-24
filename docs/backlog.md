@@ -22445,3 +22445,34 @@ Should-fixes, the scan Blockers of its second re-review, and the re-reviews' Nit
 3. `tools/ts-cli/README.md` advertises `ts tml export <model> --type FEEDBACK`, which the command refuses (see BL-745).
 
 **Do.** Step 12.5: on an existing Model, read the collection first (as BL-745 describes) and write it back with the verified queries merged in, or skip with a report line. REMOVE: match a column only as a bracketed reference in the entry's search tokens or formula fields, never anywhere in its JSON, and re-read before writing. Test a column named `id`, and `Sales` beside `[Total Sales]`.
+
+---
+
+## BL-747 — Dependency report: rare column uses that can still end in `SAFE_TO_DROP` `Tier 1`
+
+**Source:** the pre-PR re-review of the `SAFE_TO_DROP` fix (ts-cli 0.232.1), 2026-12-24. Deferred by the maintainer on 2026-12-25 as low risk. Each case gave the same verdict before that fix.
+
+1. **A column that only a View's join or filter uses, and that the View does not output.** It gives `SAFE_TO_DROP` if ThoughtSpot does not list the View as a dependent of the column. Not settled: none of 29 Views read on one cluster had such a column. For a Model's inline join it is settled: ThoughtSpot listed the Model in 15 of 15 cases. `tools/ts-cli/README.md` says that a View is always itself a dependent; correct that sentence too.
+2. **A join that a View or a SQL View declares to the source Table**, when the column is in a part of the join that the Table's details leave out, such as a range condition. `report/source_table.py` falls back to the TML of Tables only.
+3. **SQL Views that are incomplete, or that escape the column's name** (`[A]]B]`). The listing does not send `include_incomplete_objects` (0 extra on one cluster), and the text search does not undo SQL escapes.
+
+**Do.** (1) Search the TML of Views for the column as the SQL View check does. (2) Read `joins_with` of the exported Views and SQL Views. (3) Send the flag, and match the escaped forms.
+
+**Target:** 2027-01-08
+
+---
+
+## BL-748 — Dependency report: limits, understated risk and smaller review leftovers `Tier 2`
+
+**Source:** as BL-747. None of these gave `SAFE_TO_DROP` in the review's tests.
+
+1. **Five limits need a full fix.** The report states them today: what is inside a View; a Model column with another name than the source column; alerts that show the column without filtering on it; what is built on a matching SQL View, past one level; a Model's Sets.
+2. **The limits are left out with `UNVERIFIED` and `STOP`** (`report/__init__.py`, `COLUMN_LIMITS`).
+3. **Five uses are missed and not named as limits:** a Model's inline join (the check reads `joins_with`, Model TML has `joins`), a Model-level `joins_with`, a rolling date constraint, a Model column that takes its currency from the column, and an alert on a saved Answer.
+4. **A Table that fails to export can go unnoticed** when its item has no `type`, or its file name contains "alias". Seven failed items seen live all had a `type` and no file name.
+5. **`ts migrate` stops when a dependent past the first 50 was deleted.** Before 0.232.1 it ignored everything past 50 without saying so. It should leave the deleted object out and go on.
+6. **A false `STOP`:** the source Table's own RLS check ignores `table_paths[].table`.
+7. **Speed:** a column with about 720 dependents took 6 minutes, most of it probably alert exports, 10 Liveboards at a time in sequence. Try a few requests in parallel.
+8. **Smaller:** alerts are not tied to their Liveboard; `ts-convert-from-dbt` says the report covers Sets; `--format md` drops a source that could not be resolved; one timed-out alert batch leaves the later ones unread; `parse_edoc` in `commands/tml.py` fails on a plain `=`; the sample in `dependency-types.md` shows Sets as checked.
+
+**Target:** 2027-01-08
