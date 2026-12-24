@@ -10,23 +10,46 @@ from collections import deque
 from dataclasses import dataclass, field
 from typing import Any, Callable, Dict, Iterable, List, Optional, Set, Tuple
 
-from ts_cli.client import format_http_error
+import yaml
+
 from ts_cli.tml_common import export_item_doc
 from .walker import _PROBE_ERRORS, _probe_error_text
+from .wording import reasons_only, refusal, short, without_guid
 
 EXPORT_PATH = "/api/rest/2.0/metadata/tml/export"
 MISSING = "missing from ThoughtSpot's answer"
+OBJECTS_PER_EXPORT = 50
 
 # One object ThoughtSpot refuses makes it refuse the whole request, so a refused batch is asked
 # for again in halves. This caps the requests one check spends on that, on top of its batches.
 MAX_SPLIT_REQUESTS = 50
 
-# ThoughtSpot's error code for an identifier that does not exist (HTTP 400).
+# How ThoughtSpot refuses an identifier that does not exist (HTTP 400). It gives the same code to
+# other refusals (i.e. "No accessible metadata objects found"), so the text has to say it too.
 _NOT_FOUND = re.compile(r"code\W{1,8}10002\b")
+_NOT_EXIST = re.compile(r"\bdoes(?:n\S{1,6}t| not) exist\b", re.IGNORECASE)
 
 # Documents the report's probes cannot read: they look for a Model under `model:`.
 _UNREADABLE = {"worksheet": "exported in the older Worksheet format, which this report does not read",
                None: "its TML holds no object this report can read"}
+
+
+def visibility_gap(client) -> Optional[str]:
+    """Why nothing found is no proof that nothing exists, or None for an administrator.
+
+    Only an administrator is shown every object in the Org. ThoughtSpot does not say what it
+    leaves out of a listing, so a user who is not shown to be one cannot prove a column unused.
+    """
+    from ts_cli.date_formats.cluster import SESSION_USER, call
+    from ts_cli.dependency.cascade import is_admin
+    try:
+        user, reason, _status = call(client, "GET", SESSION_USER)
+        if isinstance(user, dict) and is_admin(user):
+            return None
+    except _PROBE_ERRORS as exc:
+        reason = _probe_error_text(exc)
+    return ("nothing was found, but this user is not shown to be an administrator, so what uses the "
+            "column may be hidden from them" + (f" ({reason})" if reason else ""))
 
 
 class PartialRead(RuntimeError):
@@ -53,7 +76,11 @@ def answer_list(resp) -> list:
 def names_missing_object(resp, guid: Optional[str] = None) -> bool:
     """A refusal because an object does not exist. With `guid`, only when it names that one."""
     text = (resp.text or "") if resp.status_code == 400 else ""
-    return bool(_NOT_FOUND.search(text)) and (guid is None or guid in text)
+    return bool(_NOT_FOUND.search(text) and _NOT_EXIST.search(text)) and (guid is None or guid in text)
+
+
+def batches_of(guids: List[str], size: int = OBJECTS_PER_EXPORT) -> List[List[str]]:
+    return [guids[i:i + size] for i in range(0, len(guids), size)]
 
 
 @dataclass
@@ -94,7 +121,7 @@ def read_batches(client, path: str, body_for: Callable[[List[str]], dict],
         elif is_gone(resp, guids[0]):
             out.gone.add(guids[0])
         else:
-            out.unread[guids[0]] = problem
+            out.unread[guids[0]] = without_guid(problem, guids[0])
     return out
 
 
@@ -104,7 +131,7 @@ def _try(client, path: str, body: dict) -> Tuple[Any, Optional[str]]:
     try:
         resp = client.post(path, json=body, raise_for_status=False)
         if not resp.ok:
-            return resp, format_http_error("POST", path, resp)
+            return resp, refusal(resp)
         return answer_list(resp), None
     except _PROBE_ERRORS as exc:
         return None, _probe_error_text(exc)
@@ -135,7 +162,7 @@ class ExportRead:
             if object_type(doc) or not is_alias_info(info):
                 kinds[info["id"]] = object_type(doc) or kinds.get(info["id"])
         failed = {info.get("id"): why for info, why in reversed(self.failed)}
-        unnamed = "; ".join(why for info, why in self.failed if not info.get("id"))
+        unnamed = reasons_only(why for info, why in self.failed if not info.get("id"))
         out = {}
         for guid in asked:
             if guid not in kinds:
@@ -143,6 +170,17 @@ class ExportRead:
             elif kinds[guid] in _UNREADABLE:
                 out[guid] = _UNREADABLE[kinds[guid]]
         return out
+
+
+def _item_doc(item: Any, info: dict) -> Tuple[Optional[dict], Optional[str]]:
+    """`(document, None)` or `(None, why)`. The reason leaves out the object's name, so that the
+    same failure of many objects is one reason."""
+    try:
+        doc, why = export_item_doc(item)
+    except (ValueError, yaml.YAMLError) as exc:
+        return None, f"its TML could not be parsed ({type(exc).__name__})"
+    label = f"{info.get('name') or info.get('id') or 'object'}: "
+    return doc, why and short(why[len(label):] if why.startswith(label) else why)
 
 
 def read_export(items: Iterable[Any]) -> ExportRead:
@@ -153,7 +191,7 @@ def read_export(items: Iterable[Any]) -> ExportRead:
         key = (info.get("id"), (info.get("type") or "").upper(), (info.get("filename") or "").lower())
         if key[0] and key in seen:
             continue
-        doc, why = export_item_doc(item)
+        doc, why = _item_doc(item, info)
         if why:
             out.failed.append((info, why))
             continue

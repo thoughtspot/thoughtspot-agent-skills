@@ -39,6 +39,7 @@ from typing import Any, Dict, Iterable, List, Optional, Set
 
 import yaml
 
+from ts_cli.date_formats import yaml_text
 from ts_cli.publish_plan import published_org_ids
 from ts_cli.report.resolver import looks_like_guid
 
@@ -222,7 +223,7 @@ def _feedback_entries(body: Any) -> Optional[int]:
     if not isinstance(body, list) or not body or not isinstance(body[0], dict):
         return None
     try:
-        doc = yaml.safe_load(body[0].get("edoc") or "")     # JSON or YAML text
+        doc = yaml_text.load(body[0].get("edoc") or "")     # JSON or YAML text
     except (TypeError, ValueError, yaml.YAMLError):
         return None
     entries = (doc.get("nls_feedback") or {}).get("feedback") if isinstance(doc, dict) else None

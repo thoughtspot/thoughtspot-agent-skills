@@ -191,7 +191,8 @@ class TestBuildMatchedColumnsMap:
 import pytest
 
 from ts_cli.report.classifier import (
-    dependents_gaps, finding_tags, hop_gap, left_at_depth, missing_content, unchecked_rows,
+    dependents_gaps, finding_tags, hop_gap, left_at_depth, missing_content, table_use_tags,
+    unchecked_rows, without_proof,
 )
 from ts_cli.report.schema import CoverageEntry
 from ts_cli.report.walker import WalkRecord
@@ -297,11 +298,19 @@ class TestDependentsGaps:
     def test_an_answer_that_was_not_a_list_is_reported_once(self):
         assert len(self._gaps(no_list={"m"}, unread={"m"})[0]) == 1
 
-    def test_a_source_never_asked_about_is_a_gap(self):
+    def test_an_object_never_asked_about_is_a_gap_unless_it_is_content(self):
         assert self._gaps(unwalked={"c"})[0]
-        assert self._gaps(unwalked={"m"})[0] == []
+        reasons, warnings = self._gaps(unwalked={"m", "s", "lb", "a"})
+        assert len(reasons) == 1 and reasons[0].startswith("2 object(s)")
+        assert "--depth" in reasons[0] and "'Sales' (m)" in warnings[0]
+        assert self._gaps(unwalked={"lb", "a"}) == ([], [])
 
-    def test_what_is_only_a_warning(self):
+    def test_a_failed_request_is_a_gap_for_every_type_and_gives_each_reason_once(self):
+        reasons, warnings = self._gaps(failed={"m": "HTTP 500", "s": "HTTP 500", "lb": "HTTP 403"})
+        assert len(reasons) == len(warnings) == 1 and reasons[0].startswith("3 object(s)")
+        assert warnings[0].count("HTTP 500") == 1 and "'Board' (lb): HTTP 403" in warnings[0]
+
+    def test_which_objects_each_kind_means(self):
         record = WalkRecord(unread={"m", "lb"}, unwalked={"c", "m", "a"})
         assert missing_content(record, "c", self.TYPES) == {"lb"}
         assert left_at_depth(record, "c", self.TYPES) == {"m"}
@@ -310,3 +319,49 @@ class TestDependentsGaps:
         assert hop_gap(WalkRecord()) == ""
         assert "missing" in hop_gap(WalkRecord(unread={"x"}))
         assert hop_gap(WalkRecord(unread={"x"}, no_list={"x"})) == "ThoughtSpot's answer was not a list"
+        assert hop_gap(WalkRecord(failed={"x": "HTTP 500"})) == "HTTP 500"
+
+
+class TestWithoutProof:
+    """Only an administrator can prove that nothing uses a column."""
+
+    def _result(self, **inputs):
+        return aggregate_classification(AggregateInputs(**inputs))
+
+    def test_safe_becomes_low_with_the_reason(self):
+        out = without_proof(self._result(), "not shown to be an administrator")
+        assert (out.aggregate.tag, out.recommendation) == ("LOW", "REVIEW_RECOMMENDED")
+        assert out.aggregate.reason == "not shown to be an administrator"
+
+    def test_safe_stands_without_a_gap(self):
+        assert without_proof(self._result(), None).recommendation == "SAFE_TO_DROP"
+
+    @pytest.mark.parametrize("inputs", [
+        {"finding_tags": [RiskTag("LOW", "x")]}, {"finding_tags": [RiskTag("HIGH", "x")]},
+        {"unchecked": ["x"]}, {"rls_hits": [{}]}, {"unverified_security": ["x"]}])
+    def test_any_other_verdict_stands(self, inputs):
+        result = self._result(**inputs)
+        assert without_proof(result, "not an administrator") is result
+
+
+class TestTableUses:
+    JOINS = [("by_region", "REGIONS")]
+
+    def _tags(self, *args, **kw):
+        return [(t.tag, t.reason) for t in table_use_tags(*args, **kw)]
+
+    def test_nothing(self):
+        assert self._tags([], [], is_column=True) == self._tags([], [], is_column=False) == []
+
+    def test_a_join_is_high_for_a_column_and_low_for_a_table(self):
+        for is_column, tag in ((True, "HIGH"), (False, "LOW")):
+            ((got, reason),) = self._tags(self.JOINS, [], is_column=is_column)
+            assert got == tag and "'by_region' (REGIONS)" in reason
+
+    def test_a_currency_use_is_medium(self):
+        ((tag, reason),) = self._tags([], ["AMOUNT"], is_column=True)
+        assert tag == "MEDIUM" and "AMOUNT" in reason
+
+    def test_a_security_rule_on_another_table_names_it(self):
+        out = aggregate_classification(AggregateInputs(rls_hits=[{"table": "REGIONS"}, {}]))
+        assert out.aggregate.tag == "STOP" and "other Tables: REGIONS" in out.aggregate.reason

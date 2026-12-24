@@ -4,7 +4,10 @@ from __future__ import annotations
 
 import pytest
 
-from ts_cli.report.tml_probes import find_rls_column_uses
+from ts_cli.report.tml_probes import (
+    find_currency_uses, find_rls_column_uses, find_rls_path_uses, find_table_join_uses,
+    warehouse_name,
+)
 
 
 class TestFindRlsColumnUses:
@@ -41,6 +44,64 @@ class TestFindRlsColumnUses:
 
 
 from ts_cli.report.tml_probes import find_alert_column_uses
+
+
+class TestFindRlsPathUses:
+    """Rules on another Table that reach the source Table ORDERS."""
+
+    def _hits(self, columns=("REGION",), name="REGIONS", source="ORDERS", **path):
+        return find_rls_path_uses({"table": {"name": name, "rls_rules": {
+            "table_paths": [{"id": "O_1", "table": "ORDERS", "column": ["REGION", "AMOUNT"],
+                             "join_path": [{"join": ["j"]}], **path}],
+            "rules": [{"name": "r", "expr": "[O_1::REGION] = ts_groups"}]}}}, source, columns)
+
+    def test_a_path_to_the_column(self):
+        (hit,) = self._hits()
+        assert (hit["rule_name"], hit["column"]) == ("r", "REGION")
+
+    def test_one_name_without_a_list(self):
+        assert self._hits(column="REGION")
+
+    def test_a_path_no_rule_uses_still_counts(self):
+        (hit,) = self._hits(id="O_9")
+        assert hit["rule_name"] is None
+
+    def test_other_tables_and_columns(self):
+        assert self._hits(columns=["ID"]) == self._hits(source="SALES") == []
+
+    def test_any_column_for_a_whole_table(self):
+        assert self._hits(columns=None) and self._hits(columns=None, column=None)
+
+    def test_a_table_of_the_same_name_counts_only_through_a_join(self):
+        assert self._hits(name="ORDERS")
+        assert self._hits(name="ORDERS", join_path=None) == []
+
+    def test_no_rules(self):
+        assert find_rls_path_uses({"table": {"name": "X"}}, "ORDERS", None) == []
+        assert find_rls_path_uses({"model": {}}, "ORDERS", None) == []
+
+
+class TestTableColumnUses:
+    TABLE = {"table": {"name": "ORDERS", "columns": [
+        {"name": "Region", "db_column_name": "REGION_CD"}, {"name": "Bare"},
+        {"name": "Amount", "properties": {"currency_type": {"column": "Region"}}},
+        {"name": "Tax", "properties": {"currency_type": {"iso_code": "EUR"}}}],
+        "joins_with": [{"name": "j", "on": "[ORDERS::Region] = [REGIONS::ID]"}, {"name": "k"}]}}
+
+    def test_warehouse_name(self):
+        assert warehouse_name(self.TABLE, "Region") == "REGION_CD"
+        assert warehouse_name(self.TABLE, "Bare") is warehouse_name(self.TABLE, "None") is None
+        assert warehouse_name({}, "Region") is None
+
+    def test_currency(self):
+        assert find_currency_uses(self.TABLE, ["Region"]) == ["Amount"]
+        assert find_currency_uses(self.TABLE, ["Tax"]) == find_currency_uses({}, ["Region"]) == []
+
+    def test_joins(self):
+        assert find_table_join_uses(self.TABLE, "ORDERS", ["Region"]) == ["j"]
+        assert find_table_join_uses(self.TABLE, "REGIONS", ["ID", "x"]) == ["j"]
+        assert find_table_join_uses(self.TABLE, "REGIONS", ["Region"]) == []
+        assert find_table_join_uses({}, "ORDERS", ["Region"]) == []
 
 
 class TestFindAlertColumnUses:

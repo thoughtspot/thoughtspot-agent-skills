@@ -77,6 +77,17 @@ class TestNamesMissingObject:
         assert not names_missing_object(_resp(500, self.BODY), "g-1")
         assert not names_missing_object(_resp(400, self.BODY.replace("10002", "100021")), "g-1")
 
+    @pytest.mark.parametrize("text", [
+        "Specified identifier doesn't exist g-1", "Specified metadata doesn't exist. g-1",
+        "Specified identifier doesn\\u0027t exist g-1", "g-1 does not exist"])
+    def test_the_words_for_an_object_that_does_not_exist(self, text):
+        assert names_missing_object(_resp(400, '{"code":10002,"debug":"%s"}' % text), "g-1")
+
+    @pytest.mark.parametrize("text", [
+        "No accessible metadata objects found: g-1", "User has no access to g-1", "g-1 exists"])
+    def test_the_same_code_with_other_words_is_not_enough(self, text):
+        assert not names_missing_object(_resp(400, '{"code":10002,"debug":"%s"}' % text), "g-1")
+
 
 @pytest.mark.parametrize("body", [{}, None, "x", {"data": []}])
 def test_only_a_list_is_an_answer(body):

@@ -16,12 +16,12 @@ import json as _json
 from dataclasses import dataclass, field
 from typing import Dict, Iterable, List, Optional, Set, Tuple
 
-import yaml
-
-from ts_cli.client import ThoughtSpotClient, format_http_error
-from .reads import (EXPORT_PATH, PartialRead, answer_list, names_missing_object, object_type,
-                    read_batches, read_export)
+from ts_cli.client import ThoughtSpotClient
+from ts_cli.date_formats import yaml_text
+from .reads import (EXPORT_PATH, PartialRead, answer_list, batches_of, names_missing_object,
+                    object_type, read_batches, read_export)
 from .walker import _PROBE_ERRORS, WalkRecord, _probe_error_text, fetch_level
+from .wording import by_reason, refusal
 
 
 def _security_rule_entries(body) -> List[tuple]:
@@ -42,20 +42,24 @@ def _security_rule_entries(body) -> List[tuple]:
 
 def fetch_column_security_rules(
     client: ThoughtSpotClient, table_guid: str, physical_column: Optional[str],
+    also: Iterable[str] = (),
 ) -> List[dict]:
     """Column security rules on `table_guid` that cover `physical_column`, or
     every rule on the table when `physical_column` is None (a whole-table source).
+    `also` holds what else a rule may call the column: its warehouse name and its GUID.
 
     POST /api/rest/2.0/security/column/rules/fetch (beta, 10.12.0.cl+).
     """
     resp = client.post("/api/rest/2.0/security/column/rules/fetch", json={
         "tables": [{"identifier": table_guid}],
     })
+    wanted = {n.lower() for n in (physical_column, *also) if n}
     hits = []
     for _entry, rules in _security_rule_entries(resp.json()):
         for rule in rules:
             col = rule.get("column") or {}
-            if physical_column is None or (col.get("name") or "").lower() == physical_column.lower():
+            told = {str(col.get(key) or "").lower() for key in ("name", "id")}
+            if physical_column is None or told & wanted:
                 hits.append({
                     "column": col.get("name"),
                     "column_id": col.get("id"),
@@ -124,22 +128,22 @@ def _match_targets(haystack: str, targets: List[str]) -> List[str]:
 def _fetch_business_terms(client: ThoughtSpotClient, model_guid: str, targets: List[str]) -> List[dict]:
     """Business terms (NLS feedback) — BUSINESS_TERM entries in a model's FEEDBACK TML.
 
-    ThoughtSpot refuses the export for a Model that has none, so that refusal is an answer."""
-    from ts_cli.dependency.cascade import _has_no_feedback
-    feedback_resp = client.post(EXPORT_PATH, json={
+    ThoughtSpot refuses the export for a Model that has none, so that refusal is an answer.
+    `feedback_count` tells it from one that could not be read, in an HTTP 200 too."""
+    from ts_cli.dependency.cascade import feedback_count
+    resp = client.post(EXPORT_PATH, json={
         "metadata": [{"identifier": model_guid, "type": "FEEDBACK"}],
         "export_associated": False,
     }, raise_for_status=False)
-    if not feedback_resp.ok:
-        if _has_no_feedback(feedback_resp.status_code, feedback_resp.json()):
-            return []
-        raise RuntimeError(format_http_error("POST", EXPORT_PATH, feedback_resp))
-    feedback_json = feedback_resp.json() or []
-    edoc_raw = feedback_json[0].get("edoc", "") if feedback_json else ""
-    memory_doc = (yaml.safe_load(edoc_raw) or {}) if edoc_raw else {}
+    status = 200 if resp.ok else resp.status_code
+    count = feedback_count(status, resp.json())
+    if count is None:
+        raise RuntimeError("the answer holds no readable feedback" if resp.ok else refusal(resp))
+    if not count:
+        return []
 
     hits = []
-    for fb in ((memory_doc.get("nls_feedback") or {}).get("feedback") or []):
+    for fb in yaml_text.load(resp.json()[0]["edoc"])["nls_feedback"]["feedback"]:
         haystack = " ".join([
             fb.get("search_tokens", "") or "",
             fb.get("feedback_phrase", "") or "",
@@ -167,13 +171,15 @@ def _ai_memory_haystack(mem: dict) -> str:
 
 
 def _fetch_ai_memory(client: ThoughtSpotClient, model_guid: str, targets: List[str]) -> List[dict]:
-    """AI memory (rules/recipes) referencing a target name."""
-    mem_resp = client.post("/api/rest/2.0/ai/memory/export", json={
+    """AI memory (rules/recipes) referencing a target name. Live: the answer holds a `content`
+    text for a Model without memories too, so one without it was not read."""
+    body = client.post("/api/rest/2.0/ai/memory/export", json={
         "sources": [{"identifiers": [model_guid], "type": "DATA_MODEL"}],
-    })
-    mem_json = mem_resp.json() or {}
-    mem_content = mem_json.get("content", "") or ""
-    mem_doc = (yaml.safe_load(mem_content) or {}) if mem_content else {}
+    }).json()
+    content = body.get("content") if isinstance(body, dict) else None
+    mem_doc = yaml_text.load(content) if isinstance(content, str) else None
+    if not isinstance(mem_doc, dict):
+        raise RuntimeError("the answer holds no readable memories")
 
     hits = []
     for mem in (mem_doc.get("memories") or []):
@@ -210,16 +216,17 @@ def fetch_business_terms_and_ai_memory(
     return hits
 
 
-def _list_sql_views(client: ThoughtSpotClient) -> List[str]:
-    """GUIDs of every SQL View in the Org. An object listed without its type is included, and
-    its TML then tells."""
-    guids: List[str] = []
+def _list_sql_views(client: ThoughtSpotClient) -> Dict[str, str]:
+    """Every SQL View in the Org, hidden ones included: GUID -> name. The type in the header is
+    checked too, in case a build does not apply the subtype filter; without one, the TML tells."""
+    views: Dict[str, str] = {}
     offset = 0
     page = 50
     while True:
         resp = client.post("/api/rest/2.0/metadata/search", json={
-            "metadata": [{"type": "LOGICAL_TABLE"}],
+            "metadata": [{"type": "LOGICAL_TABLE", "subtypes": ["SQL_VIEW"]}],
             "include_headers": True,
+            "include_hidden_objects": True,
             "record_size": page,
             "record_offset": offset,
         })
@@ -227,23 +234,23 @@ def _list_sql_views(client: ThoughtSpotClient) -> List[str]:
         for r in page_resp:
             h = r.get("metadata_header") or {}
             if (h.get("subType") or h.get("type") or "SQL_VIEW") == "SQL_VIEW":
-                guids.append(r["metadata_id"])
+                views[r["metadata_id"]] = r.get("metadata_name") or h.get("name") or ""
         if len(page_resp) < page:
-            return guids
+            return views
         offset += page
 
 
-def _search_sql_views(items: list, asked: List[str], physical_column: str,
+def _search_sql_views(items: list, asked: List[str], columns: List[str],
                       hits: List[dict]) -> Dict[str, str]:
-    """Add the column hits in one export answer to `hits`; return the SQL Views asked for whose
-    SQL did not come back: GUID -> why."""
+    """Add the SQL Views in one export answer that name one of `columns` to `hits`; return those
+    asked for whose SQL did not come back: GUID -> why."""
     from .tml_probes import find_sql_view_column_uses
     read = read_export(items)
     unread = read.unread(asked)
     for info, doc in read.documents:
         if object_type(doc) != "sql_view":
             continue
-        hit = find_sql_view_column_uses(doc, physical_column)
+        hit = next(filter(None, (find_sql_view_column_uses(doc, name) for name in columns)), None)
         if hit:
             hits.append({**hit, "guid": info["id"] or hit["guid"]})
         elif not doc["sql_view"].get("sql_query"):
@@ -251,33 +258,33 @@ def _search_sql_views(items: list, asked: List[str], physical_column: str,
     return unread
 
 
-def fetch_sql_view_hits(client: ThoughtSpotClient, physical_column: str) -> List[dict]:
-    """Org-wide SQL views whose raw SQL text references `physical_column`.
+def fetch_sql_view_hits(client: ThoughtSpotClient, physical_column: str,
+                        also: Iterable[str] = ()) -> List[dict]:
+    """The Org's SQL Views whose SQL text names `physical_column`, or a name in `also`: SQL uses
+    the column's name in the warehouse, which can differ from the one ThoughtSpot shows.
 
-    Most expensive probe here — the dependents API does not track column
-    references inside a SQL view's raw query text, so this enumerates every
-    SQL_VIEW LOGICAL_TABLE object in the org and text-scans its TML. O(number
-    of SQL views in the org), not O(dependents of the source).
+    The dependents API does not track column references inside a SQL View's raw query text, so
+    this lists every SQL View in the Org and scans its TML: O(number of SQL Views), not
+    O(dependents of the source).
 
     A view we could not read may well reference the column, and a partial list
     would read as "checked, none found" (PR #506 review, blocker 7), so it raises
     PartialRead with the hits in the others.
     """
-    guids = _list_sql_views(client)
-    batches = [guids[i:i + 10] for i in range(0, len(guids), 10)]
+    views = _list_sql_views(client)
+    columns = [physical_column, *(name for name in also if name and name != physical_column)]
     got = read_batches(client, EXPORT_PATH, lambda batch: {
         "metadata": [{"identifier": g} for g in batch],
         "export_associated": False,
         "edoc_format": "JSON",
-    }, batches, is_gone=lambda _resp, _guid: False)
+    }, batches_of(list(views), 10), is_gone=lambda _resp, _guid: False)
     hits: List[dict] = []
     unread = dict(got.unread)
     for asked, items in got.answers:
-        unread.update(_search_sql_views(items, asked, physical_column, hits))
+        unread.update(_search_sql_views(items, asked, columns, hits))
     if unread:
-        reasons = "; ".join(sorted(set(unread.values())))
-        raise PartialRead(f"{len(unread)} of {len(guids)} SQL view(s) could not be exported: "
-                          f"{reasons}", hits)
+        raise PartialRead(f"{len(unread)} of {len(views)} SQL view(s) could not be exported: "
+                          f"{by_reason(unread, views)}", hits)
     return hits
 
 
@@ -297,12 +304,11 @@ class AlertRead:
 
 def fetch_alert_documents(client: ThoughtSpotClient, liveboard_guids: List[str],
                           suspects: Iterable[str] = ()) -> AlertRead:
-    """The TML of every alert on these Liveboards, read 50 Liveboards at a time. `suspects` are
+    """The TML of every alert on these Liveboards, read OBJECTS_PER_EXPORT at a time. `suspects` are
     those that may no longer exist: they go in a request of their own, because one deleted
     Liveboard makes ThoughtSpot refuse all those asked for with it."""
     suspects = set(suspects)
-    healthy = [g for g in liveboard_guids if g not in suspects]
-    batches = [healthy[i:i + 50] for i in range(0, len(healthy), 50)]
+    batches = batches_of([g for g in liveboard_guids if g not in suspects])
     batches.append([g for g in liveboard_guids if g in suspects])
     got = read_batches(client, EXPORT_PATH, lambda batch: {
         "metadata": [{"identifier": g, "type": "LIVEBOARD"} for g in batch],
@@ -314,7 +320,8 @@ def fetch_alert_documents(client: ThoughtSpotClient, liveboard_guids: List[str],
         read = read_export(items)
         out.documents.extend((info, doc) for info, doc in read.documents if "monitor_alert" in doc)
         out.unread.update(read.unread(asked))
-        out.failed.extend(why for info, why in read.failed if info.get("id") not in asked
+        out.failed.extend(f"{info.get('name') or info.get('type') or 'object'}: {why}"
+                          for info, why in read.failed if info.get("id") not in asked
                           and (info.get("type") or "").lower() not in _HOLDS_NO_ALERT)
     return out
 
@@ -341,14 +348,15 @@ def fetch_custom_actions_for_guids(client: ThoughtSpotClient, affected_guids: It
 
 def fetch_scheduled_reports(client: ThoughtSpotClient, liveboard_guids: Iterable[str],
                             suspects: Iterable[str] = (), gone: Optional[Set[str]] = None,
-                            ) -> List[dict]:
+                            names: Optional[Dict[str, str]] = None) -> List[dict]:
     """Scheduled reports (9.4.0.cl+) scoped to any of `liveboard_guids`.
 
     Informational only — the schedule keeps running; delivered output will be
     missing data once the column is actually removed.
 
     `suspects` as in `fetch_alert_documents`; a Liveboard that does not exist is added to `gone`.
-    Raises PartialRead with the hits of the others when some could not be read.
+    Raises PartialRead with the hits of the others when some could not be read; `names` (GUID ->
+    name) is for naming them.
     """
     guids, suspects = list(liveboard_guids), set(suspects)
     got = read_batches(client, "/api/rest/2.0/schedules/search", lambda batch: {
@@ -369,8 +377,8 @@ def fetch_scheduled_reports(client: ThoughtSpotClient, liveboard_guids: Iterable
             "status": s.get("status"),
         })
     if got.unread:
-        reasons = "; ".join(sorted(set(got.unread.values())))
-        raise PartialRead(f"{len(got.unread)} of {len(guids)} Liveboard(s) not checked: {reasons}", hits)
+        raise PartialRead(f"{len(got.unread)} of {len(guids)} Liveboard(s) not checked: "
+                          f"{by_reason(got.unread, names or {})}", hits)
     return hits
 
 

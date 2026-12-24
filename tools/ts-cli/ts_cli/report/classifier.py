@@ -9,6 +9,7 @@ from typing import Dict, Iterable, List, Optional, Tuple
 
 from .schema import CoverageEntry, DependentEntry, RiskTag
 from .walker import DEPENDENTS_PER_OBJECT_LIMIT, WalkRecord
+from .wording import by_reason, capped, name_objects
 
 
 @dataclass
@@ -89,7 +90,9 @@ def _blocked(inp: AggregateInputs) -> Optional[AggregateResult]:
     if inp.rls_hits or inp.csr_hits:
         reasons = []
         if inp.rls_hits:
-            reasons.append(f"{len(inp.rls_hits)} RLS rule(s) reference source column")
+            elsewhere = sorted({h["table"] for h in inp.rls_hits if h.get("table")})
+            reasons.append(f"{len(inp.rls_hits)} RLS rule(s) reference source column"
+                           + (f" (on other Tables: {capped(elsewhere)})" if elsewhere else ""))
         if inp.csr_hits:
             reasons.append(f"{len(inp.csr_hits)} CSR rule(s) reference source column")
         return AggregateResult(
@@ -139,6 +142,16 @@ def aggregate_classification(inp: AggregateInputs) -> AggregateResult:
     )
 
 
+def without_proof(result: AggregateResult, gap: Optional[str]) -> AggregateResult:
+    """SAFE rests on nothing having been found, which proves nothing for a user who may not be
+    shown everything. `gap` says why (`reads.visibility_gap`). Any other verdict rests on a find
+    or a failure, so it stands."""
+    if not gap or result.aggregate.tag != "SAFE":
+        return result
+    return AggregateResult(aggregate=RiskTag(tag="LOW", reason=gap),
+                           recommendation=_TAG_TO_RECOMMENDATION["LOW"])
+
+
 SQL_VIEWS_ROW = "SQL views"
 CUSTOM_ACTIONS_ROW = "Custom actions"
 # Rows with a verdict of their own: STOP when found, BLOCKED_VERIFY_SECURITY_FIRST when unchecked.
@@ -178,6 +191,25 @@ def finding_tags(coverage: Iterable[CoverageEntry], *, is_column: bool,
     return tags
 
 
+def table_use_tags(joins: List[Tuple[str, str]], currency: List[str], *,
+                   is_column: bool) -> List[RiskTag]:
+    """The least risk that uses on Table level allow (`source_table.TableUses`). `joins` holds
+    each join's name and the Table at its other end."""
+    tags = []
+    told = capped(f"{name!r} ({other})" for name, other in joins)
+    if joins and is_column:
+        tags.append(RiskTag(tag="HIGH", reason=(
+            f"{len(joins)} join(s) between Tables use the source column: {told}")))
+    elif joins:
+        tags.append(RiskTag(tag="LOW", reason=(
+            f"{len(joins)} join(s) from or to the Table: {told}")))
+    if currency:
+        tags.append(RiskTag(tag="MEDIUM", reason=(
+            f"the source column sets the currency of {len(currency)} column(s) of its Table: "
+            f"{capped(currency)}")))
+    return tags
+
+
 # Each kind of gap a `WalkRecord` holds, in words.
 _GAP_TEXT = {
     "no_list": "ThoughtSpot's answer was not a list",
@@ -185,15 +217,12 @@ _GAP_TEXT = {
     "truncated": (f"at the limit of {DEPENDENTS_PER_OBJECT_LIMIT} dependents per object, "
                   "so more may exist"),
     "hidden": "with dependents this user is not allowed to see",
+    "unwalked": ("found at the --depth limit, so what uses them was not looked for; a higher "
+                 "--depth follows them"),
 }
 # Liveboards and Answers have no dependents of their own, so one that is missing hides nothing.
 # ThoughtSpot can list Liveboards that no longer exist.
 CONTENT_TYPES = ("ANSWER", "LIVEBOARD")
-
-
-def name_objects(guids: Iterable[str], names: Dict[str, str]) -> str:
-    return ", ".join(f"{names[g]!r} ({g})" if names.get(g) else str(g)
-                     for g in sorted(guids, key=str))
 
 
 def _gap_guids(record: WalkRecord, source_guid: str, types: Dict[str, str]) -> Dict[str, set]:
@@ -201,7 +230,8 @@ def _gap_guids(record: WalkRecord, source_guid: str, types: Dict[str, str]) -> D
     if source_guid in record.unwalked:      # --depth 0: nothing was asked about it
         unread.add(source_guid)
     return {"no_list": record.no_list, "unread": unread,
-            "truncated": record.truncated, "hidden": record.hidden}
+            "truncated": record.truncated, "hidden": record.hidden,
+            "unwalked": left_at_depth(record, source_guid, types)}
 
 
 def dependents_gaps(record: WalkRecord, source_guid: str, types: Dict[str, str],
@@ -215,6 +245,10 @@ def dependents_gaps(record: WalkRecord, source_guid: str, types: Dict[str, str],
             reasons.append(f"{len(guids)} object(s) {_GAP_TEXT[kind]}")
             warnings.append("The dependents list may be incomplete: "
                             f"{name_objects(guids, names)} ({_GAP_TEXT[kind]}).")
+    if record.failed:
+        reasons.append(f"{len(record.failed)} object(s) whose dependents request failed")
+        warnings.append("The dependents list may be incomplete, since a request for what uses "
+                        f"these failed: {by_reason(record.failed, names)}.")
     return reasons, warnings
 
 
@@ -234,7 +268,8 @@ def hop_gap(record: WalkRecord) -> str:
     unread = record.unread - record.no_list
     gaps = {"no_list": record.no_list, "unread": unread,
             "truncated": record.truncated, "hidden": record.hidden}
-    return "; ".join(_GAP_TEXT[kind] for kind, guids in gaps.items() if guids)
+    return "; ".join([_GAP_TEXT[kind] for kind, guids in gaps.items() if guids]
+                     + sorted(set(record.failed.values())))
 
 
 def build_matched_columns_map(*hit_lists: List[dict]) -> Dict[str, List[str]]:

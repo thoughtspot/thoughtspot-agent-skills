@@ -273,8 +273,8 @@ def export_item_doc(item: Any) -> Tuple[Optional[dict], Optional[str]]:
     try:
         doc = json.loads(edoc)
     except ValueError:
-        import yaml
-        doc = yaml.safe_load(edoc)
+        from ts_cli.date_formats.yaml_text import load    # reads ThoughtSpot's plain `=`
+        doc = load(edoc)
     if not isinstance(doc, dict):
         return None, f"{label}: exported TML is not a mapping"
     return doc, None

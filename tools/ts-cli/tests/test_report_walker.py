@@ -6,7 +6,9 @@ import pytest
 from unittest.mock import MagicMock
 
 from ts_cli.report.walker import (
+    WalkRecord,
     dependents_query_type_for,
+    fetch_level,
     walk_dependents,
 )
 from ts_cli.report.schema import SourceDescriptor
@@ -131,7 +133,6 @@ class TestWalkRecord:
     is a dict under its own GUID, with both flags false."""
 
     def _record(self, body, guids=("g",)):
-        from ts_cli.report.walker import WalkRecord, fetch_level
         client, record = MagicMock(), WalkRecord()
         client.post.return_value = _resp(body)
         rows = fetch_level(client, list(guids), "LOGICAL_TABLE", record)
@@ -143,7 +144,6 @@ class TestWalkRecord:
             "dependents": {"g": buckets}}}
 
     def test_a_complete_answer_leaves_no_mark(self):
-        from ts_cli.report.walker import WalkRecord
         assert self._record([self._item()])[1] == WalkRecord()
         row = {"id": "a", "name": "A"}
         rows, record = self._record([self._item(True, True, QUESTION_ANSWER_BOOK=[row])])
@@ -168,11 +168,63 @@ class TestWalkRecord:
         assert self._record([self._item(QUESTION_ANSWER_BOOK=rows[:1], FEEDBACK=rows)])[1].truncated == set()
         assert self._record([self._item(QUESTION_ANSWER_BOOK=rows)])[1].truncated == {"g"}
 
+    def test_dependents_that_exist_and_are_not_listed_are_withheld(self):
+        """Not seen live (0 of 800 objects), so an answer like this is not trusted."""
+        assert self._record([self._item(True, True)])[1].hidden == {"g"}
+
     def test_the_size_is_sent(self):
         from ts_cli.commands.metadata import DEPENDENTS_PER_OBJECT_LIMIT
-        from ts_cli.report.walker import fetch_level
         client = MagicMock()
         client.post.return_value = _resp([])
         fetch_level(client, ["g"], "LOGICAL_TABLE")
         assert client.post.call_args.kwargs["json"]["dependent_objects_record_size"] == \
             DEPENDENTS_PER_OBJECT_LIMIT == 5000
+
+
+class TestRequests:
+    """A walk sends at most OBJECTS_PER_REQUEST objects at a time and outlives a failure."""
+
+    GUIDS = [f"g{i:03}" for i in range(250)]
+
+    def _walk(self, *failures, record=True):
+        """Each failure is `(request number, exception or (status, message))`."""
+        faults, sizes, record = dict(failures), [], WalkRecord() if record else None
+
+        def post(_path, json, raise_for_status=True):
+            assert raise_for_status is False
+            guids = [m["identifier"] for m in json["metadata"]]
+            sizes.append(len(guids))
+            fault = faults.get(len(sizes))
+            if isinstance(fault, BaseException):
+                raise fault
+            resp = _resp({"error": {"message": fault[1]}} if fault else
+                         [_v2_dependents(g, {})[0] for g in guids])
+            resp.status_code, resp.ok = (fault or (200,))[0], not fault
+            return resp
+
+        client = MagicMock()
+        client.post.side_effect = post
+        fetch_level(client, self.GUIDS, "LOGICAL_TABLE", record)
+        return sizes, record
+
+    def test_a_hundred_at_a_time(self):
+        assert self._walk() == ([100, 100, 50], WalkRecord())
+
+    @pytest.mark.parametrize("fault", [(500, "boom"), (403, "boom"), ValueError("boom")])
+    def test_a_refused_request_costs_only_its_own_objects(self, fault):
+        sizes, record = self._walk((2, fault))
+        assert sizes == [100, 100, 50] and list(record.failed) == self.GUIDS[100:200]
+        assert "boom" in record.failed["g100"] and not record.stopped
+
+    def test_no_answer_ends_the_walk_and_leaves_the_rest_unread(self):
+        sizes, record = self._walk((2, SystemExit(1)))
+        assert sizes == [100, 100] and list(record.failed) == self.GUIDS[100:]
+
+    @pytest.mark.parametrize("fault", [(401, "expired"), SystemExit("Authentication failed: x")])
+    def test_a_refused_credential_ends_the_command(self, fault):
+        with pytest.raises(SystemExit, match="Authentication failed"):
+            self._walk((1, fault))
+
+    def test_a_failure_nobody_records_is_raised(self):
+        with pytest.raises(RuntimeError, match="boom"):
+            self._walk((1, (500, "boom")), record=False)

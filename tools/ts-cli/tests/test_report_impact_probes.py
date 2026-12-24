@@ -9,7 +9,10 @@ from __future__ import annotations
 
 from unittest.mock import MagicMock
 
+import pytest
+
 from ts_cli.report import impact_probes
+from ts_cli.report.reads import PartialRead
 
 
 def _resp(body):
@@ -102,10 +105,13 @@ class TestFetchBusinessTermsAndAiMemory:
         ]
         assert impact_probes.fetch_business_terms_and_ai_memory(client, "m-1", ["Franchise id"]) == []
 
-    def test_empty_feedback_response_does_not_crash(self):
+    def test_an_answer_without_its_text_is_not_none(self):
+        """A Model without feedback is refused (HTTP 400) and one without memories still gets a
+        text, so an empty answer means the check failed."""
         client = MagicMock()
         client.post.side_effect = [_resp([]), _resp({})]
-        assert impact_probes.fetch_business_terms_and_ai_memory(client, "m-1", ["X"]) == []
+        with pytest.raises(PartialRead, match="feedback.*memories"):
+            impact_probes.fetch_business_terms_and_ai_memory(client, "m-1", ["X"])
 
 
 class TestFetchSqlViewHits:
@@ -239,10 +245,6 @@ class TestExportItemDoc:
 def test_sql_view_probe_fails_when_a_view_cannot_be_exported():
     """A view we could not read may reference the column, so the probe must
     fail (row unchecked) rather than return a partial hit list."""
-    from unittest.mock import MagicMock
-    import pytest
-    from ts_cli.report import impact_probes
-
     client = MagicMock()
     search = MagicMock(); search.json.return_value = [
         {"metadata_id": "v-1", "metadata_name": "V1", "metadata_header": {"type": "SQL_VIEW"}}]

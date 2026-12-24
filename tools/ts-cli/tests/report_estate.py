@@ -34,11 +34,27 @@ RLS = {"rls_rules": {"table_paths": [{"id": "p1", "table": "ORDERS", "column": [
                      "rules": [{"name": "by region", "expr": "[p1::REGION] = ts_groups"}]}}
 
 
+def rls_through(join: str, column: str = "REGION", table: str = "ORDERS") -> dict:
+    """A row-level security rule that reaches a column of another Table through a join."""
+    return {"rls_rules": {
+        "table_paths": [{"id": "p1", "table": table, "column": [column],
+                         "join_path": [{"join": [join]}]}],
+        "rules": [{"name": "by far column", "expr": f"[p1::{column}] = ts_groups"}]}}
+
+
+def refusal(text: str) -> dict:
+    return {"error": {"message": {"debug": {"code": 10002, "debug": text}}}}
+
+
 def _missing(guid: Optional[str]) -> dict:
     """The refusal for a GUID that no longer exists. The schedules search does not name it."""
-    named = f" [{guid}]" if guid else ""
-    return {"error": {"message": {"debug": {
-        "code": 10002, "debug": f"Specified identifier{named} doesn't exist"}}}}
+    return refusal(f"Specified identifier doesn't exist {guid}" if guid
+                   else "Specified metadata doesn't exist.")
+
+
+def as_yaml(doc: dict) -> str:
+    """YAML as ThoughtSpot writes it: a plain `=`, which PyYAML quotes."""
+    return yaml.safe_dump(doc).replace("'='", "=")
 
 
 class Estate:
@@ -54,25 +70,54 @@ class Estate:
         self.variables: Dict[str, List[dict]] = {}  # Model -> its formula variables
         self.terms: Dict[str, List[dict]] = {}      # Model -> its feedback entries
         self.memories: Dict[str, List[dict]] = {}   # Model -> its AI memories
+        self.db: Dict[str, str] = {}                # Column -> its name in the warehouse
+        self.currency: Dict[str, str] = {}          # Column -> the column that names its currency
+        self.joins: List[tuple] = []                # (name, from Table, to Table, column pairs)
+        self.admin = True
+        self.unseen: Set[str] = set()       # SQL Views only an administrator is shown
+        self.concealed: Set[str] = set()    # SQL Views flagged as hidden in ThoughtSpot
+        self.undetailed: Set[str] = set()   # joins in a Table's TML that its details leave out
         # Faults
+        self.contradicted: Set[str] = set()     # says dependents exist and were returned; lists none
+        self.refused: Dict[str, str] = {}       # refuses any TML export it is in, with this text
         self.unlisted: Set[str] = set()     # left out of the dependents answer
         self.hidden: Set[str] = set()       # some of its dependents are withheld
         self.withheld: Set[str] = set()     # the objects withheld
         self.locked: Set[str] = set()       # an error item in place of its TML
         self.absent: Set[str] = set()       # left out of a TML export
         self.ghosts: Set[str] = set()       # listed, but gone: refuses any batch it is in
-        self.broken: Dict[str, object] = {}         # step -> HTTP status, "network" or "shape"
+        self.broken: Dict[str, object] = {}         # step -> HTTP status, "network", "shape" or "silent"
         self.broken_for: Dict[str, Set[str]] = {}   # step -> only when one of these is asked for
         self.fired: Set[str] = set()
+        self.given: Set[str] = set()        # objects whose TML an answer held, asked for or not
         self.calls: List[tuple] = []
 
     # ---- Building ----
 
-    def add(self, guid, kind, on=(), *, name=None, owner=None, **tml):
+    def add(self, guid, kind, on=(), *, name=None, owner=None, db=None, currency=None, **tml):
         self.kind[guid], self.name[guid] = kind, name or guid.upper()
         self.on[guid], self.tml[guid] = list(on), tml
         self.owner[guid] = owner or "u1"
+        if kind == "Column":
+            self.db[guid] = db or self.name[guid]
+            if currency:
+                self.currency[guid] = currency
         return self
+
+    def join(self, name, source, target, *pairs):
+        """A join that Table `source` declares to Table `target`, on pairs of columns."""
+        self.joins.append((name, source, target, pairs))
+        return self
+
+    def under(self, guid) -> set:
+        """Everything an object is built on, at any depth."""
+        out, todo = set(), list(self.on.get(guid, ()))
+        while todo:
+            g = todo.pop()
+            if g not in out:
+                out.add(g)
+                todo += self.on.get(g, ())
+        return out
 
     def breaks(self, step, how=500, *guids):
         self.broken[step] = how
@@ -90,11 +135,22 @@ class Estate:
         return SimpleNamespace(status_code=status, ok=status == 200, json=lambda: body,
                                text=str(body))
 
+    def get(self, path, raise_for_status=True, **_):
+        assert path == "/api/rest/2.0/auth/session/user", f"unexpected request {path}"
+        self.calls.append(("session", [], None))
+        status, body = self._answer("session", [], {})
+        if status is None or (status != 200 and raise_for_status):
+            raise SystemExit(1)
+        return SimpleNamespace(status_code=status, ok=status == 200, json=lambda: body,
+                               text=str(body))
+
     def _step(self, path, body):
         if path == "/metadata/search":
             asked = [m.get("identifier") for m in body["metadata"]]
             if body.get("include_dependent_objects"):
                 return "dependents", asked
+            if body.get("include_details"):
+                return "details", asked
             if asked == [None]:
                 return "sql list", []
             return ("column" if body["metadata"][0].get("type") == "LOGICAL_COLUMN"
@@ -104,7 +160,9 @@ class Estate:
             kind = body["metadata"][0].get("type")
             if kind in ("FEEDBACK", "LIVEBOARD"):
                 return {"FEEDBACK": "terms", "LIVEBOARD": "alerts"}[kind], asked
-            return ("tml" if body["export_associated"] else "sql export"), asked
+            if kind is None:
+                return "sql export", asked
+            return ("tml" if body["export_associated"] else "neighbours"), asked
         if path == "/schedules/search":
             return "schedules", [m["identifier"] for m in body["metadata"]]
         if path == "/security/column/rules/fetch":
@@ -124,12 +182,18 @@ class Estate:
             self.fired.add(step)
             if how == "network":
                 return None, None
+            if how == "silent":
+                raise TimeoutError      # an exception without a message
             if how == "shape":
                 return 200, {"unexpected": True}
             return how, {"error": {"message": {"debug": {"code": 10000, "debug": "refused"}}}}
         if step in ("alerts", "schedules") and self.ghosts & set(asked):
             ghost = sorted(self.ghosts & set(asked))[0]
             return 400, _missing(ghost if step == "alerts" else None)
+        if step in ("tml", "neighbours", "sql export", "alerts") and set(self.refused) & set(asked):
+            guid = sorted(set(self.refused) & set(asked))[0]
+            self.fired.add(f"{step}:{guid}")
+            return 400, refusal(self.refused[guid])
         return getattr(self, "_" + step.replace(" ", "_"))(asked, body)
 
     # ---- Answers ----
@@ -147,15 +211,40 @@ class Estate:
         return 200, self._rows([g for g, k in self.kind.items()
                                 if k == "Column" and self.name[g] in asked])
 
+    def _session(self, _asked, _body):
+        return 200, {"id": "u1", "name": "someone",
+                     "privileges": ["DATADOWNLOADING"] + ["ADMINISTRATION"] * self.admin}
+
+    def _details(self, asked, _body):
+        table = asked[0]
+        def listed(side):
+            return [{"sourceTable": source, "destinationTable": target,
+                     "sourceColumns": [a for a, _ in pairs], "targetColumns": [b for _, b in pairs],
+                     "content": {"relationships": [
+                         {"sourceColumn": a, "destinationColumn": b} for a, b in pairs]},
+                     "header": {"owner": source, "name": name}}
+                    for name, source, target, pairs in self.joins
+                    if (source, target)[side] == table and name not in self.undetailed]
+        return 200, [{**row, "metadata_detail": {
+            "columns": [{"header": {"id": c, "name": self.name[c]}} for c in self.columns(table)],
+            "relationships": listed(0), "destinationRelationships": listed(1)}}
+                     for row in self._rows([table])]
+
     def _sql_list(self, _asked, body):
-        every = [g for g, k in self.kind.items() if KINDS[k][0] == "LOGICAL_TABLE"]
+        every = [g for g, k in self.kind.items() if KINDS[k][0] == "LOGICAL_TABLE"
+                 and KINDS[k][1] in body["metadata"][0].get("subtypes", [KINDS[k][1]])
+                 and (body.get("include_hidden_objects") or g not in self.concealed)
+                 and (self.admin or g not in self.unseen)]
         start = body["record_offset"]
         return 200, self._rows(every[start:start + body["record_size"]])
 
+    def columns(self, table):
+        return [c for c, k in self.kind.items() if k == "Column" and self.owner[c] == table]
+
     def users(self, guid):
-        """What uses an object. A Table is used by whatever uses one of its columns."""
-        targets = {guid} | {c for c, k in self.kind.items()
-                            if k == "Column" and self.owner[c] == guid}
+        """What uses an object. A Table is used by whatever uses one of its columns. Live: a join
+        between two Tables makes neither a dependent of the other."""
+        targets = {guid, *self.columns(guid)}
         return [g for g, on in self.on.items() if targets & set(on)]
 
     def _dependents(self, asked, body):
@@ -172,6 +261,10 @@ class Estate:
 
     def _users_of(self, guid, size):
         every = self.users(guid)
+        if guid in self.contradicted:
+            self.fired.add(f"dependents:{guid}")
+            return {"hasInaccessibleDependents": True, "areInaccessibleDependentsReturned": True,
+                    "dependents": {guid: {}}}
         withheld = {g for g in every if g in self.withheld and guid in self.hidden}
         listed = [g for g in every if g not in withheld]
         counted = [g for g in listed if self.kind[g] != "Feedback"]
@@ -199,27 +292,52 @@ class Estate:
                 status = {"status_code": "ERROR", "error_message": "FORBIDDEN no download access"}
                 docs.append({"info": {**info, "status": status}, "edoc": None})
                 continue
+            self.given.add(guid)
             docs.append({"info": {**info, "status": {"status_code": "OK"}},
                          "edoc": dump({"guid": guid, key: {"name": self.name[guid],
+                                                           **self._table_body(guid),
                                                            **self.tml[guid]}})})
         return docs
 
+    def _table_body(self, guid) -> dict:
+        if self.kind[guid] != "Table":
+            return {}
+        def ref(column):
+            return f"[{self.name[self.owner[column]]}::{self.name[column]}]"
+        return {
+            "columns": [{"name": self.name[c], "db_column_name": self.db[c], "properties": (
+                {"currency_type": {"column": self.currency[c]}} if c in self.currency else {})}
+                        for c in self.columns(guid)],
+            "joins_with": [{"name": name, "destination": {"name": self.name[target]},
+                            "on": " and ".join(f"{ref(a)} = {ref(b)}" for a, b in pairs)}
+                           for name, source, target, pairs in self.joins if source == guid]}
+
+    def tables_under(self, asked) -> List[str]:
+        """The Tables an associated export brings along with the objects asked for."""
+        return sorted({self.owner[c] for guid in asked for c in self.under(guid)
+                       if self.kind[c] == "Column" and self.kind.get(self.owner[c]) == "Table"}
+                      - set(asked))
+
     def _tml(self, asked, _body):
-        return 200, self._documents(asked, yaml.safe_dump, "tml")
+        return 200, self._documents(asked + self.tables_under(asked), as_yaml, "tml")
+
+    def _neighbours(self, asked, _body):
+        return 200, self._documents(asked, as_yaml, "neighbours")
 
     def _sql_export(self, asked, _body):
         return 200, self._documents(asked, json.dumps, "sql export")
 
     def _alerts(self, asked, _body):
-        docs = self._documents(asked, yaml.safe_dump, "alerts")
+        docs = self._documents(asked, as_yaml, "alerts")
         for guid in asked:
             if self.alerts.get(guid) and guid not in self.locked | self.absent:
                 # Live: an alert document carries no `info.id`.
                 docs.append({"info": {"type": "monitor_alert", "status": {"status_code": "OK"}},
-                             "edoc": yaml.safe_dump({"monitor_alert": [{
+                             "edoc": as_yaml({"monitor_alert": [{
                                  "guid": f"alert-{guid}", "name": "alert",
                                  "personalised_view_info": {"filters": [
-                                     {"column": [f"M::{c}"]} for c in self.alerts[guid]]}}]})})
+                                     {"column": [f"M::{c}"], "oper": "=", "values": ["x"]}
+                                     for c in self.alerts[guid]]}}]})})
         return 200, docs
 
     def _terms(self, asked, _body):

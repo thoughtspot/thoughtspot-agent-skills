@@ -68,3 +68,18 @@ class TestRenderMd:
     def test_includes_aggregate(self):
         out = render_md(_mk_report())
         assert "SAFE_TO_DROP" in out
+
+
+class TestNotes:
+    """What a check that was made does not cover shows beside its result."""
+
+    def _report(self):
+        report = _mk_report()
+        report.coverage = [CoverageEntry(type="RLS rules", checked=True, found=0, note="one join only")]
+        return report
+
+    def test_every_format_shows_it(self):
+        assert json.loads(render_json(self._report()))["coverage"][0]["note"] == "one join only"
+        for render in (render_text, render_md):
+            (line,) = [l for l in render(self._report()).splitlines() if "RLS rules" in l]
+            assert "one join only" in line
