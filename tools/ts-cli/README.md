@@ -372,7 +372,44 @@ ts metadata report <source>... --profile <name> [--format json|text|md] [--fast]
 
 RLS rules and column security rules (CSR) are read from the source's **owning table** — for a column GUID, the table its metadata header's `owner` names. A whole-table source counts every rule on the table. A Model, or a column that belongs to a Model, cannot be checked this way (its rules live on base tables), so both rows report `checked: false`.
 
-`classification.aggregate.tag` is `STOP` when a rule is found, and `UNVERIFIED` when part of the check did not complete: recommendation `BLOCKED_VERIFY_SECURITY_FIRST` when the RLS or CSR check did not run, `BLOCKED_VERIFY_DEPENDENTS_FIRST` when the dependents list is incomplete — a formula column's dependents could not be walked (its column lookup now pages through every result, and an empty lookup warns; coverage row "Formula column dependents") or a walk step failed. A report is never `SAFE`, `LOW`, `MEDIUM` or `HIGH` on an unchecked security row or an incomplete dependents list. Otherwise it is the highest per-dependent tag, or `SAFE` with no dependents.
+#### Verdict
+
+`classification.aggregate` holds the verdict. The first row that fits wins:
+
+| Tag | Recommendation | When |
+|---|---|---|
+| `STOP` | `BLOCKED_RESOLVE_RLS_FIRST` | An RLS rule or CSR covers the source |
+| `UNVERIFIED` | `BLOCKED_VERIFY_SECURITY_FIRST` | The RLS or CSR check did not complete, i.e. `--fast`, or the Table's TML did not come back |
+| `UNVERIFIED` | `BLOCKED_VERIFY_DEPENDENTS_FIRST` | The dependents list is incomplete (below) |
+| `UNVERIFIED` | `BLOCKED_VERIFY_DEPENDENTS_FIRST` | Another check of a column did not complete, and nothing found is `MEDIUM` or `HIGH` |
+| `HIGH`, `MEDIUM`, `LOW` | `PLAN_REQUIRED_WITH_PER_VIZ_DECISIONS`, `PLAN_REQUIRED`, `REVIEW_RECOMMENDED` | The highest risk among the dependents and the finds (below) |
+| `SAFE` | `SAFE_TO_DROP` | A column, with those checks complete and nothing found |
+
+#### When the dependents list is incomplete
+
+One of these is enough:
+
+- ThoughtSpot's answer is not a list, or leaves out the source or a Model, View, Table or Set it was asked about. A Liveboard or Answer it leaves out is a warning only, since it may have been deleted.
+- An object has 5000 dependents or more, feedback not counted. That is the most the report asks for.
+- ThoughtSpot says it withheld dependents from this user.
+- The TML of a Model or View did not come back, or came back in the older Worksheet format.
+- The dependents of a formula column or a SQL View could not be read.
+- The SQL View scan failed or was partial. The hits it did find are kept.
+
+#### Finds that are not dependents
+
+These raise the verdict too:
+
+- A SQL View whose text names the column is at least `MEDIUM`. It is a text match, so check each one.
+- Any other row with `found` above 0 is at least `LOW`. A custom action shown on every visualization counts only when it is also tied to a dependent.
+- A whole Table is at least `LOW`, because SQL Views are not searched for it.
+
+#### Limits
+
+- "Column-level sharing (ACLs)" and "Scheduled reports" are informational. They do not change the verdict.
+- `--depth` ends the walk, after 3 levels by default. Models, Views, Tables and Sets at the last level are named in a warning, which does not change the verdict.
+- The users of a formula column or a SQL View found by the scan are followed for one level.
+- One deleted Liveboard makes ThoughtSpot refuse a whole request for alerts or schedules (HTTP 400). The report then asks again in halves, with up to 50 further requests for each check. Liveboards still unread after that leave the row `checked: false`. A Liveboard refused as non-existent is a warning only.
 
 Output schema: defined in code at `tools/ts-cli/ts_cli/report/schema.py` (the `DependentEntry` / `RiskTag` dataclasses).
 

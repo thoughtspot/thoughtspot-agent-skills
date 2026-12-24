@@ -5,6 +5,14 @@ Skill-level changes are tracked in each skill's own `## Changelog` section.
 
 ---
 
+## 2026-12-24
+- fix: `ts metadata report` could answer `SAFE_TO_DROP` or `REVIEW_RECOMMENDED` for a column when a check had failed or was partial. It now blocks with a `BLOCKED_VERIFY_*` recommendation and names what it could not read. `MEDIUM` and `HIGH` stand, unless a security check or the dependents list is incomplete
+- fix: the report's verdict counts finds that are not dependents. A SQL View whose text names the column is at least `MEDIUM`. Other finds are at least `LOW`. So is a whole Table, since SQL Views are not searched for it
+- fix: `ts metadata report`, `ts metadata dependents` and `ts publish` expansion ask for up to 5000 dependents per object. ThoughtSpot returned 50 and did not say so
+- fix: one deleted Liveboard no longer leaves the alerts of every other Liveboard unread in the report
+- fix: a Model with no Spotter feedback no longer leaves the report's "Business terms / AI memory" row unchecked
+- chore: bump ts-cli to v0.232.1
+
 ## 2026-12-13
 - feat: `ts semantic merge` merges a re-converted Model into the one in ThoughtSpot instead of replacing it. Beside the merged Model it writes `import-steps.md`, so a files-only sync imported later gets the same re-check, backup, all-or-nothing import and record as the skill's own import
 - feat: the merge compares three versions: the source's new build, ThoughtSpot's current Model and the last sync's build
